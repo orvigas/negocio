@@ -3,8 +3,10 @@ import {
   INVENTORY_RECIPE_ERROR_CODES as CODES,
   inventoryRecipePaths,
   recipeCloseResponseSchema,
+  recipeDetailKitchenResponseSchema,
   recipeDetailResponseSchema,
   recipeIngredientsResponseSchema,
+  recipeListKitchenResponseSchema,
   recipeListResponseSchema,
   recipeSaveResponseSchema,
   recipeUsedInResponseSchema,
@@ -35,6 +37,7 @@ import {
   type RecipeVersion,
   type SaveRecipeResult,
 } from '@restaurante/core/inventory';
+import { hasInventoryPermission } from '@restaurante/core/identity';
 import { toZonedIsoString, type Logger } from '@restaurante/core/shared';
 
 import { ApiHttpError } from '../errors.ts';
@@ -188,25 +191,30 @@ export function createInventoryRecipeRoutes({
   }
 
   return Object.freeze<InventoryRecipeRoutes>({
+    /** Lista de recetas (RF-1). REQ-F-052: también Cocina, sin costos (RN-T4-8 y CA-19). */
     async list(ctx) {
-      await access.inventory(ctx, { write: false });
+      const auth = await access.inventory(ctx, { write: false, permission: 'read' });
+      const costs = hasInventoryPermission(auth.user, 'costs');
       const { tipo, q, pagina } = ctx.query;
       await run(
         ctx,
         null,
         async () => {
           const page = await recipes.listRecipes({ type: queryValue(tipo), q: queryValue(q), page: queryValue(pagina) });
+          const base = (entry: (typeof page.recipes)[number]) => ({
+            item: itemRef(entry.item),
+            versionId: entry.version.id,
+            versionNumber: entry.version.number,
+            yieldQuantity: formatDecimal(entry.version.yieldQuantity),
+            validFrom: iso(entry.version.validFrom),
+            usesInactive: entry.usesInactive,
+          });
+          if (!costs) {
+            send(ctx, recipeListKitchenResponseSchema, { costsVisible: false, recipes: page.recipes.map(base), page: page.page });
+            return;
+          }
           send(ctx, recipeListResponseSchema, {
-            recipes: page.recipes.map((entry) => ({
-              item: itemRef(entry.item),
-              versionId: entry.version.id,
-              versionNumber: entry.version.number,
-              yieldQuantity: formatDecimal(entry.version.yieldQuantity),
-              unitCost: cost(entry.unitCost),
-              missingCount: entry.missingCount,
-              validFrom: iso(entry.version.validFrom),
-              usesInactive: entry.usesInactive,
-            })),
+            recipes: page.recipes.map((entry) => ({ ...base(entry), unitCost: cost(entry.unitCost), missingCount: entry.missingCount })),
             page: page.page,
           });
         },
@@ -222,8 +230,9 @@ export function createInventoryRecipeRoutes({
       });
     },
 
+    /** Versión en solo lectura (sin costos): REQ-F-052, también Cocina. */
     async version(ctx) {
-      await access.inventory(ctx, { write: false });
+      await access.inventory(ctx, { write: false, permission: 'read' });
       const id = routeId(ctx, versionNotFound);
       await run(ctx, null, async () => {
         const { version, item, ingredients } = await recipes.getVersion(id);
@@ -232,12 +241,26 @@ export function createInventoryRecipeRoutes({
       });
     },
 
+    /** Receta del artículo (RF-2). REQ-F-052: también Cocina, sin costos ni faltantes (RN-T4-8 y CA-19). */
     async get(ctx) {
-      await access.inventory(ctx, { write: false });
+      const auth = await access.inventory(ctx, { write: false, permission: 'read' });
+      const costs = hasInventoryPermission(auth.user, 'costs');
       const id = routeId(ctx, itemNotFound);
       await run(ctx, id, async () => {
         const detail = await recipes.getRecipe(id);
         const map = byId(detail.ingredients);
+        if (!costs) {
+          const version = detail.current?.version;
+          send(ctx, recipeDetailKitchenResponseSchema, {
+            costsVisible: false,
+            item: itemRef(detail.item),
+            current: version
+              ? { version: { ...summaryDto(version), note: version.note, lines: version.lines.map((line) => lineDto(line, map)) }, inactiveIngredientIds: detail.inactiveIngredientIds }
+              : null,
+            versions: detail.versions.map(summaryDto),
+          });
+          return;
+        }
         let current = null;
         if (detail.current) {
           const { version, cost: recipeCost } = detail.current;

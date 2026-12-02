@@ -75,7 +75,39 @@ function fail(ctx: Context, status: number, code: string, message: string, more:
 }
 const invalid = (ctx: Context, fields: Record<string, string>) => fail(ctx, 422, 'VALIDATION_FAILED', 'Los datos no son válidos: no se guardó nada.', { fields });
 
+/** Rutas que Cocina puede consultar (REQ-F-052, DT-T4-2). */
+const KITCHEN_PATHS: readonly RegExp[] = [/^\/existencias$/, /^\/reorden(\/resumen)?$/, /^\/recetas$/, /^\/recetas\/versiones\/\d+$/, /^\/articulos\/\d+\/recetas$/];
+
+/** Copia sin los campos de costo (Cocina, REQ-F-052). */
+const omit = (record: object, keys: readonly string[]): Record<string, unknown> => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+
+/** Lista o receta sin costos (`costsVisible: false`), como la API para Cocina. */
+function kitchenRecipe(body: Record<string, unknown>): Record<string, unknown> {
+  if (Array.isArray(body.recipes)) {
+    return { costsVisible: false, ...body, recipes: (body.recipes as object[]).map((entry) => omit(entry, ['unitCost', 'missingCount'])) };
+  }
+  if ('current' in body) {
+    const current = body.current as { version: { lines: Record<string, unknown>[] } & Record<string, unknown>; inactiveIngredientIds: number[] } | null;
+    return {
+      costsVisible: false,
+      ...body,
+      current: current
+        ? { version: { ...current.version, lines: current.version.lines.map((line) => omit(line, ['unitCost', 'cost', 'source'])) }, inactiveIngredientIds: current.inactiveIngredientIds }
+        : null,
+    };
+  }
+  return body;
+}
+
 export function handleInventory(ctx: Context, double: InventoryDouble, user: AdminUser, path: string, record: Record<string, unknown>): void {
+  // REQ-F-052: Cocina solo consulta existencias, Por reordenar y recetas, sin costos (como la API).
+  if (user.role === 'cocina') {
+    if (ctx.method !== 'GET' || !KITCHEN_PATHS.some((pattern) => pattern.test(path))) return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
+    if (isKardexPath(path)) return handleKardex(ctx, double.kardex, double.items, user, path, record);
+    handleRecipes(ctx, double, user, path, record);
+    if (ctx.status === 200 && ctx.body && typeof ctx.body === 'object') ctx.body = kitchenRecipe(ctx.body as Record<string, unknown>);
+    return;
+  }
   if (user.role !== 'admin' && user.role !== 'gerente') return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
   if (isKardexPath(path)) return handleKardex(ctx, double.kardex, double.items, user, path, record);
   if (path.startsWith('/recetas') || /^\/articulos\/\d+\/(recetas|usado-en)(\/|$)/.test(path)) return handleRecipes(ctx, double, user, path, record);
@@ -124,7 +156,25 @@ export function handleInventory(ctx: Context, double: InventoryDouble, user: Adm
     }
     const sku = kind === 'parent' || typeof record.sku !== 'string' || record.sku.trim() === '' ? null : record.sku.trim();
     const description = typeof record.description === 'string' && record.description.trim() !== '' ? record.description.trim() : null;
-    return { name, baseUnit, units, sku, description, referenceCost, inventoriable };
+    // REQ-F-052: umbrales (vacío o null = sin umbral); las reglas están en core.
+    let minQuantity = current?.minQuantity ?? null;
+    let reorderPoint = current?.reorderPoint ?? null;
+    const threshold = (value: unknown, field: string): string | null => {
+      if (value === null || value === '') return null;
+      if (!isDecimal(value)) {
+        errors[field] = 'Escribe una cantidad mayor o igual que 0, con punto decimal y hasta 3 decimales.';
+        return null;
+      }
+      return decimal(Number(value));
+    };
+    if (record.minQuantity !== undefined) minQuantity = threshold(record.minQuantity, 'minQuantity');
+    if (record.reorderPoint !== undefined) reorderPoint = threshold(record.reorderPoint, 'reorderPoint');
+    if (minQuantity !== null && reorderPoint !== null && Number(reorderPoint) < Number(minQuantity)) errors.reorderPoint = 'El punto de reorden debe ser mayor o igual que el mínimo.';
+    if (Object.keys(errors).length > 0) {
+      invalid(ctx, errors);
+      return null;
+    }
+    return { name, baseUnit, units, sku, description, referenceCost, inventoriable, minQuantity, reorderPoint };
   }
 
   function detail(item: InventoryItem) {

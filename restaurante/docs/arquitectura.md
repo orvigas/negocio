@@ -362,6 +362,23 @@ el mismo acceso (`packages/contracts/inventory-kardex.ts`):
 - **Lecturas:** `GET documentos` (`tipo`, `proveedor` y `pagina`), `GET documentos/:id`, `GET existencias` (`q`, `categoria`, `tipo`, `estado` = `todos|negativos|sin_costo`, y `pagina`), `GET articulos/:id/kardex` (`pagina`) y `GET kardex/opciones` (artículos y proveedores de los formularios). La ficha (`GET articulos/:id`) añade `stock`, que es `null` en un artículo sin existencias (padre, Compuesto o no inventariable; RN-T3-1).
 - **Formato:** cantidades, costos e importes viajan como texto decimal. Ninguna ruta edita ni borra documentos o movimientos.
 
+**Reposición y rol Cocina/Producción (REQ-F-052, T4, PR 1).** Bajo el mismo prefijo:
+
+- **Permisos del inventario** (`packages/core/identity/authorization.ts`): `read`, `costs`, `operate` y `manage`. Administrador y gerente tienen los cuatro. Cocina tiene `read` y `operate`. El editor no tiene ninguno. `access.inventory(ctx, { write, permission })` exige `manage` por omisión, así que una ruta nueva nace cerrada para Cocina.
+- **Cocina** consulta `GET existencias`, `GET reorden`, `GET reorden/resumen`, `GET recetas`, `GET articulos/:id/recetas` y `GET recetas/versiones/:id`. Todo lo demás le devuelve 403 `FORBIDDEN_ROLE`.
+  - Sus respuestas llevan `costsVisible: false` y usan esquemas estrictos sin costos: `stockKitchenResponseSchema`, `recipeListKitchenResponseSchema` y `recipeDetailKitchenResponseSchema`. Si se colara un campo de costo, la respuesta no cumpliría el contrato y la `api` respondería 500.
+  - En existencias no tiene el filtro `sin_costo`.
+- **Mínimo y punto de reorden** (`minQuantity` y `reorderPoint`, escala 3, `null` = sin umbral) se editan con `PUT articulos/:id` y quedan en el historial del artículo.
+  - Solo los admite un artículo con existencias: Insumo, Intermedio o Reventa inventariable, que no sea padre.
+  - El punto de reorden debe ser mayor o igual que el mínimo.
+- **Estado de reposición** (`packages/core/inventory/reorder.ts`): se calcula en cada consulta y no se guarda.
+  - **Crítico:** existencia negativa, o en el mínimo o por debajo.
+  - **Por reordenar:** no es Crítico y está en el punto de reorden o por debajo.
+- **Lecturas de reposición:**
+  - `GET existencias` añade `reorderStatus`, `minQuantity` y `reorderPoint`, y el filtro `estado=critico|por_reordenar`.
+  - `GET reorden` lista primero los Críticos y después los Por reordenar, cada grupo ordenado del mayor al menor faltante. El faltante es punto de reorden − existencia; sin punto de reorden, mínimo − existencia.
+  - `GET reorden/resumen` da `{ critical, reorder }`. Con él, `inventory-manager` pinta el aviso de la cabecera.
+
 **El bot de WhatsApp es un cliente más de `core`** (REQ-F-042). Vive dentro de `api` (`api/src/bot/`)
 y su webhook es otra entrada HTTP, en un puerto propio. Cuando exista `sales`, sus pedidos
 confirmados se guardan como ventas en lugar de solo avisar al personal.

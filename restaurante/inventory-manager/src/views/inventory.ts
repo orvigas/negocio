@@ -1,4 +1,5 @@
 import {
+  INVENTORY_STOCK_ITEM_TYPES,
   INVENTORY_ITEM_STATUSES,
   INVENTORY_ITEM_TYPES,
   INVENTORY_UNITS,
@@ -65,6 +66,8 @@ const CHANGE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   active: 'Estado',
   referenceCost: 'Costo de referencia',
   inventoriable: 'Inventariable',
+  minQuantity: 'Mínimo',
+  reorderPoint: 'Punto de reorden',
 });
 const KIND_LABELS: Readonly<Record<InventoryItemKind, string>> = Object.freeze({ simple: 'Artículo', parent: 'Con variantes', variant: 'Variante' });
 
@@ -78,6 +81,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   units: 'Unidades de empaque',
   referenceCost: 'Costo de referencia',
   inventoriable: 'Inventariable',
+  minQuantity: 'Mínimo',
+  reorderPoint: 'Punto de reorden',
 });
 
 /** Tipos que admiten costo de referencia (REQ-F-050, PT-7): no un Compuesto ni un padre. */
@@ -88,10 +93,12 @@ const REFERENCE_COST_TYPES: readonly string[] = Object.freeze(['insumo', 'interm
  * Intermedio y Reventa, y la casilla inventariable solo en un Insumo. En un alta simple el tipo aún no
  * está elegido: se muestran los dos con su ayuda y la API rechaza lo que no corresponde.
  */
-export function costFields(mode: 'create' | 'edit', kind: InventoryItemKind, type: string): { referenceCost: boolean; inventoriable: boolean } {
-  if (kind === 'parent') return { referenceCost: false, inventoriable: false };
-  if (mode === 'create' && kind === 'simple') return { referenceCost: true, inventoriable: true };
-  return { referenceCost: REFERENCE_COST_TYPES.includes(type), inventoriable: type === 'insumo' };
+export function costFields(mode: 'create' | 'edit', kind: InventoryItemKind, type: string): { referenceCost: boolean; inventoriable: boolean; thresholds: boolean } {
+  if (kind === 'parent') return { referenceCost: false, inventoriable: false, thresholds: false };
+  // REQ-F-052 (RF-T4-5): mínimo y punto de reorden al editar un artículo con existencias (Insumo, Intermedio o Reventa).
+  const thresholds = mode === 'edit' && (INVENTORY_STOCK_ITEM_TYPES as readonly string[]).includes(type);
+  if (mode === 'create' && kind === 'simple') return { referenceCost: true, inventoriable: true, thresholds };
+  return { referenceCost: REFERENCE_COST_TYPES.includes(type), inventoriable: type === 'insumo', thresholds };
 }
 
 /** «18.4000» -> «$18.4000» (costo de referencia, 4 decimales, MXN con IVA). */
@@ -99,6 +106,9 @@ const referenceCostText = (value: string, baseUnit: string | null): string => `$
 
 /** «24.000» -> «24»; «0.500» -> «0.5» (las respuestas llevan siempre 3 decimales). */
 export const trimDecimal = (value: string): string => (value.includes('.') ? value.replace(/\.?0+$/, '') : value);
+
+/** Umbral de reposición (REQ-F-052): «5 kg» o «Sin definir». */
+const thresholdText = (value: string | null, baseUnit: string | null): string => (value === null ? 'Sin definir' : `${trimDecimal(value)}${baseUnit ? ` ${baseUnit}` : ''}`);
 
 export interface ItemFormValues {
   name: string;
@@ -110,6 +120,9 @@ export interface ItemFormValues {
   /** REQ-F-050: costo de referencia tal como se escribió ('' = sin costo) y la casilla inventariable. */
   referenceCost: string;
   inventoriable: boolean;
+  /** REQ-F-052: mínimo y punto de reorden tal como se escribieron ('' = sin umbral). */
+  minQuantity: string;
+  reorderPoint: string;
   /** Filas de empaque en su posición del formulario (las vacías, como ''). */
   units: { name: string; factor: string }[];
 }
@@ -125,6 +138,8 @@ export function readItemForm(fields: Map<string, string>): ItemFormValues {
     baseUnit: fields.get('baseUnit') ?? '',
     referenceCost: fields.get('referenceCost') ?? '',
     inventoriable: fields.get('inventoriable') === 'on',
+    minQuantity: fields.get('minQuantity') ?? '',
+    reorderPoint: fields.get('reorderPoint') ?? '',
     units,
   };
 }
@@ -138,10 +153,12 @@ export const itemFormValues = (item: InventoryItem): ItemFormValues => ({
   baseUnit: item.baseUnit ?? '',
   referenceCost: item.referenceCost ?? '',
   inventoriable: item.inventoriable,
+  minQuantity: item.minQuantity === null ? '' : trimDecimal(item.minQuantity),
+  reorderPoint: item.reorderPoint === null ? '' : trimDecimal(item.reorderPoint),
   units: item.units.map((unit) => ({ name: unit.name, factor: trimDecimal(unit.factor) })),
 });
 
-export const EMPTY_ITEM_FORM: ItemFormValues = Object.freeze({ name: '', description: '', type: '', categoryId: '', sku: '', baseUnit: '', referenceCost: '', inventoriable: true, units: [] });
+export const EMPTY_ITEM_FORM: ItemFormValues = Object.freeze({ name: '', description: '', type: '', categoryId: '', sku: '', baseUnit: '', referenceCost: '', inventoriable: true, minQuantity: '', reorderPoint: '', units: [] });
 
 /** Padre de una variante (tipo y categoría heredados, de solo lectura). */
 export interface ParentInfo {
@@ -449,6 +466,13 @@ export function createInventoryViews({ render, join, attrs, page, notice, errorS
         const field = describe('inventoriable', mode === 'create' ? 'Desmárcala solo en un Insumo que no lleva existencias (p. ej. mano de obra o gas): se costea por su costo de referencia. Solo se cambia mientras no tenga movimientos.' : 'Desmárcala si no lleva existencias (p. ej. mano de obra o gas): se costea por su costo de referencia. Solo se cambia mientras no tenga movimientos.', errors.inventoriable);
         main.push(render('partials/field-checkbox', { ...field, label: 'Inventariable (lleva existencias)', span: 'md:col-span-2', checked: values.inventoriable ? render('partials/checked') : none(), attrs: attrs(field.aria) }));
       }
+      if (shown.thresholds) {
+        const unit = values.baseUnit || 'unidad base';
+        main.push(
+          input('minQuantity', FIELD_LABELS.minQuantity ?? 'Mínimo', values.minQuantity, errors.minQuantity, { optional: true, help: `En ${unit}, hasta 3 decimales, con punto. En el mínimo o por debajo, el artículo queda «Crítico». Déjalo vacío si no aplica.`, extra: [['inputmode', 'decimal'], ['autocomplete', 'off'], ['maxlength', 20]] }),
+          input('reorderPoint', FIELD_LABELS.reorderPoint ?? 'Punto de reorden', values.reorderPoint, errors.reorderPoint, { optional: true, help: `En ${unit}, mayor o igual que el mínimo. En el punto de reorden o por debajo, queda «Por reordenar».`, extra: [['inputmode', 'decimal'], ['autocomplete', 'off'], ['maxlength', 20]] }),
+        );
+      }
       const description = describe('description', 'Máximo 400 caracteres.', errors.description);
       main.push(render('partials/field-textarea', { ...description, label: FIELD_LABELS.description ?? 'Descripción', optional: ' (opcional)', value: values.description, attrs: attrs([['maxlength', 400], ...description.aria]) }));
 
@@ -508,6 +532,10 @@ export function createInventoryViews({ render, join, attrs, page, notice, errorS
               ...(item.type === 'insumo' ? [dataRow('Inventariable', item.inventoriable ? 'Sí' : 'No: no lleva existencias; se costea por su costo de referencia')] : []),
               ...(item.type === 'compuesto' ? [] : [dataRow('Costo de referencia', item.referenceCost === null ? 'Sin costo de referencia' : referenceCostText(item.referenceCost, item.baseUnit))]),
               ...stockRows,
+              // REQ-F-052 (RF-T4-5): umbrales de reposición de un artículo con existencias.
+              ...((INVENTORY_STOCK_ITEM_TYPES as readonly string[]).includes(item.type) && item.inventoriable
+                ? [dataRow('Mínimo', thresholdText(item.minQuantity, item.baseUnit)), dataRow('Punto de reorden', thresholdText(item.reorderPoint, item.baseUnit))]
+                : []),
             ]),
         dataRow('Descripción', item.description ?? '—'),
       ];

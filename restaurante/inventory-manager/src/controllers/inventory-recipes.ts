@@ -1,4 +1,4 @@
-import { IDEMPOTENCY_KEY_PATTERN, type AdminApiClient, type CurrentRecipe, type RecipeDetailResponse, type RecipeIngredientsResponse, type RecipeLineRequest } from '@restaurante/contracts';
+import { IDEMPOTENCY_KEY_PATTERN, type AdminApiClient, type CurrentRecipe, type RecipeDetailKitchenResponse, type RecipeDetailResponse, type RecipeIngredientsResponse, type RecipeLineRequest } from '@restaurante/contracts';
 import type { Logger, SafeHtml } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
@@ -22,7 +22,7 @@ import {
 } from '../views/inventory-recipes.ts';
 import { itemPath } from '../views/inventory.ts';
 import { createControllerKit, type Ctx, type Session } from './common.ts';
-import { UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryText } from './inventory-common.ts';
+import { FORBIDDEN, UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryText } from './inventory-common.ts';
 
 /**
  * Recetas del inventario en el admin (REQ-F-050, T2), solo para administradores y gerentes. La API
@@ -105,7 +105,7 @@ function lineErrorsToSlots(errors: Record<string, string>, slots: readonly numbe
 export function createRecipeController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): RecipeController {
   const kit = createControllerKit({ config, api, views, logger });
   const { send, seeOther, failureReason, isUnavailable, readClosedForm, fieldErrors, idOf, credentials } = kit;
-  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, kit, views });
+  const { notFound, inventorySession, readSession, apiFailure } = createInventoryAccess({ config, api, kit, views });
 
   function successNotices(ctx: Ctx): SafeHtml[] {
     const { ok } = ctx.query;
@@ -116,12 +116,23 @@ export function createRecipeController({ config, api, views, logger }: { config:
   const notAllowed = (ctx: Ctx, auth: Session, itemId: number) =>
     send(ctx, 409, views.message({ title: 'Sin receta', notice: { tone: 'warning', title: NOT_ALLOWED }, context: auth, section: 'inventory-recipes', backHref: itemPath(itemId), backLabel: 'Volver a la ficha' }));
 
-  /** Receta del artículo; null si ya respondió (404, 409, 503…). */
-  async function readRecipe(ctx: Ctx, auth: Session, itemId: number, returnTo: string): Promise<RecipeDetailResponse | null> {
+  /** Receta del artículo; null si ya respondió (404, 409, 503…). Cocina la recibe sin costos (REQ-F-052). */
+  async function readAnyRecipe(ctx: Ctx, auth: Session, itemId: number, returnTo: string): Promise<RecipeDetailResponse | RecipeDetailKitchenResponse | null> {
     const result = await api.getInventoryRecipe(credentials(auth), itemId);
     if (result.ok) return result.data;
     if (httpFailure(result, 409) && result.error.code === 'RECIPE_NOT_ALLOWED') notAllowed(ctx, auth, itemId);
     else apiFailure(ctx, result, auth, returnTo, 'inventory-recipes');
+    return null;
+  }
+
+  /**
+   * Receta con costos, para el editor y el cierre (solo administradores y gerentes). Si la API la diera sin
+   * costos (rol cambiado entre la sesión y la lectura), se responde como sin permiso.
+   */
+  async function readRecipe(ctx: Ctx, auth: Session, itemId: number, returnTo: string): Promise<RecipeDetailResponse | null> {
+    const detail = await readAnyRecipe(ctx, auth, itemId, returnTo);
+    if (detail === null || !('costsVisible' in detail)) return detail;
+    kit.forbidden(ctx, auth, FORBIDDEN);
     return null;
   }
 
@@ -148,7 +159,7 @@ export function createRecipeController({ config, api, views, logger }: { config:
         detail ? null : api.getInventoryRecipe(credentials(auth), state.item.id),
         ingredients ? null : api.inventoryRecipeIngredients(credentials(auth)),
       ]);
-      if (readDetail?.ok) detail = readDetail.data;
+      if (readDetail?.ok && !('costsVisible' in readDetail.data)) detail = readDetail.data;
       if (readIngredients?.ok) ingredients = readIngredients.data.ingredients;
     }
     const item = detail ? { id: detail.item.id, name: detail.item.name, baseUnit: detail.item.baseUnit } : state.item;
@@ -168,7 +179,7 @@ export function createRecipeController({ config, api, views, logger }: { config:
 
   return Object.freeze<RecipeController>({
     async list(ctx) {
-      const auth = await inventorySession(ctx, RECIPES_PATH);
+      const auth = await readSession(ctx, RECIPES_PATH);
       if (!auth) return;
       const filter = { tipo: queryText(ctx.query.tipo), q: queryText(ctx.query.q) };
       const list = await api.listInventoryRecipes(credentials(auth), { type: filter.tipo, q: filter.q, page: queryText(ctx.query.pagina) });
@@ -179,17 +190,17 @@ export function createRecipeController({ config, api, views, logger }: { config:
     },
 
     async recipe(ctx) {
-      const auth = await inventorySession(ctx, ctx.path);
+      const auth = await readSession(ctx, ctx.path);
       if (!auth) return;
       const id = idOf(ctx);
       if (id === null) return notFound(ctx, auth, 'inventory-recipes');
-      const detail = await readRecipe(ctx, auth, id, ctx.path);
+      const detail = await readAnyRecipe(ctx, auth, id, ctx.path);
       if (!detail) return;
       send(ctx, 200, views.inventoryRecipe({ context: auth, detail, notices: successNotices(ctx) }));
     },
 
     async version(ctx) {
-      const auth = await inventorySession(ctx, ctx.path);
+      const auth = await readSession(ctx, ctx.path);
       if (!auth) return;
       const id = idOf(ctx);
       if (id === null) return notFound(ctx, auth, 'inventory-recipes');

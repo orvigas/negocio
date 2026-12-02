@@ -17,7 +17,7 @@ const AT = '2026-11-26T10:00:00-06:00';
 let next = 300;
 
 function addItem(h: Harness, name: string, type: InventoryItem['type'], extra: Partial<InventoryItem> = {}): InventoryItem {
-  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, ...extra };
+  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, ...extra };
   h.api.inventory.items.push(item);
   return item;
 }
@@ -82,8 +82,8 @@ describe('existencias (RF-7, CA-16) y página fuera de rango (OBS-12 c)', () => 
     const { h, browser, masa } = await as(GEMA);
     h.api.inventory.kardex.stock = {
       entries: [
-        { item: { id: masa.id, name: masa.name, kind: 'simple', type: 'insumo', baseUnit: 'kg', active: true }, categoryName: 'Abarrotes ficticios', quantity: '-2.000', avgCost: '20.0000', lastCost: '24.0000', value: '-40.00', negative: true, noCost: false },
-        { item: { id: 999, name: 'Cebolla ficticia', kind: 'simple', type: 'insumo', baseUnit: 'kg', active: false }, categoryName: 'Abarrotes ficticios', quantity: '1.000', avgCost: null, lastCost: null, value: null, negative: false, noCost: true },
+        { item: { id: masa.id, name: masa.name, kind: 'simple', type: 'insumo', baseUnit: 'kg', active: true }, categoryName: 'Abarrotes ficticios', quantity: '-2.000', avgCost: '20.0000', lastCost: '24.0000', value: '-40.00', negative: true, noCost: false, reorderStatus: 'critico', minQuantity: null, reorderPoint: null },
+        { item: { id: 999, name: 'Cebolla ficticia', kind: 'simple', type: 'insumo', baseUnit: 'kg', active: false }, categoryName: 'Abarrotes ficticios', quantity: '1.000', avgCost: null, lastCost: null, value: null, negative: false, noCost: true, reorderStatus: null, minQuantity: null, reorderPoint: null },
       ],
       totals: { positiveValue: '0.00', negativeValue: '-40.00', noCostCount: 1 },
       page: { number: 1, size: 50, total: 2 },

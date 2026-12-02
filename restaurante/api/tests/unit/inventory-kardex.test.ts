@@ -20,6 +20,7 @@ import {
   createRecipeRepository,
   createSupplierRepository,
   formatDecimal,
+  reorderStatus,
   runMasterImport,
   searchKey,
   verifyKardex,
@@ -570,5 +571,80 @@ describe('semilla de desarrollo del Kardex (RF-15, CA-28)', () => {
     const reader = { movementsAfter: (id: number, seq: number, limit: number) => store.read((r) => r.movementsAfter(id, seq, limit)), allStock: () => store.read((r) => r.allStock()) };
     expect((await verifyKardex(reader)).issues).toEqual([]);
     expect(await seedKardexDev({ inventory, suppliers, kardex }, TODAY)).toEqual({ suppliers: 0, documents: 0 });
+  });
+});
+
+describe('mínimo, punto de reorden y Por reordenar (REQ-F-052, RF-T4-5, RF-T4-6 y RN-T4-6)', () => {
+  const kg = (value: string) => BigInt(Math.round(Number(value) * 1000));
+
+  it('CA-10: Crítico en el mínimo, por debajo o en negativo; Por reordenar hasta el punto de reorden; sin umbrales, solo el negativo', () => {
+    const both = { minQuantity: kg('5'), reorderPoint: kg('10') };
+    expect(reorderStatus(kg('-1'), { minQuantity: null, reorderPoint: null })).toBe('critical');
+    expect(reorderStatus(kg('0'), { minQuantity: null, reorderPoint: null })).toBeNull();
+    expect(reorderStatus(kg('4.999'), both)).toBe('critical');
+    expect(reorderStatus(kg('5'), both)).toBe('critical');
+    expect(reorderStatus(kg('5.001'), both)).toBe('reorder');
+    expect(reorderStatus(kg('10'), both)).toBe('reorder');
+    expect(reorderStatus(kg('10.001'), both)).toBeNull();
+    expect(reorderStatus(kg('3'), { minQuantity: null, reorderPoint: kg('3') })).toBe('reorder');
+    expect(reorderStatus(kg('0'), { minQuantity: kg('0'), reorderPoint: null })).toBe('critical');
+  });
+
+  it('los umbrales se editan en un artículo con existencias, con 3 decimales y reorden ≥ mínimo; cada cambio queda en el historial (CA-26)', async () => {
+    const { inventory, masa, abarrotes } = await kardexSetup();
+    const edit = (version: number, extra: Record<string, unknown>) => inventory.updateItem(masa.id, { version, categoryId: masa.categoryId, name: masa.name, baseUnit: 'kg', units: [{ name: 'bulto', factor: '25' }], ...extra }, LUIS);
+    expect(await fieldsOf(edit(1, { minQuantity: '10', reorderPoint: '5' }))).toEqual({ reorderPoint: 'El punto de reorden debe ser mayor o igual que el mínimo.' });
+    expect(Object.keys(await fieldsOf(edit(1, { minQuantity: '1.2345' })))).toEqual(['minQuantity']);
+    expect(Object.keys(await fieldsOf(edit(1, { minQuantity: '-1' })))).toEqual(['minQuantity']);
+    const saved = await edit(1, { minQuantity: '5', reorderPoint: '12.5' });
+    expect([q3(saved.minQuantity), q3(saved.reorderPoint)]).toEqual(['5.000', '12.500']);
+    // Una edición sin los campos los conserva; vacío los quita.
+    expect(q3((await edit(2, { name: 'Masa de maíz nixtamalizado' })).minQuantity)).toBe('5.000');
+    const cleared = await edit(3, { minQuantity: '', reorderPoint: null });
+    expect([cleared.minQuantity, cleared.reorderPoint]).toEqual([null, null]);
+    const { history } = await inventory.getItem(masa.id);
+    expect(history[2]?.changes).toEqual(expect.arrayContaining([{ field: 'minQuantity', before: null, after: '5.000' }, { field: 'reorderPoint', before: null, after: '12.500' }]));
+    expect(history[0]?.changes).toEqual(expect.arrayContaining([{ field: 'minQuantity', before: '5.000', after: null }]));
+    expect(history[0]).toMatchObject({ actorName: 'Luis Admin' });
+
+    const taco = await inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Taco', baseUnit: 'pza' }, ANA);
+    expect(await fieldsOf(inventory.updateItem(taco.id, { version: 1, categoryId: abarrotes.id, name: 'Taco', baseUnit: 'pza', minQuantity: '1' }, ANA))).toEqual({
+      minQuantity: 'Solo un artículo con existencias lleva mínimo y punto de reorden.',
+    });
+  });
+
+  it('CA-11 y CA-12: Por reordenar va con los Críticos primero y cada grupo por faltante; el estado se recalcula con cada movimiento', async () => {
+    const { inventory, kardex, abarrotes, masa, adjust } = await kardexSetup();
+    const item = (name: string) => inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name, baseUnit: 'kg' }, ANA);
+    const thresholds = (id: number, name: string, minQuantity: string | null, reorderPoint: string | null) =>
+      inventory.updateItem(id, { version: 1, categoryId: abarrotes.id, name, baseUnit: 'kg', minQuantity, reorderPoint }, ANA);
+    const sal = await item('Sal');
+    const chile = await item('Chile');
+    const arroz = await item('Arroz');
+    await item('Azúcar'); // Sin umbrales y en 0: no aparece.
+    await inventory.updateItem(masa.id, { version: 1, categoryId: abarrotes.id, name: masa.name, baseUnit: 'kg', units: [{ name: 'bulto', factor: '25' }], minQuantity: '2', reorderPoint: '20' }, ANA);
+    await thresholds(sal.id, 'Sal', '1', '4');
+    await thresholds(chile.id, 'Chile', null, '8');
+    await thresholds(arroz.id, 'Arroz', '3', null);
+    await adjust(masa.id, 'entrada', '10', {}, { unitCost: '10' });
+    await adjust(sal.id, 'salida', '2');
+    await adjust(chile.id, 'entrada', '5', {}, { unitCost: '10' });
+    await adjust(arroz.id, 'entrada', '1', {}, { unitCost: '10' });
+
+    const list = await kardex.listReorder();
+    // Críticos: Arroz (faltan 2 para el mínimo, sin punto de reorden) y Sal (−2: faltan 6 para el reorden).
+    // Por reordenar: Masa (faltan 10) y Chile (faltan 3).
+    expect(list.entries.map((entry) => [entry.item.name, entry.status, q3(entry.deficit)])).toEqual([
+      ['Sal', 'critical', '6.000'],
+      ['Arroz', 'critical', '2.000'],
+      ['Masa de maíz', 'reorder', '10.000'],
+      ['Chile', 'reorder', '3.000'],
+    ]);
+    expect(await kardex.reorderSummary()).toEqual({ critical: 2, reorder: 2 });
+    expect((await kardex.listStock({ status: 'critical' })).entries.map((entry) => entry.item.name)).toEqual(['Arroz', 'Sal']);
+
+    await adjust(masa.id, 'entrada', '15');
+    expect(await kardex.reorderSummary()).toEqual({ critical: 2, reorder: 1 });
+    expect((await kardex.listStock({ q: 'masa' })).entries[0]?.reorderStatus).toBeNull();
   });
 });

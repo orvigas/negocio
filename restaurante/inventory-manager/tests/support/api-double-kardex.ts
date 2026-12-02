@@ -8,6 +8,8 @@ import {
   type KardexDocument,
   type KardexDocumentDetailResponse,
   type KardexReversalPreviewResponse,
+  type ReorderResponse,
+  type ReorderSummaryResponse,
   type StockResponse,
   type Supplier,
 } from '@restaurante/contracts';
@@ -23,6 +25,9 @@ import {
 
 export interface KardexDouble {
   stock: StockResponse;
+  /** REQ-F-052: lista Por reordenar y resumen del aviso de la cabecera. */
+  reorder: ReorderResponse;
+  reorderSummary: ReorderSummaryResponse;
   suppliers: Supplier[];
   documents: Map<number, KardexDocumentDetailResponse>;
   previews: Map<number, KardexReversalPreviewResponse>;
@@ -51,6 +56,8 @@ const PAGE = { number: 1, size: 50, total: 0 };
 export function createKardexDouble(): KardexDouble {
   const double: KardexDouble = {
     stock: { entries: [], totals: { positiveValue: '0.00', negativeValue: '0.00', noCostCount: 0 }, page: PAGE },
+    reorder: { entries: [], page: PAGE },
+    reorderSummary: { critical: 0, reorder: 0 },
     suppliers: [],
     documents: new Map(),
     previews: new Map(),
@@ -81,7 +88,10 @@ const invalid = (ctx: Context, fields: Record<string, string>) => fail(ctx, 422,
 const pageOf = (query: unknown): number => (typeof query === 'string' && /^[1-9]\d*$/.test(query) ? Number(query) : 1);
 
 /** true si la ruta es del Kardex (la atiende este doble). */
-export const isKardexPath = (path: string): boolean => /^\/(existencias|proveedores|documentos|kardex)(\/|$)/.test(path) || /^\/articulos\/\d+\/kardex$/.test(path);
+/** Copia sin los campos de costo (Cocina, REQ-F-052). */
+const omit = (record: object, keys: readonly string[]): Record<string, unknown> => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+
+export const isKardexPath = (path: string): boolean => /^\/(existencias|reorden|proveedores|documentos|kardex)(\/|$)/.test(path) || /^\/articulos\/\d+\/kardex$/.test(path);
 
 export function handleKardex(ctx: Context, double: KardexDouble, items: readonly InventoryItem[], user: AdminUser, path: string, record: Record<string, unknown>): void {
   const key = ctx.get(IDEMPOTENCY_HEADER);
@@ -164,8 +174,22 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
 
   if (path === '/existencias' && ctx.method === 'GET') {
     const estado = ctx.query.estado;
-    if (estado !== undefined && estado !== '' && !['todos', 'negativos', 'sin_costo'].includes(String(estado))) return invalid(ctx, { estado: 'Elige todos, negativos o sin costo.' });
-    ctx.body = { ...double.stock, page: { ...double.stock.page, number: pageOf(ctx.query.pagina) } };
+    const kitchen = user.role === 'cocina';
+    const allowed = kitchen ? ['todos', 'negativos', 'critico', 'por_reordenar'] : ['todos', 'negativos', 'sin_costo', 'critico', 'por_reordenar'];
+    if (estado !== undefined && estado !== '' && !allowed.includes(String(estado))) return invalid(ctx, { estado: 'Elige un estado de la lista.' });
+    const page = { ...double.stock.page, number: pageOf(ctx.query.pagina) };
+    // REQ-F-052: Cocina, sin costos ni totales (como la API).
+    ctx.body = kitchen
+      ? { costsVisible: false, entries: double.stock.entries.map((entry) => omit(entry, ['avgCost', 'lastCost', 'value', 'noCost'])), page }
+      : { ...double.stock, page };
+    return;
+  }
+  if (path === '/reorden/resumen' && ctx.method === 'GET') {
+    ctx.body = double.reorderSummary;
+    return;
+  }
+  if (path === '/reorden' && ctx.method === 'GET') {
+    ctx.body = { ...double.reorder, page: { ...double.reorder.page, number: pageOf(ctx.query.pagina) } };
     return;
   }
 

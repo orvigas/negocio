@@ -1,9 +1,9 @@
-import { IDEMPOTENCY_KEY_PATTERN, type AdminApiClient, type KardexDocumentDetailResponse } from '@restaurante/contracts';
+import { IDEMPOTENCY_KEY_PATTERN, INVENTORY_MANAGER_ROLES, type AdminApiClient, type KardexDocumentDetailResponse } from '@restaurante/contracts';
 import type { Logger, SafeHtml } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import type { Views } from '../views/index.ts';
-import { DOCUMENTS_PATH, NEW_SUPPLIER_PATH, STOCK_PATH, SUPPLIERS_PATH, documentPath, reversalPath, supplierEditPath, type SupplierFormValues } from '../views/inventory-kardex.ts';
+import { DOCUMENTS_PATH, NEW_SUPPLIER_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH, documentPath, reversalPath, supplierEditPath, type SupplierFormValues } from '../views/inventory-kardex.ts';
 import { createControllerKit, type Ctx, type Session } from './common.ts';
 import { UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryText } from './inventory-common.ts';
 
@@ -26,6 +26,7 @@ type Handler = (ctx: Ctx) => Promise<void>;
 
 export interface KardexController {
   stock: Handler;
+  reorder: Handler;
   suppliers: Handler;
   newSupplier: Handler;
   createSupplier: Handler;
@@ -60,7 +61,7 @@ const requestIdOf = (raw: string | undefined): string => (raw && IDEMPOTENCY_KEY
 export function createKardexController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): KardexController {
   const kit = createControllerKit({ config, api, views, logger });
   const { send, seeOther, failureReason, isUnavailable, readClosedForm, fieldErrors, idOf, credentials } = kit;
-  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, kit, views });
+  const { notFound, inventorySession, readSession, apiFailure } = createInventoryAccess({ config, api, kit, views });
 
   function successNotices(ctx: Ctx): SafeHtml[] {
     const { ok } = ctx.query;
@@ -142,19 +143,32 @@ export function createKardexController({ config, api, views, logger }: { config:
   }
 
   return Object.freeze<KardexController>({
+    /** Existencias (RF-7). REQ-F-052: también Cocina, sin costos ni filtro de categoría (no consulta el catálogo). */
     async stock(ctx) {
-      const auth = await inventorySession(ctx, STOCK_PATH);
+      const auth = await readSession(ctx, STOCK_PATH);
       if (!auth) return;
-      const filter = { q: queryText(ctx.query.q), categoria: queryText(ctx.query.categoria), tipo: queryText(ctx.query.tipo), estado: queryText(ctx.query.estado) };
+      const manager = INVENTORY_MANAGER_ROLES.includes(auth.user.role);
+      const filter = { q: queryText(ctx.query.q), categoria: manager ? queryText(ctx.query.categoria) : '', tipo: queryText(ctx.query.tipo), estado: queryText(ctx.query.estado) };
       const [result, categories] = await Promise.all([
         api.listStock(credentials(auth), { q: filter.q, categoryId: filter.categoria, type: filter.tipo, status: filter.estado, page: queryText(ctx.query.pagina) }),
-        api.listInventoryCategories(credentials(auth)),
+        manager ? api.listInventoryCategories(credentials(auth)) : null,
       ]);
-      const options = categories.ok ? categories.data.categories.map(({ id, name, active }) => ({ id, name, active })) : [];
+      const options = categories === null ? null : categories.ok ? categories.data.categories.map(({ id, name, active }) => ({ id, name, active })) : [];
       if (result.ok) return send(ctx, 200, views.inventoryStock({ context: auth, filter, categories: options, data: result.data }));
       const errors = fieldErrors(result);
       if (errors) return send(ctx, 422, views.inventoryStock({ context: auth, filter, categories: options, data: null, errors }));
       return apiFailure(ctx, result, auth, STOCK_PATH, 'inventory-stock');
+    },
+
+    /** Lista Por reordenar (REQ-F-052, RF-T4-6 y CA-11): todos los roles del inventario. */
+    async reorder(ctx) {
+      const auth = await readSession(ctx, REORDER_PATH);
+      if (!auth) return;
+      const result = await api.listReorder(credentials(auth), queryText(ctx.query.pagina));
+      if (result.ok) return send(ctx, 200, views.inventoryReorder({ context: auth, data: result.data }));
+      const errors = fieldErrors(result);
+      if (errors) return send(ctx, 422, views.inventoryReorder({ context: auth, data: null, errors }));
+      return apiFailure(ctx, result, auth, REORDER_PATH, 'inventory-reorder');
     },
 
     async suppliers(ctx) {

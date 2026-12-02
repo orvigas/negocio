@@ -542,6 +542,8 @@ export async function planImport(reader: InventoryStoreReader, file: ImportFile,
       updatedByName: author.name,
       referenceCost: referenceCost.value,
       inventoriable: inventoriable.value,
+      minQuantity: null,
+      reorderPoint: null,
     };
     itemRefByKey.set(fields.nameKey, { kind: 'new', index: plannedItems.length });
     plannedItems.push({ provisionalId, kind, item, categoryRef: entry.category, parentRef: entry.parent, fila });

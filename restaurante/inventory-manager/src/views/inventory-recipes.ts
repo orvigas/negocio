@@ -1,14 +1,17 @@
 import {
+  INVENTORY_MANAGER_ROLES,
   INVENTORY_RECIPE_ITEM_TYPES,
   INVENTORY_UNITS,
   type CostedRecipeLine,
   type CurrentRecipe,
   type InventoryCostSource,
   type InventoryItemType,
+  type RecipeDetailKitchenResponse,
   type RecipeDetailResponse,
   type RecipeIngredientsResponse,
   type RecipeItemRef,
   type RecipeLineDto,
+  type RecipeListKitchenResponse,
   type RecipeListResponse,
   type RecipeVersionResponse,
   type RecipeVersionSummary,
@@ -104,6 +107,15 @@ export function money(text: string): string {
   return `$${(cents / 100n).toLocaleString('es-MX')}.${(cents % 100n).toString().padStart(2, '0')}`;
 }
 
+/**
+ * Costo unitario con sus 4 decimales («21.3333» -> «$21.3333»): RN-T3-10 y PV-13, decisión A del usuario
+ * en REQUIREMENT_AMBIGUITY-1 del QA del PR 3a. Los importes y valores siguen con 2 (`money` y `signedMoney`). REQ-F-052 (CA-22): también en las recetas.
+ */
+export function unitCost(text: string): string {
+  const [integer = '0', fraction = ''] = text.split('.');
+  return `$${BigInt(integer).toLocaleString('es-MX')}.${fraction.padEnd(4, '0').slice(0, 4)}`;
+}
+
 /** Datos del artículo que muestra el editor (sin la API, solo lo que se conoce). */
 export interface RecipeEditorItem {
   id: number;
@@ -171,7 +183,8 @@ export function createRecipeViews({ render, join, attrs, page, notice, errorSumm
   }
 
   const quantityText = (quantity: string, unit: string | null) => `${trimDecimal(quantity)}${unit ? ` ${unit}` : ''}`;
-  const unitCostText = (cost: string | null, baseUnit: string | null) => (cost === null ? 'Sin costo' : `${money(cost)}${baseUnit ? ` / ${baseUnit}` : ''}`);
+  // REQ-F-052 (CA-22): el costo unitario va con sus 4 decimales, como en el Kardex; los totales, con 2 (`money`).
+  const unitCostText = (cost: string | null, baseUnit: string | null) => (cost === null ? 'Sin costo' : `${unitCost(cost)}${baseUnit ? ` / ${baseUnit}` : ''}`);
   const flag = (text: string, modifier: string) => render('partials/recipe-flag', { text, modifier, toneClass: modifier === 'inactive' ? 'text-error' : 'text-maiz' });
   const cell = (text: string, align = '') => render('partials/recipe-cell', { text, align });
   const cellHtml = (content: SafeHtml, align = '') => render('partials/recipe-cell-html', { content, align });
@@ -270,8 +283,56 @@ export function createRecipeViews({ render, join, attrs, page, notice, errorSumm
     });
   }
 
+  /**
+   * Receta para Cocina (REQ-F-052, RN-T4-8 y CA-19): rendimiento, ingredientes con neta, merma y bruta, y
+   * el historial; sin costos, sin acciones y sin enlace a la ficha (no tiene acceso).
+   */
+  function recipeKitchen(context: PageContext, detail: RecipeDetailKitchenResponse, notices: SafeHtml[]): SafeHtml {
+    const { item, current, versions } = detail;
+    const warnings: SafeHtml[] = [];
+    let content: SafeHtml;
+    if (current) {
+      const { version } = current;
+      const inactive = version.lines.filter((line) => current.inactiveIngredientIds.includes(line.ingredient.id));
+      if (inactive.length > 0) warnings.push(notice({ tone: 'warning', title: 'Esta versión usa ingredientes inactivos.', paragraphs: [inactive.map((line) => line.ingredient.name).join(', ')] }));
+      content = join([
+        render('partials/inventory-section', {
+          id: 'vigente',
+          title: `Versión ${version.number} vigente`,
+          content: render('partials/recipe-summary', {
+            rows: join([
+              render('partials/inventory-data-row', { term: 'Vigencia', value: versionDates(version) }),
+              render('partials/inventory-data-row', { term: 'Rendimiento', value: quantityText(version.yieldQuantity, item.baseUnit) }),
+              render('partials/inventory-data-row', { term: 'Nota', value: version.note ?? '—' }),
+            ]),
+          }),
+        }),
+        render('partials/inventory-section', {
+          id: 'ingredientes',
+          title: 'Ingredientes',
+          content: join([
+            render('partials/inventory-paragraph', { text: 'Neta: lo aprovechable tras la merma, en la unidad capturada. Bruta: lo que hay que surtir, en la unidad base del ingrediente.' }),
+            linesTable('recipe-lines-caption', `Ingredientes de la versión ${version.number}`, version.lines, false),
+          ]),
+        }),
+      ]);
+    } else {
+      content = render('partials/inventory-section', { id: 'vigente', title: 'Sin receta vigente', content: render('partials/empty', { text: 'Este artículo no tiene receta vigente.' }) });
+    }
+    return recipePage(`Receta de ${item.name}`, context, render('pages/inventory-recipe', {
+      itemLink: none(),
+      name: item.name,
+      type: TYPE_LABELS[item.type],
+      actions: none(),
+      notices: join([...notices, ...warnings]),
+      content,
+      history: render('partials/inventory-section', { id: 'versiones', title: 'Historial de versiones', content: historyList(versions) }),
+    }));
+  }
+
   return {
-    inventoryRecipes({ context, filter, list, errors = {}, notices = [] }: { context: PageContext; filter: { tipo: string; q: string }; list: RecipeListResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+    /** Recetas vigentes (RF-1). REQ-F-052: para Cocina (`costsVisible: false`), sin la columna de costo. */
+    inventoryRecipes({ context, filter, list, errors = {}, notices = [] }: { context: PageContext; filter: { tipo: string; q: string }; list: RecipeListResponse | RecipeListKitchenResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
       const fieldsNotice = Object.keys(errors).length > 0 ? [notice({ tone: 'error', title: 'Revisa los filtros.', paragraphs: Object.values(errors) })] : [];
       const typeField = describe('tipo', null, errors.tipo);
       const filters = join([
@@ -282,24 +343,28 @@ export function createRecipeViews({ render, join, attrs, page, notice, errorSumm
       let pagination: SafeHtml = none();
       let summary = '';
       if (list) {
-        const { recipes, page: info } = list;
+        const { page: info } = list;
+        const costs = !('costsVisible' in list);
         const pages = Math.max(1, Math.ceil(info.total / info.size));
         summary = info.total === 1 ? '1 receta vigente.' : `${info.total} recetas vigentes.`;
+        const costCell = (entry: RecipeListResponse['recipes'][number]) =>
+          entry.unitCost === null
+            ? cellHtml(flag(entry.missingCount === 1 ? 'Sin costo (falta 1)' : `Sin costo (faltan ${entry.missingCount})`, 'missing'), 'text-right')
+            : cell(unitCostText(entry.unitCost, entry.item.baseUnit), 'text-right tabular-nums');
+        const entries: readonly (RecipeListResponse['recipes'][number] | RecipeListKitchenResponse['recipes'][number])[] = list.recipes;
         results =
-          recipes.length > 0
+          entries.length > 0
             ? table(
                 'recipe-list-caption',
-                'Recetas vigentes con su costo teórico por unidad',
-                ['Artículo', 'Tipo', ['Rendimiento', 'text-right'], ['Costo por unidad', 'text-right'], 'Vigente desde', 'Avisos'],
-                recipes.map((entry) =>
+                costs ? 'Recetas vigentes con su costo teórico por unidad' : 'Recetas vigentes',
+                ['Artículo', 'Tipo', ['Rendimiento', 'text-right'], ...(costs ? [['Costo por unidad', 'text-right'] as [string, string]] : []), 'Vigente desde', 'Avisos'],
+                entries.map((entry) =>
                   render('partials/recipe-row', {
                     cells: join([
                       render('partials/recipe-cell-head', { content: render('partials/recipe-link', { href: recipePath(entry.item.id), text: entry.item.name }) }),
                       cell(TYPE_LABELS[entry.item.type]),
                       cell(quantityText(entry.yieldQuantity, entry.item.baseUnit), 'text-right tabular-nums'),
-                      entry.unitCost === null
-                        ? cellHtml(flag(entry.missingCount === 1 ? 'Sin costo (falta 1)' : `Sin costo (faltan ${entry.missingCount})`, 'missing'), 'text-right')
-                        : cell(unitCostText(entry.unitCost, entry.item.baseUnit), 'text-right tabular-nums'),
+                      ...('unitCost' in entry ? [costCell(entry)] : []),
                       cell(displayDate(entry.validFrom)),
                       entry.usesInactive ? cellHtml(flag('Usa artículos inactivos', 'inactive')) : cell('—'),
                     ]),
@@ -328,10 +393,22 @@ export function createRecipeViews({ render, join, attrs, page, notice, errorSumm
           });
         }
       }
-      return recipePage('Recetas del inventario', context, render('pages/inventory-recipes', { notices: join([...notices, ...fieldsNotice]), filters, summary, results, pagination }));
+      return recipePage('Recetas del inventario', context, render('pages/inventory-recipes', {
+        // DEF-002 (QA del PR 1 de REQ-F-052): a Cocina no se le mencionan costos ni la ficha (no tiene acceso).
+        intro: INVENTORY_MANAGER_ROLES.includes(context.user.role)
+          ? 'Recetas vigentes de los artículos Intermedios y Compuestos, con su costo teórico por unidad (con IVA). Para crear una receta, abre la ficha del artículo y elige «Receta».'
+          : 'Recetas vigentes de los artículos Intermedios y Compuestos, con su rendimiento y sus ingredientes.',
+        notices: join([...notices, ...fieldsNotice]),
+        filters,
+        summary,
+        results,
+        pagination,
+      }));
     },
 
-    inventoryRecipe({ context, detail, notices = [] }: { context: PageContext; detail: RecipeDetailResponse; notices?: SafeHtml[] }): SafeHtml {
+    /** Receta del artículo (RF-2). REQ-F-052: la de Cocina, sin costos (`recipeKitchen`). */
+    inventoryRecipe({ context, detail, notices = [] }: { context: PageContext; detail: RecipeDetailResponse | RecipeDetailKitchenResponse; notices?: SafeHtml[] }): SafeHtml {
+      if ('costsVisible' in detail) return recipeKitchen(context, detail, notices);
       const { item, current, versions } = detail;
       const actions: SafeHtml[] = [];
       if (item.active) actions.push(render('partials/action-link', { href: recipeEditPath(item.id), label: current ? 'Nueva versión' : 'Crear receta' }));
@@ -390,7 +467,7 @@ export function createRecipeViews({ render, join, attrs, page, notice, errorSumm
         content = render('partials/inventory-section', { id: 'vigente', title: 'Sin receta vigente', content: render('partials/empty', { text: item.active ? 'Este artículo no tiene receta vigente. Usa «Crear receta» para capturarla.' : 'Este artículo no tiene receta vigente.' }) });
       }
       return recipePage(`Receta de ${item.name}`, context, render('pages/inventory-recipe', {
-        itemHref: itemPath(item.id),
+        itemLink: render('partials/recipe-item-link', { href: itemPath(item.id) }),
         name: item.name,
         type: TYPE_LABELS[item.type],
         actions: join(actions),

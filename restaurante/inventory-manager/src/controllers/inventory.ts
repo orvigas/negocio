@@ -9,7 +9,7 @@ import {
 import type { Logger, SafeHtml } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
-import { displayDate, type Views } from '../views/index.ts';
+import { displayDate, inventoryHome, type Views } from '../views/index.ts';
 import { KARDEX_PAGE_PARAM } from '../views/inventory-kardex.ts';
 import {
   CATEGORIES_PATH,
@@ -71,7 +71,7 @@ export interface InventoryController {
 const ITEM_BODY_LIMIT = 16 * 1024;
 const SMALL_LIMIT = 4 * 1024;
 const UNIT_FIELDS = Array.from({ length: UNIT_SLOTS }, (_, slot) => [unitField(slot, 'name'), unitField(slot, 'factor')]).flat();
-const ITEM_DATA_FIELDS = ['_csrf', 'action', 'kind', 'name', 'description', 'type', 'categoryId', 'sku', 'baseUnit', 'referenceCost', 'inventoriable', ...UNIT_FIELDS];
+const ITEM_DATA_FIELDS = ['_csrf', 'action', 'kind', 'name', 'description', 'type', 'categoryId', 'sku', 'baseUnit', 'referenceCost', 'inventoriable', 'minQuantity', 'reorderPoint', ...UNIT_FIELDS];
 const ITEM_CREATE_FIELDS = Object.freeze([...ITEM_DATA_FIELDS, 'requestId', 'parentId']);
 const ITEM_UPDATE_FIELDS = Object.freeze([...ITEM_DATA_FIELDS, 'version']);
 const STATUS_FIELDS = Object.freeze(['_csrf', 'version', 'variants', 'recipes']);
@@ -121,7 +121,7 @@ function unitErrorsToSlots(errors: Record<string, string>, slots: readonly numbe
 export function createInventoryController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): InventoryController {
   const kit = createControllerKit({ config, api, views, logger });
   const { send, seeOther, failureReason, isUnavailable, readClosedForm, fieldErrors, idOf, credentials } = kit;
-  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, kit, views });
+  const { notFound, inventorySession, readSession, apiFailure } = createInventoryAccess({ config, api, kit, views });
 
   function successNotices(ctx: Ctx): SafeHtml[] {
     const { ok } = ctx.query;
@@ -173,7 +173,7 @@ export function createInventoryController({ config, api, views, logger }: { conf
    * hereda la categoría). El costo de referencia y el inventariable (REQ-F-050) solo van si el formulario
    * los mostró (`shown`): en un alta, el costo solo si se escribió.
    */
-  function itemInput(kind: InventoryItemKind, values: ItemFormValues, shown: { referenceCost: boolean; inventoriable: boolean }, mode: 'create' | 'edit') {
+  function itemInput(kind: InventoryItemKind, values: ItemFormValues, shown: { referenceCost: boolean; inventoriable: boolean; thresholds: boolean }, mode: 'create' | 'edit') {
     const { units, slots } = packagingUnits(values);
     const common = { name: values.name, description: values.description };
     const stock = kind === 'parent' ? {} : { sku: values.sku, baseUnit: values.baseUnit, units };
@@ -181,7 +181,10 @@ export function createInventoryController({ config, api, views, logger }: { conf
     const cost = values.referenceCost.trim();
     const referenceCost = mode === 'create' ? (cost === '' ? {} : { referenceCost: cost }) : shown.referenceCost ? { referenceCost: cost === '' ? null : cost } : {};
     const inventoriable = shown.inventoriable ? { inventoriable: values.inventoriable } : {};
-    return { input: { ...common, ...stock, ...category, ...referenceCost, ...inventoriable }, slots };
+    // REQ-F-052 (RF-T4-5): vacío = sin umbral (null).
+    const threshold = (text: string) => (text.trim() === '' ? null : text.trim());
+    const thresholds = shown.thresholds ? { minQuantity: threshold(values.minQuantity), reorderPoint: threshold(values.reorderPoint) } : {};
+    return { input: { ...common, ...stock, ...category, ...referenceCost, ...inventoriable, ...thresholds }, slots };
   }
 
   function domainNotice(message: string): SafeHtml {
@@ -245,8 +248,11 @@ export function createInventoryController({ config, api, views, logger }: { conf
   }
 
   return Object.freeze<InventoryController>({
+    /** `/inventario`: al inicio del inventario según el rol (DEF-001 del QA del PR 1 de REQ-F-052: Cocina, a Existencias). */
     async root(ctx) {
-      seeOther(ctx, ITEMS_PATH);
+      const auth = await readSession(ctx, ITEMS_PATH);
+      if (!auth) return;
+      seeOther(ctx, inventoryHome(auth.user.role));
     },
 
     async items(ctx) {

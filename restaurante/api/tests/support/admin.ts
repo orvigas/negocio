@@ -67,6 +67,8 @@ export const ADMIN: TestUser = { username: 'ana', displayName: 'Ana Admin', role
 export const MOLOTES_EDITOR: TestUser = { username: 'eli', displayName: 'Eli Molotes', role: 'editor', businesses: ['molotes'] };
 /** Gerente (REQ-F-049): solo el inventario, sin negocios. */
 export const MANAGER: TestUser = { username: 'gema', displayName: 'Gema Gerente', role: 'gerente', businesses: [] };
+/** Cocina/Producción (REQ-F-052): solo el inventario, sin costos, sin negocios. */
+export const KITCHEN: TestUser = { username: 'cora', displayName: 'Cora Cocina', role: 'cocina', businesses: [] };
 
 /** Entrada de auditoría del doble (misma forma que la de `user_audit`, sin hashes). */
 export interface FakeAudit {

@@ -63,17 +63,21 @@ import {
 import {
   inventoryRecipePaths,
   recipeCloseResponseSchema,
+  recipeDetailKitchenResponseSchema,
   recipeDetailResponseSchema,
   recipeIngredientsResponseSchema,
+  recipeListKitchenResponseSchema,
   recipeListResponseSchema,
   recipeSaveResponseSchema,
   recipeUsedInResponseSchema,
   recipeVersionResponseSchema,
   type RecipeCloseRequest,
   type RecipeCloseResponse,
+  type RecipeDetailKitchenResponse,
   type RecipeDetailResponse,
   type RecipeIngredientsResponse,
   type RecipeListFilter,
+  type RecipeListKitchenResponse,
   type RecipeListResponse,
   type RecipeSaveRequest,
   type RecipeSaveResponse,
@@ -88,6 +92,9 @@ import {
   kardexDocumentWriteResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  reorderResponseSchema,
+  reorderSummaryResponseSchema,
+  stockKitchenResponseSchema,
   stockResponseSchema,
   supplierDetailResponseSchema,
   supplierListResponseSchema,
@@ -104,6 +111,9 @@ import {
   type PurchaseRequest,
   type ReversalRequest,
   type StockFilter,
+  type ReorderResponse,
+  type ReorderSummaryResponse,
+  type StockKitchenResponse,
   type StockResponse,
   type SupplierCreateRequest,
   type SupplierDetailResponse,
@@ -252,9 +262,10 @@ export interface AdminApiClient {
   createInventoryCategory(auth: AdminCredentials, input: InventoryCategoryRequest, idempotencyKey?: string): Promise<AdminApiResult<InventoryCategoryResponse>>;
   renameInventoryCategory(auth: AdminCredentials, id: number, input: InventoryCategoryRequest): Promise<AdminApiResult<InventoryCategoryResponse>>;
   setInventoryCategoryActive(auth: AdminCredentials, id: number, active: boolean): Promise<AdminApiResult<InventoryCategoryResponse>>;
-  // Recetas del inventario (administradores y gerentes; REQ-F-050).
-  listInventoryRecipes(auth: AdminCredentials, filter?: RecipeListFilter): Promise<AdminApiResult<RecipeListResponse>>;
-  getInventoryRecipe(auth: AdminCredentials, itemId: number): Promise<AdminApiResult<RecipeDetailResponse>>;
+  // Recetas del inventario (administradores y gerentes; REQ-F-050). REQ-F-052: la lista, la receta y la
+  // versión también para Cocina, sin costos (`costsVisible: false`).
+  listInventoryRecipes(auth: AdminCredentials, filter?: RecipeListFilter): Promise<AdminApiResult<RecipeListResponse | RecipeListKitchenResponse>>;
+  getInventoryRecipe(auth: AdminCredentials, itemId: number): Promise<AdminApiResult<RecipeDetailResponse | RecipeDetailKitchenResponse>>;
   getInventoryRecipeVersion(auth: AdminCredentials, versionId: number): Promise<AdminApiResult<RecipeVersionResponse>>;
   inventoryRecipeIngredients(auth: AdminCredentials): Promise<AdminApiResult<RecipeIngredientsResponse>>;
   inventoryRecipeUsedIn(auth: AdminCredentials, itemId: number): Promise<AdminApiResult<RecipeUsedInResponse>>;
@@ -277,7 +288,11 @@ export interface AdminApiClient {
   reverseDocument(auth: AdminCredentials, documentId: number, input: ReversalRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>>;
   listKardexDocuments(auth: AdminCredentials, filter?: KardexDocumentFilter): Promise<AdminApiResult<KardexDocumentListResponse>>;
   getKardexDocument(auth: AdminCredentials, id: number): Promise<AdminApiResult<KardexDocumentDetailResponse>>;
-  listStock(auth: AdminCredentials, filter?: StockFilter): Promise<AdminApiResult<StockResponse>>;
+  /** REQ-F-052: también Cocina, sin costos (`costsVisible: false`). */
+  listStock(auth: AdminCredentials, filter?: StockFilter): Promise<AdminApiResult<StockResponse | StockKitchenResponse>>;
+  /** Lista Por reordenar y resumen del aviso de la cabecera (REQ-F-052; todos los roles del inventario). */
+  listReorder(auth: AdminCredentials, page?: string): Promise<AdminApiResult<ReorderResponse>>;
+  reorderSummary(auth: AdminCredentials): Promise<AdminApiResult<ReorderSummaryResponse>>;
   getItemKardex(auth: AdminCredentials, itemId: number, page?: string): Promise<AdminApiResult<ItemKardexResponse>>;
 }
 
@@ -428,8 +443,8 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     renameInventoryCategory: (auth, id, input) => request('PUT', inventoryPaths.category(id), { auth, body: input, schema: inventoryCategoryResponseSchema }),
     setInventoryCategoryActive: (auth, id, active) =>
       request('POST', inventoryPaths.categoryStatus(id, active ? 'reactivar' : 'desactivar'), { auth, body: {}, schema: inventoryCategoryResponseSchema }),
-    listInventoryRecipes: (auth, filter) => request('GET', `${inventoryRecipePaths.list}${recipeQuery(filter)}`, { auth, schema: recipeListResponseSchema }),
-    getInventoryRecipe: (auth, itemId) => request('GET', inventoryRecipePaths.item(itemId), { auth, schema: recipeDetailResponseSchema }),
+    listInventoryRecipes: (auth, filter) => request('GET', `${inventoryRecipePaths.list}${recipeQuery(filter)}`, { auth, schema: z.union([recipeListResponseSchema, recipeListKitchenResponseSchema]) }),
+    getInventoryRecipe: (auth, itemId) => request('GET', inventoryRecipePaths.item(itemId), { auth, schema: z.union([recipeDetailResponseSchema, recipeDetailKitchenResponseSchema]) }),
     getInventoryRecipeVersion: (auth, versionId) => request('GET', inventoryRecipePaths.version(versionId), { auth, schema: recipeVersionResponseSchema }),
     inventoryRecipeIngredients: (auth) => request('GET', inventoryRecipePaths.ingredients, { auth, schema: recipeIngredientsResponseSchema }),
     inventoryRecipeUsedIn: (auth, itemId) => request('GET', inventoryRecipePaths.usedIn(itemId), { auth, schema: recipeUsedInResponseSchema }),
@@ -454,7 +469,9 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
       request('GET', `${inventoryKardexPaths.documents}${spanishQuery([['tipo', type], ['proveedor', supplierId], ['pagina', page]])}`, { auth, schema: kardexDocumentListResponseSchema }),
     getKardexDocument: (auth, id) => request('GET', inventoryKardexPaths.document(id), { auth, schema: kardexDocumentDetailResponseSchema }),
     listStock: (auth, { q, categoryId, type, status, page } = {}) =>
-      request('GET', `${inventoryKardexPaths.stock}${spanishQuery([['q', q], ['categoria', categoryId], ['tipo', type], ['estado', status], ['pagina', page]])}`, { auth, schema: stockResponseSchema }),
+      request('GET', `${inventoryKardexPaths.stock}${spanishQuery([['q', q], ['categoria', categoryId], ['tipo', type], ['estado', status], ['pagina', page]])}`, { auth, schema: z.union([stockResponseSchema, stockKitchenResponseSchema]) }),
+    listReorder: (auth, page) => request('GET', `${inventoryKardexPaths.reorder}${spanishQuery([['pagina', page]])}`, { auth, schema: reorderResponseSchema }),
+    reorderSummary: (auth) => request('GET', inventoryKardexPaths.reorderSummary, { auth, schema: reorderSummaryResponseSchema }),
     getItemKardex: (auth, itemId, page) => request('GET', `${inventoryKardexPaths.itemKardex(itemId)}${spanishQuery([['pagina', page]])}`, { auth, schema: itemKardexResponseSchema }),
   });
 }

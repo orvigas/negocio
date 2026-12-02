@@ -3,9 +3,10 @@ import type { Context } from 'koa';
 import { CSRF_HEADER } from '@restaurante/contracts';
 import {
   canEditBusiness,
-  canManageInventory,
+  hasInventoryPermission,
   isAdmin,
   resolveSession,
+  type InventoryPermission,
   type SessionInfo,
   type SessionStore,
   type UserRecord,
@@ -44,8 +45,12 @@ export interface AdminAccess {
    * bot (REQ-F-043): igual, con su propio mensaje de 403.
    */
   adminOnly(ctx: Context, options: { write: boolean; forbiddenMessage?: string }): Promise<AdminAuth>;
-  /** Inventario (REQ-F-049, RF-9): sesión (401) -> rol administrador o gerente (403) -> en escrituras, el CSRF (403). */
-  inventory(ctx: Context, options: { write: boolean }): Promise<AdminAuth>;
+  /**
+   * Inventario (REQ-F-049, RF-9; REQ-F-052, RN-T4-8): sesión (401) -> permiso del inventario (403) -> en
+   * escrituras, el CSRF (403). Sin `permission`, `manage` (administrador o gerente): una ruta solo se abre
+   * a Cocina si lo dice explícitamente (`read` u `operate`).
+   */
+  inventory(ctx: Context, options: { write: boolean; permission?: InventoryPermission }): Promise<AdminAuth>;
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{1,128})$/;
@@ -104,9 +109,9 @@ export function createAdminAccess({
       return auth;
     },
 
-    async inventory(ctx, { write }) {
+    async inventory(ctx, { write, permission = 'manage' }) {
       const auth = await authenticate(ctx);
-      if (!canManageInventory(auth.user)) {
+      if (!hasInventoryPermission(auth.user, permission)) {
         logger.warn('admin_forbidden', { path: ctx.path, method: ctx.method, userId: auth.user.id });
         throw new ApiHttpError(403, 'FORBIDDEN_ROLE', 'No tienes permiso para gestionar el inventario.');
       }

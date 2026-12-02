@@ -110,6 +110,10 @@ export const inventoryItemSchema = z.object({
   referenceCost: costText.nullable(),
   /** false: no lleva existencias y se costea por su referencia (REQ-F-050, C-3). */
   inventoriable: z.boolean(),
+  /** Mínimo en la unidad base (REQ-F-052, RN-T4-6); null: sin mínimo. */
+  minQuantity: decimalText.nullable(),
+  /** Punto de reorden en la unidad base (REQ-F-052, RN-T4-6); null: sin punto de reorden. */
+  reorderPoint: decimalText.nullable(),
 });
 export type InventoryItem = z.infer<typeof inventoryItemSchema>;
 
@@ -208,6 +212,10 @@ export interface InventoryItemCreateRequest extends ItemFieldsRequest {
 /** Edición: `version` vigente; `overwrite` = "guardar encima" tras un 409. */
 export interface InventoryItemUpdateRequest extends ItemFieldsRequest {
   version: number;
+  /** REQ-F-052: texto decimal (≥ 0, 3 decimales) o null para quitarlo. Ausente: no cambia. */
+  minQuantity?: string | null;
+  /** REQ-F-052: texto decimal (≥ 0, 3 decimales, ≥ mínimo) o null para quitarlo. Ausente: no cambia. */
+  reorderPoint?: string | null;
   overwrite?: boolean;
   type?: string;
   categoryId?: number | string;

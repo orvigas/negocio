@@ -45,6 +45,7 @@ import {
   type StoredInventoryChange,
 } from './inventory-store.ts';
 import type { StockRow } from './kardex-schema.ts';
+import { readThresholds, thresholdsAllowed } from './reorder.ts';
 import { readId } from './text.ts';
 import { convertToBase, equivalences, type Equivalence, type InventoryUnit } from './units.ts';
 
@@ -194,6 +195,8 @@ function itemSnapshot(item: InventoryItem): Record<string, unknown> {
     active: item.active,
     referenceCost: item.referenceCost === null ? null : formatDecimal(item.referenceCost, COST_SCALE),
     inventoriable: item.inventoriable,
+    minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
+    reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
   };
 }
 
@@ -395,6 +398,9 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
           categoryId: categoryId as number,
           ...value,
           ...cost,
+          // REQ-F-052: los umbrales se definen al editar el artículo.
+          minQuantity: null,
+          reorderPoint: null,
           active: true,
           version: 1,
           createdAt: at,
@@ -433,6 +439,11 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
         if (!fields.ok) Object.assign(errors, fields.errors);
         const cost = readCostInput(input, current, errors);
         Object.assign(errors, costFieldErrors(current.kind, current.type, cost.referenceCost, cost.inventoriable));
+        // REQ-F-052 (RF-T4-5, RN-T4-6): umbrales solo en artículos con existencias; editables aunque el
+        // artículo esté bloqueado por uso. Si deja de llevar existencias, se quitan (queda en el historial).
+        const allowed = thresholdsAllowed({ kind: current.kind, type: current.type, inventoriable: cost.inventoriable });
+        const read = readThresholds(input, current, allowed, errors);
+        const thresholds = allowed ? read : { minQuantity: null, reorderPoint: null };
         if (!fields.ok || Object.keys(errors).length > 0) throw new InventoryValidationError(errors);
         if (current.version !== version) throw conflictOf(current);
         if (cost.inventoriable !== current.inventoriable && (await tx.hasMovements(id))) {
@@ -444,7 +455,7 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
         const unitsChanged = fields.value.baseUnit !== current.baseUnit || JSON.stringify(unitsSnapshot(fields.value.units)) !== JSON.stringify(unitsSnapshot(current.units));
         if (unitsChanged && (await tx.isInUse(id))) throw new ItemLockedError();
 
-        const next: InventoryItem = { ...current, ...fields.value, ...cost, categoryId };
+        const next: InventoryItem = { ...current, ...fields.value, ...cost, ...thresholds, categoryId };
         if (diff(itemSnapshot(current), itemSnapshot(next)).length === 0) return current;
         if (fields.value.sku !== null && skuKey(fields.value.sku) !== (current.sku === null ? null : skuKey(current.sku))) await claimSku(tx, fields.value.sku, id, at);
 

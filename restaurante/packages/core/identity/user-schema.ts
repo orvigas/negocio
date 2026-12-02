@@ -5,11 +5,15 @@ import { BUSINESS_IDS, type BusinessId } from '../shared/index.ts';
  * por los formularios, el arranque (ADMIN_USER) y el comando de recuperación.
  */
 
-/** `gerente` (REQ-F-049, RF-9): solo el inventario; sin negocios. Va al final, como en el ENUM de MySQL. */
-export const ROLES = Object.freeze(['admin', 'editor', 'gerente'] as const);
+/**
+ * `gerente` (REQ-F-049, RF-9): solo el inventario; sin negocios. `cocina` (REQ-F-052, RF-T4-8): consulta del
+ * inventario sin costos y la operación de cocina; sin negocios. Cada valor nuevo va al final, como en el
+ * ENUM de MySQL.
+ */
+export const ROLES = Object.freeze(['admin', 'editor', 'gerente', 'cocina'] as const);
 export type Role = (typeof ROLES)[number];
 
-export const ROLE_LABELS: Readonly<Record<Role, string>> = Object.freeze({ admin: 'Administrador', editor: 'Editor', gerente: 'Gerente' });
+export const ROLE_LABELS: Readonly<Record<Role, string>> = Object.freeze({ admin: 'Administrador', editor: 'Editor', gerente: 'Gerente', cocina: 'Cocina/Producción' });
 
 export const USERNAME_MAX_LENGTH = 60;
 export const DISPLAY_NAME_MAX_LENGTH = 60;
@@ -88,7 +92,7 @@ export interface UserData {
   username: string;
   displayName: string;
   role: Role;
-  /** Negocios del editor; vacío para el administrador (los tiene todos de forma implícita) y el gerente. */
+  /** Negocios del editor; vacío para el administrador (los tiene todos de forma implícita), el gerente y cocina. */
   businesses: BusinessId[];
 }
 
@@ -118,7 +122,7 @@ export function validateUserData(values: UserFormValues): { data: UserData | nul
   else if (values.role === 'editor' && values.businesses.length === 0) errors.businesses = 'Asigna al menos un negocio al editor.';
 
   if (Object.keys(errors).length > 0 || !isRole(values.role)) return { data: null, errors };
-  // Solo el editor tiene negocios: el administrador los tiene todos y el gerente ninguno (REQ-F-049).
+  // Solo el editor tiene negocios: el administrador los tiene todos; el gerente (REQ-F-049) y cocina (REQ-F-052), ninguno.
   const businesses = values.role === 'editor' ? BUSINESS_IDS.filter((businessId) => values.businesses.includes(businessId)) : [];
   return { data: { username, displayName, role: values.role, businesses }, errors };
 }

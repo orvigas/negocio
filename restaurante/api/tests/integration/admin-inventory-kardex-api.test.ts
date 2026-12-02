@@ -10,6 +10,11 @@ import {
   kardexDocumentWriteResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  recipeDetailKitchenResponseSchema,
+  recipeListKitchenResponseSchema,
+  reorderResponseSchema,
+  reorderSummaryResponseSchema,
+  stockKitchenResponseSchema,
   stockResponseSchema,
   supplierDetailResponseSchema,
   supplierListResponseSchema,
@@ -17,7 +22,7 @@ import {
   validationErrorSchema,
 } from '@restaurante/contracts';
 
-import { ADMIN, MANAGER, MOLOTES_EDITOR, call, session, startAdmin, type AdminHarness, type Session } from '../support/admin.ts';
+import { ADMIN, KITCHEN, MANAGER, MOLOTES_EDITOR, call, session, startAdmin, type AdminHarness, type Session } from '../support/admin.ts';
 
 /**
  * Proveedores, Kardex y existencias en `/api/v1/admin/inventario` (REQ-F-051, T3), en proceso con el
@@ -268,5 +273,90 @@ describe('lecturas (RF-7, RF-8, RF-9)', () => {
     expect(options.items.map((i) => [i.name, i.avgCost, i.initialBalanceAllowed])).toEqual([['Masa ficticia', '20.0000', false]]);
     // «Hoy» en BUSINESS_TIMEZONE para la fecha del hecho de los formularios (RN-T3-3).
     expect(options.today).toBe(TODAY);
+  });
+});
+
+describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
+  const WRITES_AND_MANAGER_READS = [
+    { method: 'GET', path: `${I}/articulos` },
+    { method: 'GET', path: `${I}/articulos/1` },
+    { method: 'PUT', path: `${I}/articulos/1`, body: { version: 1, minQuantity: '1' } },
+    { method: 'POST', path: `${I}/articulos`, body: { type: 'insumo', name: 'X', baseUnit: 'kg' } },
+    { method: 'GET', path: `${I}/categorias` },
+    { method: 'GET', path: `${I}/proveedores` },
+    { method: 'GET', path: `${I}/kardex/opciones` },
+    { method: 'GET', path: `${I}/documentos` },
+    { method: 'GET', path: `${I}/documentos/1` },
+    { method: 'POST', path: `${I}/documentos/compras`, body: purchaseBody(1) },
+    { method: 'POST', path: `${I}/documentos/ajustes`, body: { occurredOn: TODAY, reason: 'otro', lines: [] } },
+    { method: 'POST', path: `${I}/documentos/1/reversion`, body: { reason: 'x' } },
+    { method: 'GET', path: `${I}/articulos/1/kardex` },
+    { method: 'GET', path: `${I}/recetas/ingredientes` },
+    { method: 'GET', path: `${I}/articulos/1/usado-en` },
+    { method: 'POST', path: `${I}/articulos/1/recetas`, body: { baseVersionId: null, yieldQuantity: '1', lines: [] } },
+    { method: 'POST', path: `${I}/articulos/1/recetas/cerrar`, body: { baseVersionId: 1 } },
+  ];
+
+  it('CA-18 y CA-20: Cocina recibe 403 FORBIDDEN_ROLE en el catálogo, los documentos, los ajustes y la edición de recetas, sin escribir nada', async () => {
+    const h = await startAdmin({ users: [KITCHEN] });
+    const cora = await session(h.url, KITCHEN);
+    for (const route of WRITES_AND_MANAGER_READS) {
+      const res = await call(h.url, route.path, cora, { method: route.method, body: route.body });
+      expect(res.status, `${route.method} ${route.path}`).toBe(403);
+      expect((await res.json()).error.code, `${route.method} ${route.path}`).toBe('FORBIDDEN_ROLE');
+    }
+    expect(h.inventoryStore.state.items).toHaveLength(0);
+    expect(h.inventoryStore.state.documents).toHaveLength(0);
+  });
+
+  it('CA-19: Cocina consulta existencias, Por reordenar y recetas sin ningún costo; el gerente fija los umbrales y ve la lista ordenada (CA-11)', async () => {
+    const h = await startAdmin({ users: [MANAGER, KITCHEN] });
+    const gema = await session(h.url, MANAGER);
+    const cora = await session(h.url, KITCHEN);
+    const { masa, categoryId } = await catalog(h, gema);
+    const sal = inventoryItemResponseSchema.parse((await post(h, gema, `${I}/articulos`, { categoryId, type: 'insumo', name: 'Sal ficticia', baseUnit: 'kg' })).json).item;
+    const salsa = inventoryItemResponseSchema.parse((await post(h, gema, `${I}/articulos`, { categoryId, type: 'intermedio', name: 'Salsa ficticia', baseUnit: 'kg' })).json).item;
+    await post(h, gema, `${I}/documentos/compras`, purchaseBody(masa.id)); // 50 kg a $20.
+
+    const thresholds = (item: { id: number; name: string; version: number; baseUnit: string | null }, body: Record<string, unknown>) =>
+      call(h.url, `${I}/articulos/${item.id}`, gema, { method: 'PUT', body: { version: item.version, categoryId, name: item.name, baseUnit: item.baseUnit, ...body } });
+    const bad = await thresholds(sal, { minQuantity: '5', reorderPoint: '2' });
+    expect(validationErrorSchema.parse(await bad.json()).error.fields).toEqual({ reorderPoint: 'El punto de reorden debe ser mayor o igual que el mínimo.' });
+    const saved = inventoryItemResponseSchema.parse(await (await thresholds(sal, { minQuantity: '2', reorderPoint: '5' })).json()).item;
+    expect([saved.minQuantity, saved.reorderPoint]).toEqual(['2.000', '5.000']);
+    expect((await thresholds({ ...masa, version: masa.version }, { units: [{ name: 'bulto', factor: '25' }], reorderPoint: '60' })).status).toBe(200);
+    await call(h.url, `${I}/articulos/${salsa.id}/recetas`, gema, { method: 'POST', body: { baseVersionId: null, yieldQuantity: '2', lines: [{ ingredientId: masa.id, quantity: '1', unit: 'kg' }] } });
+
+    // Existencias para Cocina: sin CPP, último costo, valor, «sin costo» ni totales; con el estado y los umbrales.
+    const raw = await (await call(h.url, `${I}/existencias`, cora)).json();
+    const stock = stockKitchenResponseSchema.parse(raw);
+    expect(JSON.stringify(raw)).not.toMatch(/avgCost|lastCost|"value"|noCost|totals|Cost/);
+    expect(stock.entries.map((e) => [e.item.name, e.quantity, e.reorderStatus, e.minQuantity, e.reorderPoint])).toEqual([
+      ['Masa ficticia', '50.000', 'por_reordenar', null, '60.000'],
+      ['Sal ficticia', '0.000', 'critico', '2.000', '5.000'],
+      ['Salsa ficticia', '0.000', null, null, null],
+    ]);
+    const noCost = await call(h.url, `${I}/existencias?estado=sin_costo`, cora);
+    expect(noCost.status).toBe(422);
+    // DEF-002 (QA del PR 1): el mensaje no le ofrece «sin costo».
+    expect(validationErrorSchema.parse(await noCost.json()).error.fields).toEqual({ estado: 'Elige todos, negativos, crítico o por reordenar.' });
+    expect(stockKitchenResponseSchema.parse(await (await call(h.url, `${I}/existencias?estado=critico`, cora)).json()).entries.map((e) => e.item.name)).toEqual(['Sal ficticia']);
+    // El gerente sigue viendo los costos, con el estado.
+    expect(stockResponseSchema.parse(await (await call(h.url, `${I}/existencias?estado=por_reordenar`, gema)).json()).entries.map((e) => [e.item.name, e.avgCost])).toEqual([['Masa ficticia', '20.0000']]);
+
+    for (const auth of [gema, cora]) {
+      const list = reorderResponseSchema.parse(await (await call(h.url, `${I}/reorden`, auth)).json());
+      expect(list.entries.map((e) => [e.item.name, e.status, e.deficit])).toEqual([
+        ['Sal ficticia', 'critico', '5.000'],
+        ['Masa ficticia', 'por_reordenar', '10.000'],
+      ]);
+      expect(reorderSummaryResponseSchema.parse(await (await call(h.url, `${I}/reorden/resumen`, auth)).json())).toEqual({ critical: 1, reorder: 1 });
+    }
+
+    const recipesRaw = await (await call(h.url, `${I}/recetas`, cora)).json();
+    expect(recipeListKitchenResponseSchema.parse(recipesRaw).recipes.map((r) => r.item.name)).toEqual(['Salsa ficticia']);
+    const recipeRaw = await (await call(h.url, `${I}/articulos/${salsa.id}/recetas`, cora)).json();
+    expect(recipeDetailKitchenResponseSchema.parse(recipeRaw).current?.version.lines.map((l) => l.grossBaseQuantity)).toEqual(['1.000']);
+    expect(JSON.stringify([recipesRaw, recipeRaw])).not.toMatch(/unitCost|"cost"|"total":[^\d]|missing/); // `page.total` es un número.
   });
 });

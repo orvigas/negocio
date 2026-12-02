@@ -60,17 +60,19 @@ const id = z.number().int().positive();
 export const loginRequestSchema = z.object({ username: z.string().max(200), password: z.string().max(1024) });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
-/** Roles (copia de `ROLES` de core; una prueba de `api/` comprueba que coinciden). `gerente`: REQ-F-049. */
-export const USER_ROLES = Object.freeze(['admin', 'editor', 'gerente'] as const);
+/** Roles (copia de `ROLES` de core; una prueba de `api/` comprueba que coinciden). `gerente`: REQ-F-049; `cocina`: REQ-F-052. */
+export const USER_ROLES = Object.freeze(['admin', 'editor', 'gerente', 'cocina'] as const);
 export type UserRole = (typeof USER_ROLES)[number];
-/** Roles que usan el inventario (REQ-F-049, PV-1): solo para la interfaz; la autoridad es la API. */
-export const INVENTORY_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
+/** Roles que usan el inventario (REQ-F-049, PV-1; REQ-F-052, cocina): solo para la interfaz; la autoridad es la API. */
+export const INVENTORY_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cocina']);
+/** Roles que gestionan todo el inventario y ven sus costos (REQ-F-052, RN-T4-8): solo para la interfaz. */
+export const INVENTORY_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
 
 export const adminUserSchema = z.object({
   id,
   name: z.string(),
   role: z.enum(USER_ROLES),
-  /** Negocios en los que puede editar (el administrador, todos; el gerente, ninguno). */
+  /** Negocios en los que puede editar (el administrador, todos; el gerente y cocina, ninguno). */
   businesses: z.array(businessId),
 });
 export type AdminUser = z.infer<typeof adminUserSchema>;
@@ -179,7 +181,7 @@ export const managedUserSchema = z.object({
   username: z.string(),
   displayName: z.string(),
   role: z.enum(USER_ROLES),
-  /** Negocios asignados (editor); vacío para el administrador, que los tiene todos, y para el gerente. */
+  /** Negocios asignados (editor); vacío para el administrador, que los tiene todos, y para el gerente y cocina. */
   businesses: z.array(businessId),
   active: z.boolean(),
   /** ISO con la zona del negocio; null si nunca entró. */

@@ -36,6 +36,7 @@ import {
   type StockRow,
   type T3DocumentType,
 } from './kardex-schema.ts';
+import { compareReorder, reorderDeficit, reorderStatus, type ReorderStatus } from './reorder.ts';
 import type { Supplier } from './supplier-schema.ts';
 import { readId, readOptionalText, searchKey } from './text.ts';
 import { MAX_QUANTITY, UNIT_CONVERSION_CODES, UnitConversionError, convertToBase } from './units.ts';
@@ -99,7 +100,8 @@ export interface ReversalInput {
   reason?: unknown;
 }
 
-export const STOCK_STATUSES = Object.freeze(['all', 'negative', 'no_cost'] as const);
+/** Filtro de Existencias. `critical` y `reorder` (REQ-F-052, RF-T4-6): estado de reposición. */
+export const STOCK_STATUSES = Object.freeze(['all', 'negative', 'no_cost', 'critical', 'reorder'] as const);
 export type StockStatus = (typeof STOCK_STATUSES)[number];
 
 export interface StockListFilterInput {
@@ -120,6 +122,8 @@ export interface StockEntry {
   value: bigint | null;
   negative: boolean;
   noCost: boolean;
+  /** Estado de reposición al consultar (REQ-F-052, RN-T4-6); null: ninguno. */
+  reorderStatus: ReorderStatus | null;
 }
 
 export interface StockPage {
@@ -132,6 +136,26 @@ export interface StockPage {
     noCostCount: number;
   };
   page: { number: number; size: number; total: number };
+}
+
+/** Entrada de la lista Por reordenar (REQ-F-052, RF-T4-6): sin costos (la ven también Cocina). */
+export interface ReorderEntry {
+  item: InventoryItem;
+  categoryName: string;
+  quantity: bigint;
+  status: ReorderStatus;
+  /** Escala 3: lo que falta para llegar al punto de reorden (o al mínimo). */
+  deficit: bigint;
+}
+
+export interface ReorderPage {
+  entries: ReorderEntry[];
+  page: { number: number; size: number; total: number };
+}
+
+export interface ReorderSummary {
+  critical: number;
+  reorder: number;
 }
 
 export interface ItemKardex {
@@ -197,6 +221,10 @@ export interface KardexRepository {
   getDocument(id: number): Promise<DocumentDetail>;
   listDocuments(filter?: DocumentListFilterInput): Promise<DocumentPage>;
   listStock(filter?: StockListFilterInput): Promise<StockPage>;
+  /** Lista Por reordenar (REQ-F-052, RF-T4-6): Críticos primero; cada grupo por déficit de mayor a menor. */
+  listReorder(page?: unknown): Promise<ReorderPage>;
+  /** Cuántos artículos están en Crítico y en Por reordenar (aviso de la cabecera). */
+  reorderSummary(): Promise<ReorderSummary>;
   itemKardex(itemId: number, page?: unknown): Promise<ItemKardex>;
   /** Opciones de los formularios y «hoy» en BUSINESS_TIMEZONE (fecha del hecho por defecto). */
   formOptions(): Promise<{ items: FormOption[]; suppliers: Supplier[]; today: string }>;
@@ -494,6 +522,25 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       }
       throw err;
     }
+  }
+
+  /**
+   * Artículos en Crítico o Por reordenar (REQ-F-052, RN-T4-6), ordenados para la lista. Como Existencias:
+   * solo los que llevan existencias, y un inactivo solo si su existencia no es 0 (DT-T3-5).
+   */
+  async function reorderEntries(reader: InventoryStoreReader): Promise<ReorderEntry[]> {
+    const [stock, categories] = await Promise.all([reader.allStock(), reader.listCategories()]);
+    const items = new Map((await reader.itemsByIds(stock.map((row) => row.itemId))).map((item) => [item.id, item]));
+    const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+    const entries: ReorderEntry[] = [];
+    for (const row of stock) {
+      const item = items.get(row.itemId);
+      if (!item || !holdsStock(item) || (!item.active && row.quantity === 0n)) continue;
+      const status = reorderStatus(row.quantity, item);
+      if (status === null) continue;
+      entries.push({ item, categoryName: categoryNames.get(item.categoryId) ?? '', quantity: row.quantity, status, deficit: reorderDeficit(row.quantity, item) });
+    }
+    return entries.sort((a, b) => compareReorder({ ...a, name: a.item.name, id: a.item.id }, { ...b, name: b.item.name, id: b.item.id }));
   }
 
   /** Artículos de las líneas, con los errores de RN-T3-1 marcados en cada una. */
@@ -853,7 +900,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       const type = filter.type ?? null;
       if (type !== null && !(isItemType(type) && (STOCK_ITEM_TYPES as readonly string[]).includes(type))) errors.type = 'Elige Insumo, Intermedio o Reventa.';
       const status = filter.status ?? 'all';
-      if (!(STOCK_STATUSES as readonly unknown[]).includes(status)) errors.status = 'Elige todos, negativos o sin costo.';
+      if (!(STOCK_STATUSES as readonly unknown[]).includes(status)) errors.status = 'Elige todos, negativos, sin costo, crítico o por reordenar.';
       fail(errors);
       const page = readPage(filter.page);
       return store.read(async (reader) => {
@@ -870,9 +917,22 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           if (type !== null && item.type !== (type as ItemType)) continue;
           const negative = row.quantity < 0n;
           const noCost = row.avgCost === null;
+          const reorder = reorderStatus(row.quantity, item);
           if (status === 'negative' && !negative) continue;
           if (status === 'no_cost' && !noCost) continue;
-          entries.push({ item, categoryName: categoryNames.get(item.categoryId) ?? '', quantity: row.quantity, avgCost: row.avgCost, lastCost: row.lastCost, value: row.avgCost === null ? null : stockValue(row.quantity, row.avgCost), negative, noCost });
+          if (status === 'critical' && reorder !== 'critical') continue;
+          if (status === 'reorder' && reorder !== 'reorder') continue;
+          entries.push({
+            item,
+            categoryName: categoryNames.get(item.categoryId) ?? '',
+            quantity: row.quantity,
+            avgCost: row.avgCost,
+            lastCost: row.lastCost,
+            value: row.avgCost === null ? null : stockValue(row.quantity, row.avgCost),
+            negative,
+            noCost,
+            reorderStatus: reorder,
+          });
         }
         entries.sort((a, b) => a.item.name.localeCompare(b.item.name, 'es') || a.item.id - b.item.id);
         const totals = { positiveValue: 0n, negativeValue: 0n, noCostCount: 0 };
@@ -883,6 +943,23 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         }
         const start = (page - 1) * KARDEX_PAGE_SIZE;
         return { entries: entries.slice(start, start + KARDEX_PAGE_SIZE), totals, page: { number: page, size: KARDEX_PAGE_SIZE, total: entries.length } };
+      });
+    },
+
+    async listReorder(rawPage) {
+      const page = readPage(rawPage);
+      return store.read(async (reader) => {
+        const entries = await reorderEntries(reader);
+        const start = (page - 1) * KARDEX_PAGE_SIZE;
+        return { entries: entries.slice(start, start + KARDEX_PAGE_SIZE), page: { number: page, size: KARDEX_PAGE_SIZE, total: entries.length } };
+      });
+    },
+
+    reorderSummary() {
+      return store.read(async (reader) => {
+        const entries = await reorderEntries(reader);
+        const critical = entries.filter((entry) => entry.status === 'critical').length;
+        return { critical, reorder: entries.length - critical };
       });
     },
 

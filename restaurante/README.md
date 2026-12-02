@@ -487,7 +487,14 @@ El admin nuevo de REQ-F-039, REQ-F-040 y REQ-F-043 (paso 4 de [Arquitectura](doc
   costo y los inactivos, «Nueva versión», «Cerrar receta» con confirmación e historial en solo
   lectura; editor de versión con 10 filas por bloque hasta 40, «Añadir 10 filas» sin guardar y con el
   foco en la primera fila nueva, un único `datalist` de ingredientes, errores por línea (también el
-  ciclo y el exceso de niveles, en su línea cuando se puede identificar) y conflicto 409 que conserva lo escrito). Un gerente entra directo a «Inventario». Todo funciona sin JavaScript (POST/redirect/GET); el JS (`public/js`) solo evita el
+  ciclo y el exceso de niveles, en su línea cuando se puede identificar) y conflicto 409 que conserva lo escrito). Un gerente entra directo a «Inventario». Desde REQ-F-052:
+  - la ficha muestra el mínimo y el punto de reorden, y se editan en «Editar»;
+  - «Existencias» muestra el estado de reposición;
+  - «Por reordenar» (`/inventario/por-reordenar`) lista lo que hay que reponer;
+  - un aviso en la cabecera del inventario cuenta los artículos en Crítico y los que hay por reordenar;
+  - los costos unitarios de las recetas se muestran con 4 decimales.
+
+  Un usuario de Cocina/Producción entra directo a «Existencias» y solo ve «Recetas», «Existencias» y «Por reordenar», sin costos ni enlaces a la ficha. Todo funciona sin JavaScript (POST/redirect/GET); el JS (`public/js`) solo evita el
   doble envío y reordena sin recargar.
 - **Cambio de la propia contraseña:** la API devuelve una sesión nueva y el admin reescribe su cookie;
   las demás sesiones del usuario se cierran. Si un administrador
@@ -1627,7 +1634,9 @@ Cada persona entra con su **cuenta personal** (REQ-F-007), guardada en la base d
   Sin usuarios ni esas variables, el admin nuevo no deja entrar hasta usar `admin:recover`.
 - **Roles:** administrador (todo, incluidos los usuarios), editor (solo sus negocios asignados) y,
   desde REQ-F-049, gerente: gestiona el inventario y no accede a productos,
-  página, usuarios, bot ni cotizador. Los negocios solo se guardan para el editor.
+  página, usuarios, bot ni cotizador. Desde REQ-F-052, Cocina/Producción: consulta existencias,
+  la lista Por reordenar y las recetas, sin ver ningún costo, y no tiene negocios. Los negocios solo
+  se guardan para el editor.
 - **Siempre hay al menos un administrador activo:** no se puede desactivar ni pasar a editor al
   último, tampoco a uno mismo.
 - **Sesiones:** desactivar a un usuario, cambiarle el rol o los negocios, o restablecer su
@@ -1731,7 +1740,9 @@ cambiar.
 - **Inventario (REQ-F-049):** tablas `inventory_category`,
   `inventory_item`, `inventory_item_unit`, `inventory_sku` (todo SKU asignado alguna vez: no se
   reutiliza) e `inventory_change` (historial), y el valor `gerente` en `user.role` (migraciones
-  `inventario_catalogo` y `rol_gerente`). Desde REQ-F-050, `inventory_recipe_version`,
+  `inventario_catalogo` y `rol_gerente`). Desde REQ-F-052, el valor `cocina` en `user.role` y las
+  columnas `min_quantity` y `reorder_point` de `inventory_item` (migraciones `rol_cocina` e
+  `inventario_reorden`). Desde REQ-F-050, `inventory_recipe_version`,
   `inventory_recipe_line` e `inventory_lock`, la unidad `hr` al final del ENUM de
   `inventory_item.base_unit` y las columnas `reference_cost` e `inventoriable` (migración
   `inventario_recetas`). Desde REQ-F-051, las del Kardex: `inventory_supplier` (proveedores; se

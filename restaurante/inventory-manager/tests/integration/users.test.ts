@@ -144,6 +144,21 @@ describe('alta (RF-4, CA-3)', () => {
     expect((await h.browser().login({ username: 'nora', password: NEW_PASSWORD, user: ELI.user })).status).toBe(303);
   });
 
+  it('REQ-F-052 (CA-21): el administrador da de alta a un usuario de Cocina/Producción, sin negocios', async () => {
+    const { h, browser } = await as();
+    const html = await (await browser.get('/usuarios/nuevo')).text();
+    const option = dom(html).querySelector('#f-role option[value="cocina"]');
+    expect(option?.textContent).toBe('Cocina/Producción');
+    const fields = formFields(html, '#user-form');
+    const res = await browser.post('/usuarios', { ...fields, username: 'cora', displayName: 'Cora Cocina', role: 'cocina', password: NEW_PASSWORD, passwordConfirmation: NEW_PASSWORD });
+    expect(res.status).toBe(303);
+    expect(lastWrite(h)?.body).toEqual({ username: 'cora', displayName: 'Cora Cocina', role: 'cocina', businesses: [], password: NEW_PASSWORD, passwordConfirmation: NEW_PASSWORD });
+    const list = text(await (await browser.get('/usuarios?ok=created')).text());
+    expect(list).toContain('Cora Cocina (cora)');
+    expect(list).toContain('Cocina/Producción');
+    expect(list).toContain('No aplica');
+  });
+
   it('422: lo escrito se conserva sin las contraseñas, el error va junto a su campo y en el resumen con enlace', async () => {
     const { browser } = await as();
     const fields = await formOf(browser, '/usuarios/nuevo');

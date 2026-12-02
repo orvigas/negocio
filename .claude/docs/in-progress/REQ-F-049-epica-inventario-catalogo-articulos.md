@@ -2,7 +2,7 @@
 
 ## Estado
 
-T1 `DONE` (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183, mergeados). Este documento sigue vigente como marco de la épica. T2 (REQ-F-050) y su seguimiento REQ-F-054 están `DONE`, y T3 (REQ-F-051) está `DONE` (PR #195, #196, #197, #198 y #199, mergeados en `epic/inventario`; último merge `97254b4`, 2026-11-27). Con T1 a T3 completos, la épica es utilizable (D-4). Queda pendiente el PR de la épica hacia `main` (ver "PR de la épica hacia `main`"). Estado corregido en el PR 1 de REQ-F-051: antes decía `READY_FOR_MERGE` del PR #183, ya mergeado.
+T1 `DONE` (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183, mergeados). Este documento sigue vigente como marco de la épica. T2 (REQ-F-050) y su seguimiento REQ-F-054 están `DONE`, y T3 (REQ-F-051) está `DONE` (PR #195, #196, #197, #198 y #199, mergeados en `epic/inventario`; último merge `97254b4`, 2026-11-27). Con T1 a T3 completos, la épica es utilizable (D-4). La épica llegó a `main` con el PR #202 (merge `c97d54a`, 2026-11-28) y está desplegada (ver "PR de la épica hacia `main`"). Desde ahí aplica PV-12: T4 (REQ-F-052) y T5 (REQ-F-053) van directo a `main`; `epic/inventario` ya no recibe PR y se quitó de `on.pull_request` en `.github/workflows/ci.yml`. El ticket sigue en `in-progress/` como marco de la épica, abierta hasta T5. Estado corregido en el PR 1 de REQ-F-051: antes decía `READY_FOR_MERGE` del PR #183, ya mergeado.
 
 Histórico de estados de T1:
 
@@ -1926,10 +1926,11 @@ Resultado final de la ronda 2: QA_APPROVED
 
 Se registra aquí, en el marco y dueño de D-4 (P-1 de REQ-F-051).
 
-- **Estado:** pendiente. Se abre cuando T3 (REQ-F-051) esté `DONE`, con sus PR mergeados en `epic/inventario`.
-- **PR:** por registrar (URL, número y fecha).
-- **CI:** por registrar. Corre completo: `calidad`, `docker`, `auditoria` y `pruebas` en `pass`, más las pruebas de humo de despliegue y de respaldos.
-- **Merge:** por registrar. Después aplican PV-12 (T4 y T5 van directo a `main` y la rama se borra) y la limpieza de `on.pull_request` en `.github/workflows/ci.yml` (`.claude/rules/git.md`).
+- **Estado:** mergeado y desplegado.
+- **PR:** #202 (https://github.com/orvigas/negocio/pull/202), de `epic/inventario` hacia `main`, mergeado el 2026-11-28.
+- **CI del PR:** `calidad`, `docker`, `auditoria`, `verificacion` y `pruebas` (1/2 y 2/2) en `pass`, con las pruebas de humo de despliegue y de respaldos dentro de `docker`.
+- **Merge:** `c97d54a`. CI del push a `main` (ejecución 46124292998): `validado`, `publish`, `vigente` y `deploy` en `success`.
+- **Después del merge (PV-12):** T4 y T5 van directo a `main`. `epic/inventario` se quitó de `on.pull_request` en `.github/workflows/ci.yml`, junto con la condición que omitía las pruebas de humo en los PR hacia la épica, y la excepción de `.claude/rules/git.md` queda como cumplida. La rama `epic/inventario` aún no se borra: lo decide el usuario.
 - **Tras el merge (DT-T3-6 A de REQ-F-051):** reinstalar `ops/backup` en el VPS (`restaurante/docs/despliegue.md` §11.5).
 
 ## Plan técnico de T2 a T5 (aprobado 2026-11-19)
@@ -2328,6 +2329,7 @@ Preguntas abiertas imprescindibles (con recomendación):
 
 ## Historial de cambios
 
+- 2026-12-02, senior-fullstack (cierre de la rama intermedia, sin ticket nuevo): se registra el PR #202 (`epic/inventario` → `main`, merge `c97d54a`, desplegado). T4 y T5 van directo a `main` (PV-12); `ci.yml` deja `on.pull_request.branches: [main]` y las pruebas de humo vuelven a correr en todo PR; `.claude/rules/git.md` marca la excepción como cumplida. El ticket sigue en `in-progress/` (épica abierta hasta T5).
 - 2026-11-25, senior-fullstack (PR 1 de REQ-F-051, autorizado por PV-T3-13, P-1 y DT-T3-9): la numeración de E2 queda sin rango reservado (siguiente número libre, hoy REQ-F-055+), porque REQ-F-054 se usó para el seguimiento DEF-007/DEF-008. Nueva sección "PR de la épica hacia `main`". El estado se corrige: T1 `DONE`.
 
 - 2026-11-19, senior-fullstack (T4, PR 3): PR #183 hacia `epic/inventario` con el CI en pass. Estado `READY_FOR_MERGE`.

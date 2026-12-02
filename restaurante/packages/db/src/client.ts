@@ -26,7 +26,28 @@ import { PrismaClient } from './generated/prisma/client.ts';
 
 export type Database = PrismaClient;
 
-export function poolConfig(database: DatabaseConfig): PoolConfig {
+/**
+ * Opciones del pool que fija la app: solo las que se usan, no el `PoolConfig` completo.
+ * @prisma/adapter-mariadb fija su propia versión exacta de `mariadb`, que puede quedar por detrás de la
+ * directa (la del sondeo de verify.ts y del soporte de pruebas); con dos copias, sus `PoolConfig` no
+ * son intercambiables aunque no usemos los campos que difieren (en 3.5.5 cambió el tipo de `logger`).
+ * Este subconjunto vale para ambas, sin conversiones de tipo.
+ */
+export type AppPoolConfig = Pick<
+  PoolConfig,
+  | 'host'
+  | 'port'
+  | 'user'
+  | 'password'
+  | 'database'
+  | 'connectionLimit'
+  | 'connectTimeout'
+  | 'acquireTimeout'
+  | 'allowPublicKeyRetrieval'
+  | 'collation'
+>;
+
+export function poolConfig(database: DatabaseConfig): AppPoolConfig {
   return {
     host: database.host,
     port: database.port,

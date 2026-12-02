@@ -1735,13 +1735,6 @@ cambiar.
   `inventory_recipe_line` e `inventory_lock`, la unidad `hr` al final del ENUM de
   `inventory_item.base_unit` y las columnas `reference_cost` e `inventoriable` (migración
   `inventario_recetas`). Entran en el volcado y la restauración sin cambiar los scripts.
-- **Alternar en local entre T1 y T2 de la épica (REQ-F-050, C-2):** una imagen o un commit de T1 no
-  conoce la unidad `hr`: con un artículo en `hr` guardado, la lista y la ficha del inventario dan 503.
-  Para volver a T1, cambia la unidad de esos artículos o bórralos; si un artículo en `hr` ya se usa
-  en una receta, la app no deja cambiar su unidad base (RN-4): corrígelo por SQL en tu base local
-  (por ejemplo, `UPDATE inventory_item SET base_unit = 'pza' WHERE base_unit = 'hr';`) o recrea la
-  base local (`npm run db:down`, borra el volumen `mysql-dev-data` del proyecto de Compose, `npm run db:up` y
-  `npm run db:migrate`). Producción no se ve afectada: nunca corre la imagen de T1.
 
 ## Estructura
 

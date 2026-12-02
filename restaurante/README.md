@@ -1734,7 +1734,13 @@ cambiar.
   `inventario_catalogo` y `rol_gerente`). Desde REQ-F-050, `inventory_recipe_version`,
   `inventory_recipe_line` e `inventory_lock`, la unidad `hr` al final del ENUM de
   `inventory_item.base_unit` y las columnas `reference_cost` e `inventoriable` (migración
-  `inventario_recetas`). Entran en el volcado y la restauración sin cambiar los scripts.
+  `inventario_recetas`). Desde REQ-F-051, las del Kardex: `inventory_supplier` (proveedores; se
+  inactivan, no se borran), `inventory_stock` (existencia, CPP y último costo por artículo: la
+  proyección del Kardex), `inventory_document` (cabecera de cada saldo inicial, compra, devolución,
+  ajuste o reversión) e `inventory_movement` (movimientos por artículo con `seq` contiguo);
+  documentos y movimientos solo se insertan (migración `inventario_kardex`, que además crea en 0 y
+  sin costo la existencia de los artículos ya guardados que no son padre). Entran en el volcado y
+  la restauración sin cambiar los scripts.
 
 ## Estructura
 

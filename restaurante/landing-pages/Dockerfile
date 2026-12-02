@@ -48,7 +48,7 @@
 # La configuración (WHATSAPP_*, API_INTERNAL_URL, INTERNAL_NOTIFY_TOKEN, DATABASE_URL de la api, ...) se
 # inyecta al ejecutar, nunca aquí.
 
-FROM node:24.22.2-alpine AS base
+FROM node:24.22.3-alpine AS base
 WORKDIR /app/landing-pages
 # CLI de Prisma (deps/build/test): sin telemetría ni avisos de actualización.
 ENV CHECKPOINT_DISABLE=1 \

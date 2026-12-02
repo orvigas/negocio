@@ -2,7 +2,7 @@
 
 ## Estado
 
-T1 `DONE` (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183, mergeados). Este documento sigue vigente como marco de la épica. T2 (REQ-F-050) y su seguimiento REQ-F-054 están `DONE`, y T3 (REQ-F-051) está `DONE` (PR #195, #196, #197, #198 y #199, mergeados en `epic/inventario`; último merge `97254b4`, 2026-11-27). Con T1 a T3 completos, la épica es utilizable (D-4). La épica llegó a `main` con el PR #202 (merge `c97d54a`, 2026-11-28) y está desplegada (ver "PR de la épica hacia `main`"). Desde ahí aplica PV-12: T4 (REQ-F-052) y T5 (REQ-F-053) van directo a `main`; `epic/inventario` ya no recibe PR y se quitó de `on.pull_request` en `.github/workflows/ci.yml`. El ticket sigue en `in-progress/` como marco de la épica, abierta hasta T5. Estado corregido en el PR 1 de REQ-F-051: antes decía `READY_FOR_MERGE` del PR #183, ya mergeado.
+T1 `DONE` (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183, mergeados). Este documento sigue vigente como marco de la épica. T2 (REQ-F-050) y su seguimiento REQ-F-054 están `DONE`, y T3 (REQ-F-051) está `DONE` (PR #195, #196, #197, #198 y #199, mergeados en `epic/inventario`; último merge `97254b4`, 2026-11-27). Con T1 a T3 completos, la épica es utilizable (D-4). La épica llegó a `main` con el PR #202 (merge `c97d54a`, 2026-11-28) y está desplegada (ver "PR de la épica hacia `main`"). Desde ahí aplica PV-12: T4 (REQ-F-052) y T5 (REQ-F-053) van directo a `main`; `epic/inventario` ya no recibe PR y se quitó de `on.pull_request` en `.github/workflows/ci.yml`. El ticket sigue en `in-progress/` como marco de la épica, abierta hasta T5. T4 ([REQ-F-052](../backlog/REQ-F-052-operacion-diaria-inventario.md)) está refinado y aprobado (`APPROVED`), en `backlog/`, pendiente de revisión técnica; con la hoja de ruta v6 se hace antes de E2. Estado corregido en el PR 1 de REQ-F-051: antes decía `READY_FOR_MERGE` del PR #183, ya mergeado.
 
 Histórico de estados de T1:
 
@@ -34,6 +34,7 @@ Aprobado por el usuario (versión 1, fecha 2026-11-18).
 - Decisiones bloqueantes (respuestas literales del selector): ventas = "Inventario sin ventas por ahora (Recomendado)"; catálogo = "Uno aparte (Recomendado)"; negocios = "Compartidos"; rama = "Sí, rama intermedia (Recomendado)".
 - Validación del requisito completo, con las 14 propuestas PV-1 a PV-14 tal como se presentaron: "si lo valido" (en respuesta a "Dime si validas el requisito con las 14 propuestas tal cual, o cuáles corriges").
 - Hoja de ruta de cuatro épicas y orden nuevo (versión 5, 2026-11-18), tras entregar el requerimiento completo (Anexo A): "A tu recomendación y ajustar lo necesario ya que estamos en una etapa temprana" (camino A: T1 a T3; después la épica de Ventas; después T4 y T5; luego Costos y rentabilidad, y Finanzas y administración).
+- Hoja de ruta versión 6 (2026-12-02), al refinar T4 ([REQ-F-052](../backlog/REQ-F-052-operacion-diaria-inventario.md)): P-T4-1, "A: T4 ahora, E2 después (Recomendado)"; registro en este marco, "Sí, registrarla". Orden: T1, T2, T3 → T4 → [E2]; T5 se decide al refinarlo (antes o después de E2). Sustituye el orden de la versión 5.
 
 Este documento contiene el **marco de la épica** (reglas comunes, glosario, partición y decisiones) y el **detalle del ticket T1**. Los tickets T2 a T5 se crearán como REQ-F-050 a REQ-F-053 cuando se refinen con el usuario.
 
@@ -82,7 +83,7 @@ Este documento contiene el **marco de la épica** (reglas comunes, glosario, par
 | PV-9 (tickets) | REQ-F-049 contiene el marco y T1. T2 a T5 son REQ-F-050 a REQ-F-053, y cada uno se refina con el usuario cuando le toque. | Cada ticket pasa su propia revisión técnica, implementación y QA, y queda revisable. |
 | PV-10 (precio de venta) | Los artículos de inventario **no** llevan precio de venta en esta épica. El precio sigue en el menú y se vinculará en la épica de ventas. **Revisable (v5):** vigente por ahora; se revisa al refinar E2, porque el requerimiento original (Anexo A) lista "precio de venta" entre los datos del producto. Se resolverá enlazando el artículo con el precio del menú. | Evita tener el precio en dos fuentes sin ventas que lo usen. |
 | PV-11 (estado y baja) | "Dar de baja" es pasar a **Inactivo**, y es reversible. No hay un tercer estado "eliminado". | Unifica el estado ACTIVE/INACTIVE con el borrado lógico y evita una diferencia ambigua. |
-| PV-12 (T4 y T5) | Tras llevar `epic/inventario` a `main`, T4 y T5 van directo a `main` y la rama se borra. Sigue vigente (v5), con la épica de Ventas (E2) entre T3 y T4. | Para entonces el modelo ya es estable y T4 y T5 son aditivos. |
+| PV-12 (T4 y T5) | Tras llevar `epic/inventario` a `main`, T4 y T5 van directo a `main` y la rama se borra. Sigue vigente (v6): T4 va antes de la épica de Ventas (E2), y T5 se ordena respecto de E2 al refinarlo. | Para entonces el modelo ya es estable y T4 y T5 son aditivos. |
 | PV-13 (precisión) | Cantidades con 3 decimales en la unidad base. Costos unitarios con 4 decimales en MXN. Importes mostrados redondeados a 2 decimales. Nunca coma flotante. Los tipos exactos los confirma senior-fullstack. | Un costo por gramo necesita más de 2 decimales. |
 | PV-14 (SKU) | El SKU o código de barras es opcional. Si se informa, es único entre todos los artículos (activos e inactivos) y no se reutiliza. | Evita confusiones en la historia; mismo criterio que el slug de productos. |
 
@@ -111,8 +112,8 @@ Con ello el negocio conoce el costo real de cada platillo, el valor de lo que ti
 - **T1 (REQ-F-049, este ticket):** catálogo de artículos (cuatro tipos), categorías, variantes o sabores, unidades y conversiones, estado, historial de cambios y rol Gerente.
 - **T2 (REQ-F-050, por crear):** recetas multinivel con validación de ciclos, merma y rendimiento por ingrediente, versiones con vigencia y costo teórico.
 - **T3 (REQ-F-051, `DONE`):** Kardex, saldo inicial, proveedores, compras con CPP y último costo, consulta del Kardex, y respaldo y restauración de las tablas nuevas.
-- **T4 (REQ-F-052, por crear; se hace después de E2):** producción por lotes, mermas, consumo interno, conteos físicos con ajuste justificado, stock mínimo y punto de reorden con alertas, y rol Cocina/Producción.
-- **T5 (REQ-F-053, por crear; después de T4):** reportes de inventario que no dependen de ventas:
+- **T4 (REQ-F-052, refinado y aprobado, en `backlog/`; se hace antes de E2, hoja de ruta v6):** producción por lotes, mermas, consumo interno, conteos físicos con ajuste justificado, stock mínimo y punto de reorden con alertas, y rol Cocina/Producción.
+- **T5 (REQ-F-053, por crear; después de T4, y antes o después de E2 según se decida al refinarlo):** reportes de inventario que no dependen de ventas:
   - Kardex filtrable;
   - valorización, actual y a una fecha;
   - stock crítico;
@@ -123,12 +124,14 @@ Con ello el negocio conoce el costo real de cada platillo, el valor de lo que ti
 
   Criterios de aceptación de T5 (a detallar en REQ-F-053): cada reporte filtra por rango de fechas en `BUSINESS_TIMEZONE`, sus totales cuadran con el Kardex del periodo, el escandallo usa la versión de receta vigente en la fecha consultada y el CPP de esa fecha, y ninguno requiere ventas registradas.
 
-## Hoja de ruta: cuatro épicas encadenadas (v5, decisión del usuario)
+## Hoja de ruta: cuatro épicas encadenadas (v6, decisión del usuario)
+
+La versión 6 (2026-12-02) adelanta T4 a E2: T1, T2, T3 → T4 → [E2]; T5 se decide al refinarlo (antes o después de E2). La versión 5 ponía E2 entre T3 y T4.
 
 | Épica | Tickets | Contenido | Cuándo |
 | --- | --- | --- | --- |
-| **E1 — Inventario** | REQ-F-049 a REQ-F-053 | T1, T2, T3 → [E2] → T4, T5 | En curso |
-| **E2 — Ventas** | Sin rango reservado: cada ticket toma el siguiente número libre al crearse (hoy, REQ-F-055 o mayor). REQ-F-054 se usó para el seguimiento DEF-007/DEF-008 de T2 (PV-T3-13 de REQ-F-051). | Registro de ventas o POS en el admin (o captura); descuento de insumos por receta al vender, con explosión al vuelo; modificadores fijos, removibles y extras; cancelaciones con reintegro frente a merma; cortesías; formas de pago (efectivo, tarjeta, transferencia y apps de reparto); comisiones de plataformas; rol Cajero; enlace producto del menú ↔ receta o artículo (revisa PV-10). Reportes: corte de caja Zeta con cuadre del fondo de caja, mix de ventas, ventas por horario y día, cancelaciones y cortesías, y comisiones de delivery. | **No se empieza hasta que T1 a T3 estén utilizables.** Se refina con el business-analyst después de T3. |
+| **E1 — Inventario** | REQ-F-049 a REQ-F-053 | T1, T2, T3 → T4 → [E2]; T5 se decide al refinarlo (antes o después de E2) | En curso: T1 a T3 `DONE` y en `main`; T4 ([REQ-F-052](../backlog/REQ-F-052-operacion-diaria-inventario.md)) aprobado, en `backlog/` |
+| **E2 — Ventas** | Sin rango reservado: cada ticket toma el siguiente número libre al crearse (hoy, REQ-F-055 o mayor). REQ-F-054 se usó para el seguimiento DEF-007/DEF-008 de T2 (PV-T3-13 de REQ-F-051). | Registro de ventas o POS en el admin (o captura); descuento de insumos por receta al vender, con explosión al vuelo; modificadores fijos, removibles y extras; cancelaciones con reintegro frente a merma; cortesías; formas de pago (efectivo, tarjeta, transferencia y apps de reparto); comisiones de plataformas; rol Cajero; enlace producto del menú ↔ receta o artículo (revisa PV-10). Reportes: corte de caja Zeta con cuadre del fondo de caja, mix de ventas, ventas por horario y día, cancelaciones y cortesías, y comisiones de delivery. | **No se empieza hasta terminar T4 (v6).** Se refina con el business-analyst después de T4. |
 | **E3 — Costos y rentabilidad** | Por asignar | Escandallos por porción frente al precio de venta, Food Cost, ingeniería de menú e inventario teórico contra físico. | Después de T5 |
 | **E4 — Finanzas y administración** | Por asignar | Gastos operativos, estado de resultados, flujo de efectivo, cuentas por pagar, nómina y costo laboral. Reporte fiscal y de facturación **solo como estructura pendiente**: el negocio aún no está dado de alta ante el SAT; la facturación y los impuestos reales siguen fuera de alcance. | Después de E3 |
 
@@ -242,13 +245,13 @@ Ventas, costos y rentabilidad, y finanzas no quedan fuera para siempre: son las 
 | 2 | T2 — REQ-F-050 | `epic/inventario` | Recetas y costo teórico. Sin CPP, el costo se muestra como "sin costo" |
 | 3 | T3 — REQ-F-051 | `epic/inventario` | Existencias valorizadas y CPP |
 | — | Merge `epic/inventario` → `main` | `main` | **Valor mínimo en producción:** costo real de las recetas y existencias valorizadas |
-| — | **E2 — Ventas** (siguiente número libre, REQ-F-055+) | Por decidir al refinarla | Ventas con descuento de insumos por receta |
 | 4 | T4 — REQ-F-052 | `main` (PV-12) | Producción, mermas, conteos y alertas |
-| 5 | T5 — REQ-F-053 | `main` (PV-12) | Reportes de inventario, incluidos mermas, insumos críticos y escandallos |
+| — | **E2 — Ventas** (siguiente número libre, REQ-F-055+) | Por decidir al refinarla | Ventas con descuento de insumos por receta |
+| 5 | T5 — REQ-F-053 | `main` (PV-12) | Reportes de inventario, incluidos mermas, insumos críticos y escandallos. Antes o después de E2: se decide al refinarlo |
 
 Como nada llega a producción antes del merge, el orden interno de T1 a T3 no afecta a los usuarios.
 
-La épica de ventas (E2) se refina después de T3, en sus propios tickets, y se ejecuta antes de T4 (versión 5).
+La épica de ventas (E2) se refina después de T4, en sus propios tickets, y se ejecuta después de T4 (versión 6; la versión 5 la ponía antes de T4). T5 se ordena respecto de E2 al refinarlo.
 
 ## Riesgos de la épica
 
@@ -2329,6 +2332,7 @@ Preguntas abiertas imprescindibles (con recomendación):
 
 ## Historial de cambios
 
+- 2026-12-02, senior-fullstack (hoja de ruta v6, sin ticket nuevo; autorizado por el usuario: "Sí, registrarla"): al refinar T4 ([REQ-F-052](../backlog/REQ-F-052-operacion-diaria-inventario.md), aprobado con "Apruebo la versión 1"), el usuario eligió en P-T4-1 "A: T4 ahora, E2 después (Recomendado)". El orden pasa de "T1, T2, T3 → [E2] → T4, T5" a "T1, T2, T3 → T4 → [E2]; T5 se decide al refinarlo (antes o después de E2)". Se actualizan el estado, las aprobaciones, el alcance de T4 y T5, PV-12, la tabla de épicas y la tabla de orden.
 - 2026-12-02, senior-fullstack (cierre de la rama intermedia, sin ticket nuevo): se registra el PR #202 (`epic/inventario` → `main`, merge `c97d54a`, desplegado). T4 y T5 van directo a `main` (PV-12); `ci.yml` deja `on.pull_request.branches: [main]` y las pruebas de humo vuelven a correr en todo PR; `.claude/rules/git.md` marca la excepción como cumplida. El ticket sigue en `in-progress/` (épica abierta hasta T5).
 - 2026-11-25, senior-fullstack (PR 1 de REQ-F-051, autorizado por PV-T3-13, P-1 y DT-T3-9): la numeración de E2 queda sin rango reservado (siguiente número libre, hoy REQ-F-055+), porque REQ-F-054 se usó para el seguimiento DEF-007/DEF-008. Nueva sección "PR de la épica hacia `main`". El estado se corrige: T1 `DONE`.
 

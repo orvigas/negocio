@@ -4,7 +4,7 @@
 
 APPROVED
 
-Siguiente paso: senior-fullstack registra la hoja de ruta v6 en REQ-F-049 (autorizado por el usuario con "Sí, registrarla"), hace el commit de este ticket y después la revisión técnica.
+Siguiente paso: revisión técnica (senior-fullstack, T1). La hoja de ruta v6 ya está registrada en REQ-F-049 (autorizado por el usuario con "Sí, registrarla").
 
 ## Aprobación
 
@@ -69,7 +69,7 @@ Así las existencias y el costo promedio (CPP) reflejan la realidad, y el person
 
 | Conflicto | Impacto | Resolución |
 | --- | --- | --- |
-| REQ-F-049 v5 pone E2 entre T3 y T4; el usuario quiere T4 ahora. | Ese orden haría esperar a T4 por E2. | P-T4-1: hoja de ruta v6. Falta registrarla en REQ-F-049 (lo hace senior-fullstack). |
+| REQ-F-049 v5 pone E2 entre T3 y T4; el usuario quiere T4 ahora. | Ese orden haría esperar a T4 por E2. | P-T4-1: hoja de ruta v6, registrada en REQ-F-049. |
 | La sección 2.3 del plan definía Crítico como "existencia ≤ punto de reorden o negativa" y no usaba el mínimo. | Los dos umbrales no se distinguían. | P-T4-3: dos estados con dos umbrales. |
 | El plan proponía en T4 el documento de ajuste, que ya existe desde T3 (PV-T3-1). | Habría un ajuste duplicado. | PV-T4-1: se reutiliza el de T3. Los conteos generan su propio documento "Conteo" (tipo ya reservado en T3). |
 | T3 muestra los costos unitarios con 4 decimales y las recetas con 2 (seguimiento 5). | El mismo costo aparece distinto según la pantalla. | PV-T4-5. |
@@ -363,7 +363,7 @@ Todos los datos son ficticios.
 - El Kardex, el CPP, los ajustes y la reversión de T3. Los tipos de documento `produccion`, `merma`, `consumo_interno` y `conteo` ya están reservados desde T3.
 - La pantalla de usuarios (REQ-F-040).
 - Ruta de los PR: a `main` (PV-12; `epic/inventario` ya cerrada).
-- Hoja de ruta v6 registrada en REQ-F-049 (P-T4-1), pendiente; la hace senior-fullstack.
+- Hoja de ruta v6 registrada en REQ-F-049 (P-T4-1).
 
 ## Riesgos
 
@@ -492,7 +492,7 @@ Tres PR a `main`. La partición definitiva la confirma senior-fullstack.
 
 ## Cambios fuera de este ticket que implica la aprobación
 
-1. **REQ-F-049, hoja de ruta v6.** Se registra en el marco que T4 va antes de E2, y que T5 se decide al refinarlo. Lo hace senior-fullstack, porque el ticket está en `in-progress/` (autorizado por el usuario con "Sí, registrarla"). Hay que actualizar el orden "T1, T2, T3 → [E2] → T4, T5", la mención "se hace después de E2", PV-12 y el historial.
+1. **REQ-F-049, hoja de ruta v6.** Se registra en el marco que T4 va antes de E2, y que T5 se decide al refinarlo. Lo hace senior-fullstack, porque el ticket está en `in-progress/` (autorizado por el usuario con "Sí, registrarla"). Hay que actualizar el orden "T1, T2, T3 → [E2] → T4, T5", la mención "se hace después de E2", PV-12 y el historial. **Hecho** (2026-12-02).
 2. **`.claude/CLAUDE.md` §8, en el PR 3.** Añadir el rol Cocina a los roles del admin y la producción, las mermas, el consumo interno, los conteos y el reorden a la descripción de `api` e `inventory-manager`. Solo con autorización expresa del usuario en ese momento.
 
 ## Historial de cambios
@@ -500,3 +500,5 @@ Tres PR a `main`. La partición definitiva la confirma senior-fullstack.
 ### Versión 1 (2026-12-02)
 
 Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora P-T4-1 a P-T4-4 y PV-T4-1 a PV-T4-7, más las consecuencias derivadas confirmadas con la aprobación.
+
+- 2026-12-02, senior-fullstack: la hoja de ruta v6 queda registrada en REQ-F-049 ("Sí, registrarla"); se actualizan las menciones de ese pendiente en este ticket. Sin cambios en el requisito.

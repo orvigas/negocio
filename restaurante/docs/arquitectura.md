@@ -110,7 +110,7 @@ restaurante/
 │   │   ├── shared/          (ids de negocio, logger, errores comunes; desde el paso 2)
 │   │   ├── catalog/         (productos y menú visible)
 │   │   ├── schedule/        (horarios y aviso del día)
-│   │   ├── inventory/       (catálogo de artículos, unidades y variantes, REQ-F-049; recetas y costo teórico, REQ-F-050; proveedores, existencias y Kardex, REQ-F-051; en epic/inventario)
+│   │   ├── inventory/       (catálogo de artículos, unidades y variantes, REQ-F-049; recetas y costo teórico, REQ-F-050; proveedores, existencias y Kardex, REQ-F-051)
 │   │   ├── sales/           (pedidos, ventas y cobros)            ← nuevo
 │   │   ├── customers/       (CRM: clientes e historial)           ← nuevo
 │   │   ├── identity/        (usuarios, roles y permisos por negocio)
@@ -321,7 +321,7 @@ página de la API encima (`mergePageData`) y los productos de la API: el HTML no
   ticket 5, en la [sección 8](#8-plan-de-migración)). Desde REQ-F-045 se retiró: una instalación
   nueva la prepara la `api` con la semilla, y los JSON de `DATA_DIR` no los lee ninguna app.
 
-**Inventario (REQ-F-049, T1; en `epic/inventario`).** `/api/v1/admin/inventario/…`: artículos
+**Inventario (REQ-F-049, T1).** `/api/v1/admin/inventario/…`: artículos
 (lista con filtros y páginas de 50, alta idempotente, ficha con historial, conversión, edición con
 409 y "guardar encima", inactivar y reactivar) y categorías (lista con su número de artículos
 activos, alta, renombrar, inactivar y reactivar). Solo administradores y gerentes
@@ -331,7 +331,7 @@ texto decimal. `inventory-manager` lo muestra en la sección "Inventario" (`/inv
 directo a esa sección. La `api` nunca siembra el inventario al arrancar: en desarrollo,
 `npm run inventory:seed-dev` carga datos ficticios.
 
-**Recetas (REQ-F-050, T2; en `epic/inventario`).** Bajo el mismo prefijo y con el mismo acceso:
+**Recetas (REQ-F-050, T2).** Bajo el mismo prefijo y con el mismo acceso:
 `GET recetas` (lista con el costo por unidad), `GET recetas/ingredientes`, `GET recetas/versiones/:id`
 (historial sin costo), `GET|POST articulos/:id/recetas` (vigente con su costo e historial; versión
 nueva con `baseVersionId` e `Idempotency-Key`: 201, o 200 sin cambios), `POST articulos/:id/recetas/cerrar`
@@ -351,7 +351,7 @@ REQ-F-054), la confirmación de cierre
 artículo muestra el costo de referencia, el inventariable y "Usado en"; inactivar un artículo usado en
 recetas vigentes lista esas recetas y pide confirmarlo.
 
-**Proveedores, Kardex y existencias (REQ-F-051, T3; en `epic/inventario`).** Bajo el mismo prefijo y con
+**Proveedores, Kardex y existencias (REQ-F-051, T3).** Bajo el mismo prefijo y con
 el mismo acceso (`packages/contracts/inventory-kardex.ts`):
 
 - **Proveedores:** `GET|POST proveedores` (lista con `estado`, `q` y `pagina`; alta con `Idempotency-Key`), `GET|PUT proveedores/:id` (ficha con historial; edición con versión: 409 `SUPPLIER_VERSION_CONFLICT` con `current`) y `POST proveedores/:id/desactivar|reactivar`.
@@ -453,15 +453,15 @@ El ticket 2 del paso 4 (REQ-F-040) llegó con el PR #114 (merge `3715486`) y se 
 | 4 | **Llevar `/admin`** (productos, usuarios y control del bot) a `/api/v1/admin` y al nuevo `inventory-manager`. El `/admin` actual se retira cuando el nuevo tenga lo mismo | Sí: nueva interfaz de administración |
 | 5 | **Dominios nuevos, un ticket por módulo:** inventario → ventas (incluidos los pedidos del bot) → CRM | Sí |
 
-### Paso 5: épica de inventario (REQ-F-049, en curso)
+### Paso 5: épica de inventario (REQ-F-049)
 
 Decisiones del usuario (REQ-F-049, D-4 y PV-12; plan técnico DT-1 a DT-4):
 
 - **Rama intermedia `epic/inventario`**, creada desde `main` tras el PR 0 (#180, `ci.yml` admite
-  PR hacia ella). Los PR de T1 a T3 van a la épica: el CI los valida sin pruebas de humo y sin
+  PR hacia ella). Los PR de T1 a T3 fueron a la épica: el CI los validaba sin pruebas de humo y sin
   publicar ni desplegar. Tras cada cambio a `main`, un PR de `main` hacia la épica (merge commit).
-  La épica llega a `main` con un PR propio cuando T1 a T3 sean utilizables; después, T4 y T5 van
-  directo a `main`, la rama se borra y se quita de `ci.yml`.
+  Con T1 a T3 utilizables, la épica llegó a `main` con el PR #202 (merge `c97d54a`, 2026-11-28).
+  T4 y T5 van directo a `main`; la rama se borra y se quita de `ci.yml`.
 - **Partición:** T1 (REQ-F-049, catálogo de artículos, unidades y variantes), T2 (recetas), T3
   (compras y existencias), T4 y T5; T2 a T5 son REQ-F-050 a REQ-F-053, al refinarse. Ventas es otra épica.
 - **T1 en tres PR** hacia `epic/inventario`: PR 1 (#181) modelo, migración
@@ -472,6 +472,9 @@ Decisiones del usuario (REQ-F-049, D-4 y PV-12; plan técnico DT-1 a DT-4):
   (unidad `hr`, inventariable, costo de referencia y tablas de recetas), dominio y persistencia; PR 2
   (#188 y #189) contratos y API de recetas, semilla ampliada e importación única de datos maestros
   (`npm run inventory:import`); PR 3 pantallas de recetas en `inventory-manager` y documentación.
+- **T3 (REQ-F-051)** hacia `epic/inventario`: migración `inventario_kardex` y modelo (#195), dominio
+  (#196), contratos y API (#197), pantallas (#198) y formularios (#199) de proveedores, Kardex y
+  existencias, con la verificación `npm run inventory:verify`.
 - **Rol Gerente:** gestiona el inventario; no accede a productos, página, usuarios, bot ni
   cotizador. Antes de una vuelta atrás manual a una imagen anterior a la épica con gerentes
   creados, se sigue el procedimiento de [Despliegue](despliegue.md) §6.

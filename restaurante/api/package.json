@@ -21,15 +21,15 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@koa/router": "^15.7.0",
+    "@koa/router": "^15.7.1",
     "@restaurante/contracts": "0.1.0",
     "@restaurante/core": "0.1.0",
     "@restaurante/db": "0.1.0",
     "@restaurante/web": "0.1.0",
-    "koa": "^3.2.1"
+    "koa": "^3.3.0"
   },
   "devDependencies": {
     "@types/koa": "^3.0.3",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   }
 }

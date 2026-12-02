@@ -15,10 +15,12 @@ No hagas commits automáticamente salvo que las instrucciones del proyecto lo pe
 
 ## Rama de destino de los Pull Requests
 
-- Todo PR va a `main` (`gh pr create --base main`), salvo las excepciones de abajo.
+- Todo PR va a `main` (`gh pr create --base main`). Hoy no hay ninguna excepción vigente.
 - Si una épica futura necesita una rama intermedia, la define el usuario en su ticket.
 
-### Rama intermedia de la épica de inventario (`epic/inventario`)
+### Rama intermedia de la épica de inventario (`epic/inventario`) — cumplida
+
+**Ya no aplica.** La épica llegó a `main` con el PR #202 (merge `c97d54a`, 2026-11-28) y `epic/inventario` se quitó de `on.pull_request` en `.github/workflows/ci.yml`. T4 (REQ-F-052), T5 (REQ-F-053) y cualquier seguimiento de la épica van directo a `main`; ningún PR nuevo apunta a `epic/inventario`. Se conserva abajo, como historial, la excepción que rigió hasta ese merge.
 
 Excepción a la regla general, decidida por el usuario en REQ-F-049 (D-4, PV-12 y DT-4) y ampliada en REQ-F-051 (P-3):
 

@@ -379,7 +379,7 @@ La API propia (REQ-F-038 y REQ-F-039; pasos 3 y 4 de [Arquitectura](docs/arquite
     `VALIDATION_FAILED` con `fields` por clave (`n` para las personas) y 503 `QUOTE_UNAVAILABLE` si
     el JSON no es válido. Los logs solo llevan cuántos campos fallaron (`quote_validation_failed`),
     nunca los ajustes. Ver [Cotizador de taquizas](#cotizador-de-taquizas);
-  - inventario (REQ-F-049, T1; en la rama `epic/inventario`), solo para administradores y gerentes
+  - inventario (REQ-F-049, T1), solo para administradores y gerentes
     (403 `FORBIDDEN_ROLE` al resto): `GET|POST /inventario/articulos` (filtros `estado`, `tipo`,
     `categoria`, `q` y `pagina`; alta con `Idempotency-Key`), `GET|PUT /inventario/articulos/<id>`
     (ficha con historial; edición con `version`: 409 `VERSION_CONFLICT` con `current`, y
@@ -393,7 +393,7 @@ La API propia (REQ-F-038 y REQ-F-039; pasos 3 y 4 de [Arquitectura](docs/arquite
     ser `false`), la unidad `hr`, y `POST …/<id>/desactivar` responde 409 `ITEM_IN_ACTIVE_RECIPES`
     con `recipes` si el artículo se usa en recetas vigentes, hasta confirmar con `recipes: "keep"`;
     una espera agotada del candado del inventario responde 503 `INVENTORY_BUSY`;
-  - recetas (REQ-F-050, T2; en la rama `epic/inventario`), mismos roles: `GET /inventario/recetas`
+  - recetas (REQ-F-050, T2), mismos roles: `GET /inventario/recetas`
     (filtros `tipo`, `q` y `pagina`; costo por unidad o `null` con `missingCount`),
     `GET /inventario/recetas/ingredientes`, `GET /inventario/recetas/versiones/<id>` (historial, sin
     costo), `GET|POST /inventario/articulos/<id>/recetas` (vigente con su costo teórico por línea y
@@ -474,7 +474,7 @@ El admin nuevo de REQ-F-039, REQ-F-040 y REQ-F-043 (paso 4 de [Arquitectura](doc
   "Último cambio", conflicto y "Restaurar versión anterior" con confirmación. Si la API responde
   `PAGE_UNAVAILABLE`, muestra un aviso neutro sin formulario. Desde REQ-F-046, también «Cotizador»
   (`/birria/cotizador`, solo administradores y solo Birria): ver
-  [Cotizador de taquizas](#cotizador-de-taquizas). Desde REQ-F-049 (rama `epic/inventario`), también
+  [Cotizador de taquizas](#cotizador-de-taquizas). Desde REQ-F-049, también
   «Inventario» (solo administradores y gerentes): «Artículos» (`/inventario/articulos`, lista con
   filtros por tipo, categoría, estado y búsqueda; alta, también con variantes; ficha con datos,
   empaques, equivalencias, conversión, variantes e historial; edición con conflicto; inactivar con
@@ -1626,7 +1626,7 @@ Cada persona entra con su **cuenta personal** (REQ-F-007), guardada en la base d
   `admin_bootstrap_ignored`, sin valores) y los usuarios se gestionan en «Usuarios» del admin nuevo.
   Sin usuarios ni esas variables, el admin nuevo no deja entrar hasta usar `admin:recover`.
 - **Roles:** administrador (todo, incluidos los usuarios), editor (solo sus negocios asignados) y,
-  desde REQ-F-049 (rama `epic/inventario`), gerente: gestiona el inventario y no accede a productos,
+  desde REQ-F-049, gerente: gestiona el inventario y no accede a productos,
   página, usuarios, bot ni cotizador. Los negocios solo se guardan para el editor.
 - **Siempre hay al menos un administrador activo:** no se puede desactivar ni pasar a editor al
   último, tampoco a uno mismo.
@@ -1728,26 +1728,19 @@ cambiar.
   `DATABASE_ALLOW_NEWER_SCHEMA=true`: por eso **cada migración debe ser compatible con el código
   anterior** (añadir antes de quitar). Respaldos cifrados fuera del VPS, restauración y prueba
   mensual (REQ-F-019; scripts en `ops/backup/`): [docs/despliegue.md](docs/despliegue.md#11-respaldos-fuera-del-vps).
-- **Inventario (REQ-F-049, rama `epic/inventario`):** tablas `inventory_category`,
+- **Inventario (REQ-F-049):** tablas `inventory_category`,
   `inventory_item`, `inventory_item_unit`, `inventory_sku` (todo SKU asignado alguna vez: no se
   reutiliza) e `inventory_change` (historial), y el valor `gerente` en `user.role` (migraciones
   `inventario_catalogo` y `rol_gerente`). Desde REQ-F-050, `inventory_recipe_version`,
   `inventory_recipe_line` e `inventory_lock`, la unidad `hr` al final del ENUM de
   `inventory_item.base_unit` y las columnas `reference_cost` e `inventoriable` (migración
-  `inventario_recetas`). Entran en el volcado y la restauración sin cambiar los scripts.
-- **Alternar en local entre la épica y `main`:** una base de desarrollo migrada con
-  `epic/inventario` tiene migraciones que `main` no conoce, y la `api` de `main` no arranca sobre
-  ella (`DATABASE_NEWER_THAN_CODE`). Mientras trabajes en `main`, pon
-  `DATABASE_ALLOW_NEWER_SCHEMA=true` en tu `api/.env` local (nunca en producción) y quítalo al
-  volver a la épica. Las migraciones de la épica son aditivas, así que `main` funciona sobre esa
-  base; si creaste gerentes, `main` no los reconoce (la lista de usuarios da 503).
-- **Alternar en local entre T1 y T2 de la épica (REQ-F-050, C-2):** una imagen o un commit de T1 no
-  conoce la unidad `hr`: con un artículo en `hr` guardado, la lista y la ficha del inventario dan 503.
-  Para volver a T1, cambia la unidad de esos artículos o bórralos; si un artículo en `hr` ya se usa
-  en una receta, la app no deja cambiar su unidad base (RN-4): corrígelo por SQL en tu base local
-  (por ejemplo, `UPDATE inventory_item SET base_unit = 'pza' WHERE base_unit = 'hr';`) o recrea la
-  base local (`npm run db:down`, borra el volumen `mysql-dev-data` del proyecto de Compose, `npm run db:up` y
-  `npm run db:migrate`). Producción no se ve afectada: nunca corre la imagen de T1.
+  `inventario_recetas`). Desde REQ-F-051, las del Kardex: `inventory_supplier` (proveedores; se
+  inactivan, no se borran), `inventory_stock` (existencia, CPP y último costo por artículo: la
+  proyección del Kardex), `inventory_document` (cabecera de cada saldo inicial, compra, devolución,
+  ajuste o reversión) e `inventory_movement` (movimientos por artículo con `seq` contiguo);
+  documentos y movimientos solo se insertan (migración `inventario_kardex`, que además crea en 0 y
+  sin costo la existencia de los artículos ya guardados que no son padre). Entran en el volcado y
+  la restauración sin cambiar los scripts.
 
 ## Estructura
 

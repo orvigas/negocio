@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { businessDate, createKardexRepository, createRecipeRepository, createInventoryRepository } from '@restaurante/core/inventory';
+import { createPrismaInventoryStore } from '@restaurante/db/prisma-inventory-store';
+
 import { ADMIN_ENV, ADMIN_PASSWORD, ADMIN_USER } from '../support/admin.ts';
 import { makeDatabase } from '../support/database.ts';
 import { freePorts, startServer } from '../support/process.ts';
@@ -15,6 +18,9 @@ import { databaseUrl } from '../support/test-database-config.ts';
  * Un administrador crea un gerente; el gerente entra directo al inventario, da de alta una categoría y
  * "Masa de maíz" en kg con "bulto = 25", ve la equivalencia y la conversión en la ficha, y una edición
  * simultánea del administrador recibe el conflicto con quién y cuándo (CA-1, CA-4, CA-9 y CA-11).
+ *
+ * REQ-F-052 (T4): con una receta y una compra preparadas en la base, el gerente registra un lote en dos
+ * pasos (vista previa y registro) y el documento queda en MySQL con su versión de receta.
  */
 
 const API_ENTRY = join('..', 'api', 'src', 'server.ts');
@@ -129,5 +135,25 @@ describe('inventario entre la API real y el admin nuevo', () => {
       ['create', 'Gema Gerente'],
       ['update', 'Gema Gerente'],
     ]);
+
+    // REQ-F-052: lote de Salsa (2 kg por tanda con 1 kg de masa) sobre 50 kg de masa a $20.
+    const store = createPrismaInventoryStore({ prisma: database.prisma });
+    const gemaUser = await database.prisma.user.findFirstOrThrow({ where: { username: 'gema' } });
+    const author = { id: gemaUser.id, name: gemaUser.displayName };
+    const salsa = await createInventoryRepository({ store }).createItem({ type: 'intermedio', categoryId: category.id, name: 'Salsa roja', baseUnit: 'kg' }, author);
+    await createRecipeRepository({ store }).saveVersion(salsa.id, { baseVersionId: null, yieldQuantity: '2', lines: [{ ingredientId: item.id, quantity: '1', unit: 'kg', wastePercent: '0' }] }, author);
+    const kardex = createKardexRepository({ store, timeZone: 'America/Mexico_City' });
+    await kardex.createPurchase({ occurredOn: businessDate(new Date(), 'America/Mexico_City'), lines: [{ itemId: item.id, quantity: '2', unit: 'bulto', amount: '1000.00' }] }, author);
+
+    const lotForm = await (await gema.get('/inventario/documentos/nuevo/lote')).text();
+    const preview = await gema.post('/inventario/documentos/nuevo/lote', { ...formFields(lotForm, '#inventory-production-form'), action: 'preview', item: String(salsa.id), batches: '2', actualQuantity: '3.8' });
+    expect(preview.status).toBe(200);
+    const step2 = await preview.text();
+    expect(text(step2)).toContain('$10.5263');
+    const lot = await gema.post('/inventario/documentos/nuevo/lote', { ...formFields(step2, '#inventory-production-confirm'), action: 'save' });
+    expect(lot.status).toBe(303);
+    expect(text(await (await gema.get(lot.headers.get('location') ?? '')).text())).toContain('Lote de producción');
+    const produced = await database.prisma.inventoryDocument.findFirstOrThrow({ where: { type: 'produccion' }, include: { production: true } });
+    expect([produced.totalCost.toFixed(4), produced.costIncomplete, produced.production?.actualQuantity.toFixed(3)]).toEqual(['40.0000', false, '3.800']);
   }, 120_000);
 });

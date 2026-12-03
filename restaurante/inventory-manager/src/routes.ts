@@ -5,6 +5,7 @@ import type { AdminController } from './controllers/admin.ts';
 import type { BotController } from './controllers/bot.ts';
 import type { DocumentController } from './controllers/inventory-documents.ts';
 import type { KardexController } from './controllers/inventory-kardex.ts';
+import type { ProductionController } from './controllers/inventory-production.ts';
 import type { RecipeController } from './controllers/inventory-recipes.ts';
 import type { InventoryController } from './controllers/inventory.ts';
 import type { PageController } from './controllers/page.ts';
@@ -65,6 +66,10 @@ import type { UsersController } from './controllers/users.ts';
  *      (`action=rows`: 10 filas más sin guardar; 409: guardar sobre la vigente)
  * GET|POST /inventario/articulos/:id/receta/cerrar -> confirmar y cerrar la receta
  * GET  /inventario/recetas/versiones/:id        -> versión del historial (solo lectura, sin costo)
+ *
+ * Operación diaria (REQ-F-052, T4; administradores, gerentes y Cocina):
+ * GET|POST /inventario/documentos/nuevo/lote    -> lote en dos pasos (`action=preview|edit|save`)
+ * GET|POST /inventario/documentos/nuevo/merma | …/consumo-interno -> formularios con líneas y un motivo
  */
 export function createRouter({
   admin: controller,
@@ -77,6 +82,7 @@ export function createRouter({
   recipes,
   kardex,
   documents,
+  production,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -88,6 +94,7 @@ export function createRouter({
   recipes: RecipeController;
   kardex: KardexController;
   documents: DocumentController;
+  production: ProductionController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -142,7 +149,10 @@ export function createRouter({
   router.post('/inventario/proveedores/:id/desactivar', kardex.deactivateSupplier);
   router.post('/inventario/proveedores/:id/reactivar', kardex.reactivateSupplier);
   router.get('/inventario/documentos', kardex.documents);
-  // REQ-F-051 (PR 3b): formularios con líneas; antes que /documentos/:id.
+  // REQ-F-052: lote en dos pasos (vista previa y registro); antes que /nuevo/:tipo.
+  router.get('/inventario/documentos/nuevo/lote', production.newProduction);
+  router.post('/inventario/documentos/nuevo/lote', production.submit);
+  // REQ-F-051 (PR 3b): formularios con líneas (y la merma y el consumo interno de REQ-F-052); antes que /documentos/:id.
   router.get('/inventario/documentos/nuevo/:tipo', documents.newDocument);
   router.post('/inventario/documentos/nuevo/:tipo', documents.createDocument);
   router.get('/inventario/documentos/:id/devolver', documents.returnPage);

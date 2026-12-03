@@ -100,6 +100,11 @@ export function createAdminRouter({
   router.post('/inventario/documentos/saldo-inicial', kardex.initialBalance);
   router.post('/inventario/documentos/compras', kardex.purchase);
   router.post('/inventario/documentos/ajustes', kardex.adjustment);
+  // REQ-F-052: lote (vista previa y registro), merma y consumo interno; antes que /documentos/:id.
+  router.post('/inventario/documentos/produccion/vista-previa', kardex.productionPreview);
+  router.post('/inventario/documentos/produccion', kardex.production);
+  router.post('/inventario/documentos/mermas', kardex.waste);
+  router.post('/inventario/documentos/consumo-interno', kardex.internalUse);
   router.get('/inventario/documentos/:id', kardex.getDocument);
   router.post('/inventario/documentos/:id/devoluciones', kardex.supplierReturn);
   router.get('/inventario/documentos/:id/reversion', kardex.reversalPreview);

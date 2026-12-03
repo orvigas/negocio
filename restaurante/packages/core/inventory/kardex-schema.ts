@@ -5,7 +5,7 @@
  * versión posterior) se muestra como «tipo no reconocido» sin romper la lectura.
  */
 
-/** Todos los tipos de movimiento y de documento. Los de T4 y E2 están reservados: nadie los escribe aún. */
+/** Todos los tipos de movimiento y de documento. `conteo` (T4, PR 3) y los de E2 están reservados: nadie los escribe aún. */
 export const MOVEMENT_TYPES = Object.freeze([
   'saldo_inicial',
   'compra',
@@ -24,6 +24,20 @@ export type MovementType = (typeof MOVEMENT_TYPES)[number];
 /** Tipos que se escriben en T3. */
 export const T3_DOCUMENT_TYPES = Object.freeze(['saldo_inicial', 'compra', 'devolucion_proveedor', 'ajuste', 'reversion'] as const satisfies readonly MovementType[]);
 export type T3DocumentType = (typeof T3_DOCUMENT_TYPES)[number];
+
+/** Tipos que se escriben en T4 (REQ-F-052): lote de producción, merma y consumo interno. */
+export const T4_DOCUMENT_TYPES = Object.freeze(['produccion', 'merma', 'consumo_interno'] as const satisfies readonly MovementType[]);
+export type T4DocumentType = (typeof T4_DOCUMENT_TYPES)[number];
+export type WrittenDocumentType = T3DocumentType | T4DocumentType;
+
+/**
+ * Documentos que ve Cocina (REQ-F-052, DT-T4-2): los de T4 de todos los usuarios y las reversiones de esos
+ * documentos (para que «Revertido por #N» no lleve a un 403).
+ */
+export const KITCHEN_DOCUMENT_TYPES: readonly string[] = T4_DOCUMENT_TYPES;
+
+/** Tipos que no se revierten (RN-T3-6 y PV-T4-3): una reversión y un conteo aplicado. */
+export const NON_REVERSIBLE_TYPES: readonly string[] = Object.freeze(['reversion', 'conteo']);
 
 export const isMovementType = (value: unknown): value is MovementType => typeof value === 'string' && (MOVEMENT_TYPES as readonly string[]).includes(value);
 
@@ -51,6 +65,14 @@ export type CostBasis = (typeof COST_BASES)[number];
 export const ADJUSTMENT_REASONS = Object.freeze(['error_captura', 'otro'] as const);
 export type AdjustmentReason = (typeof ADJUSTMENT_REASONS)[number];
 
+/** Motivos de la merma (REQ-F-052, RF-T4-2 y P-5): uno por documento; `otro` exige nota. */
+export const WASTE_REASONS = Object.freeze(['caducidad', 'dano', 'preparacion', 'derrame', 'otro'] as const);
+export type WasteReason = (typeof WASTE_REASONS)[number];
+
+/** Motivos del consumo interno (REQ-F-052, RF-T4-3 y P-5): uno por documento; `otro` exige nota. */
+export const INTERNAL_USE_REASONS = Object.freeze(['comida_personal', 'prueba', 'otro'] as const);
+export type InternalUseReason = (typeof INTERNAL_USE_REASONS)[number];
+
 /** Tipos de artículo que llevan existencias (RN-T3-1; P-4: también se compran Intermedios). */
 export const STOCK_ITEM_TYPES = Object.freeze(['insumo', 'intermedio', 'reventa'] as const);
 
@@ -75,6 +97,19 @@ export interface StockRow {
   updatedAt: Date;
 }
 
+/** Lote de producción (REQ-F-052, RF-T4-1): 1:1 con su documento `produccion`. Cantidades con escala 3. */
+export interface ProductionRecord {
+  /** Intermedio producido. */
+  itemId: number;
+  /** Versión de la receta usada (la vigente al registrar). */
+  recipeVersionId: number;
+  batches: bigint;
+  /** Rendimiento × tandas, en la unidad base del Intermedio. */
+  expectedQuantity: bigint;
+  /** Lo que realmente salió: la cantidad que entra. */
+  actualQuantity: bigint;
+}
+
 /** Cabecera de un documento del Kardex, tal como se guarda (inmutable). */
 export interface KardexDocument {
   id: number;
@@ -96,6 +131,13 @@ export interface KardexDocument {
   requestHash: string | null;
   actorId: number | null;
   actorName: string;
+  /**
+   * Producción (REQ-F-052, RN-T4-2 y D-SF-5): algún ingrediente no tenía costo. La entrada del Intermedio lleva
+   * solo el costo de los ingredientes conocidos, y el documento y su movimiento de entrada lo señalan.
+   */
+  costIncomplete: boolean;
+  /** Solo en un documento `produccion`; null en el resto. */
+  production: ProductionRecord | null;
   /** Leído, no guardado: id de la reversión de este documento, o null. */
   reversedById: number | null;
 }

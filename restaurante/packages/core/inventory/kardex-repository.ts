@@ -4,15 +4,19 @@ import { businessDate, readOccurredOn } from './business-date.ts';
 import { COST_INTEGER_DIGITS, COST_SCALE, parseDecimal } from './decimal.ts';
 import {
   AlreadyReversedError,
+  CountNotReversibleError,
   DocumentHasReturnsError,
   DocumentNotFoundError,
   DocumentNotReturnableError,
   DocumentReversedError,
   IdempotencyKeyReusedError,
   IdempotencyRaceError,
+  IncompleteCostUnconfirmedError,
   InitialBalanceNotAllowedError,
   InventoryValidationError,
   ItemNotFoundError,
+  NoActiveRecipeError,
+  RecipeVersionChangedError,
   ReversalNotReversibleError,
   type FieldErrors,
 } from './errors.ts';
@@ -25,17 +29,22 @@ import {
   AMOUNT_SCALE,
   DOCUMENT_MAX_LINES,
   DOCUMENT_NOTE_MAX,
+  INTERNAL_USE_REASONS,
   KARDEX_PAGE_SIZE,
   MOVEMENT_TYPES,
   REFERENCE_MAX,
   STOCK_ITEM_TYPES,
+  WASTE_REASONS,
   type AdjustmentReason,
   type KardexDocument,
   type KardexMovement,
   type NewKardexMovement,
+  type ProductionRecord,
   type StockRow,
-  type T3DocumentType,
+  type WrittenDocumentType,
 } from './kardex-schema.ts';
+import { planProduction, productionItemProblem, type ProductionPlan } from './production.ts';
+import type { RecipeVersion } from './recipe-schema.ts';
 import { compareReorder, reorderDeficit, reorderStatus, type ReorderStatus } from './reorder.ts';
 import type { Supplier } from './supplier-schema.ts';
 import { readId, readOptionalText, searchKey } from './text.ts';
@@ -54,6 +63,9 @@ import { MAX_QUANTITY, UNIT_CONVERSION_CODES, UnitConversionError, convertToBase
  *   5. calcula cada línea en orden con kardex-math (el mismo artículo puede repetirse) e inserta el
  *      documento, los movimientos y las existencias nuevas.
  * Nada edita ni borra documentos o movimientos (RN-T3-9): un error se corrige con una reversión.
+ *
+ * REQ-F-052 (T4) añade, con la misma transacción e idempotencia: el lote de producción (plan y costo en
+ * production.ts), la merma y el consumo interno, y su reversión. Un conteo aplicado no se revierte.
  */
 
 export type KardexAuthor = InventoryAuthor;
@@ -99,6 +111,29 @@ export interface SupplierReturnInput {
 export interface ReversalInput {
   reason?: unknown;
 }
+
+/** Merma y consumo interno (REQ-F-052, RF-T4-2 y RF-T4-3): un motivo por documento y solo salidas al CPP. */
+export interface OutflowInput {
+  occurredOn?: unknown;
+  reason?: unknown;
+  note?: unknown;
+  lines?: unknown;
+}
+
+/** Lote de producción (REQ-F-052, RF-T4-1). `recipeVersionId` solo en el registro: la vista previa usa la vigente. */
+export interface ProductionInput {
+  itemId?: unknown;
+  recipeVersionId?: unknown;
+  batches?: unknown;
+  actualQuantity?: unknown;
+  occurredOn?: unknown;
+  note?: unknown;
+  /** D-SF-2: confirmación del aviso de «Costo incompleto» (true). */
+  confirmIncompleteCost?: unknown;
+}
+
+/** Vista previa del lote (D-SF-1): lo que se registraría con las existencias de este momento. */
+export type ProductionPreview = ProductionPlan;
 
 /** Filtro de Existencias. `critical` y `reorder` (REQ-F-052, RF-T4-6): estado de reposición. */
 export const STOCK_STATUSES = Object.freeze(['all', 'negative', 'no_cost', 'critical', 'reorder'] as const);
@@ -164,6 +199,8 @@ export interface ItemKardex {
   movements: KardexMovement[];
   /** Fecha del hecho (`AAAA-MM-DD`) de cada documento de la página, por id (RF-8). */
   occurredOn: Map<number, string>;
+  /** Documentos de la página marcados «Costo incompleto» (REQ-F-052, D-SF-5): su entrada lo muestra. */
+  incomplete: Set<number>;
   page: { number: number; size: number; total: number };
 }
 
@@ -174,18 +211,34 @@ export interface DocumentLine extends KardexMovement {
   returnable: bigint | null;
 }
 
+export interface ProductionDetail extends ProductionRecord {
+  itemName: string;
+  baseUnit: string | null;
+  /** Número de la versión de la receta usada (null si no se encontró). */
+  versionNumber: number | null;
+}
+
 export interface DocumentDetail {
   document: KardexDocument;
   lines: DocumentLine[];
   supplier: Supplier | null;
   /** Compras: sus devoluciones (con su reversión, si la tienen). */
   returns: KardexDocument[];
+  /** Producción (REQ-F-052): el lote, con el Intermedio y la versión de su receta. */
+  production: ProductionDetail | null;
+  /** Reversión: el tipo del documento que revierte (decide si Cocina la ve, DT-T4-2); null en el resto. */
+  reversesType: string | null;
 }
 
 export interface DocumentListFilterInput {
   type?: unknown;
   supplierId?: unknown;
   page?: unknown;
+  /**
+   * Lo fija la API, nunca la query (REQ-F-052, DT-T4-2): solo documentos de estos tipos y las reversiones de
+   * esos documentos. undefined o null: todos.
+   */
+  scope?: readonly string[] | null;
 }
 
 export interface DocumentPage {
@@ -216,6 +269,14 @@ export interface KardexRepository {
   createPurchase(input: PurchaseInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
   createAdjustment(input: AdjustmentInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
   createSupplierReturn(purchaseId: number, input: SupplierReturnInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
+  /** Merma (REQ-F-052, RF-T4-2): 1 a 50 líneas que salen al CPP, con un motivo de WASTE_REASONS. */
+  createWaste(input: OutflowInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
+  /** Consumo interno (REQ-F-052, RF-T4-3): igual que la merma, con un motivo de INTERNAL_USE_REASONS. */
+  createInternalUse(input: OutflowInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
+  /** Vista previa del lote con la receta vigente (D-SF-1); no escribe nada. */
+  previewProduction(input: ProductionInput): Promise<ProductionPreview>;
+  /** Lote de producción (REQ-F-052, RF-T4-1): todo o nada, con la versión de la receta revisada en la vista previa. */
+  createProduction(input: ProductionInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
   reverseDocument(id: number, input: ReversalInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
   previewReversal(id: number): Promise<ReversalPreviewLine[]>;
   getDocument(id: number): Promise<DocumentDetail>;
@@ -240,6 +301,19 @@ const MAX_COST = 10n ** BigInt(COST_INTEGER_DIGITS + COST_SCALE) - 1n;
 const MAX_TOTAL = 10n ** 19n - 1n;
 const DIRECTIONS = Object.freeze(['entrada', 'salida'] as const);
 type Direction = (typeof DIRECTIONS)[number];
+
+/** Versión vigente de la receta del artículo, o null. */
+const currentVersion = (versions: readonly RecipeVersion[]): RecipeVersion | null => versions.find((version) => version.validTo === null) ?? null;
+
+interface ParsedProduction {
+  itemId: number;
+  recipeVersionId: number | null;
+  batches: bigint;
+  actualQuantity: bigint;
+  occurredOn: string;
+  note: string | null;
+  confirmIncompleteCost: boolean;
+}
 
 const zeroStock = (itemId: number, at: Date): StockRow => ({ itemId, quantity: 0n, avgCost: null, lastCost: null, lastSeq: 0, updatedAt: at });
 
@@ -469,7 +543,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
   const today = (): string => businessDate(now(), timeZone);
 
   interface Spec {
-    type: T3DocumentType;
+    type: WrittenDocumentType;
     author: KardexAuthor;
     requestId: string | null;
     /** Entrada validada (para la huella de idempotencia). */
@@ -482,7 +556,13 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
      */
     lockItemIds(tx: InventoryStoreTx): Promise<number[]> | number[];
     /** Construye el documento dentro de la transacción, con las existencias ya bloqueadas. */
-    build(tx: InventoryStoreTx, at: Date): Promise<{ header: Omit<KardexDocument, 'id' | 'reversedById' | 'type' | 'recordedAt' | 'totalCost' | 'idempotencyKey' | 'requestHash' | 'actorId' | 'actorName'>; lines: (stocks: Map<number, StockRow>) => Promise<PlannedLine[]> | PlannedLine[]; after?: (tx: InventoryStoreTx, stocks: Map<number, StockRow>) => Promise<void> }>;
+    build(tx: InventoryStoreTx, at: Date): Promise<{
+      header: Omit<KardexDocument, 'id' | 'reversedById' | 'type' | 'recordedAt' | 'totalCost' | 'idempotencyKey' | 'requestHash' | 'actorId' | 'actorName' | 'costIncomplete' | 'production'> & Partial<Pick<KardexDocument, 'costIncomplete' | 'production'>>;
+      lines: (stocks: Map<number, StockRow>) => Promise<PlannedLine[]> | PlannedLine[];
+      after?: (tx: InventoryStoreTx, stocks: Map<number, StockRow>) => Promise<void>;
+      /** Total del documento si no es la suma de las líneas (DT-T4-5: un lote vale lo que entra). */
+      total?: bigint;
+    }>;
   }
 
   async function write(spec: Spec): Promise<DocumentResult> {
@@ -508,7 +588,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         const result = compute(spec.type, lines, stocks, spec.author, at);
         if (built.after) await built.after(tx, result.stocks);
         const document = await tx.insertDocument(
-          { ...built.header, type: spec.type, recordedAt: at, totalCost: result.total, idempotencyKey: key, requestHash: key === null ? null : hash, actorId: spec.author.id, actorName: spec.author.name },
+          { costIncomplete: false, production: null, ...built.header, type: spec.type, recordedAt: at, totalCost: built.total ?? result.total, idempotencyKey: key, requestHash: key === null ? null : hash, actorId: spec.author.id, actorName: spec.author.name },
           result.movements,
         );
         const changed = new Set(result.movements.map((movement) => movement.itemId));
@@ -551,6 +631,87 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       if (problem) errors[`lines.${line.index}.item`] = problem;
     }
     return items;
+  }
+
+  /** Lote: entrada validada sin base de datos (errores por campo). */
+  function readProduction(input: ProductionInput, withVersion: boolean): ParsedProduction {
+    const errors: FieldErrors = {};
+    const itemId = readId(input.itemId);
+    if (itemId === null) errors.itemId = 'Elige el Intermedio que se produjo.';
+    const recipeVersionId = withVersion ? readId(input.recipeVersionId) : null;
+    if (withVersion && recipeVersionId === null) errors.recipeVersionId = 'Falta la versión de la receta: revisa la vista previa.';
+    const positive = (raw: unknown, field: string, label: string): bigint => {
+      const value = readQuantity(raw, field, errors);
+      if (!errors[field] && value <= 0n) errors[field] = `${label} debe ser mayor que 0.`;
+      return value;
+    };
+    const batches = positive(input.batches, 'batches', 'Las tandas');
+    const actualQuantity = positive(input.actualQuantity, 'actualQuantity', 'La cantidad real');
+    const occurredOn = readOccurredOn(input.occurredOn, today());
+    if ('error' in occurredOn) errors.occurredOn = occurredOn.error;
+    const note = readText(input.note, DOCUMENT_NOTE_MAX, 'note', errors);
+    const confirm = input.confirmIncompleteCost;
+    if (confirm !== undefined && confirm !== null && typeof confirm !== 'boolean') errors.confirmIncompleteCost = 'Debe ser verdadero o falso.';
+    fail(errors);
+    return { itemId: itemId ?? 0, recipeVersionId, batches, actualQuantity, occurredOn: (occurredOn as { value: string }).value, note, confirmIncompleteCost: confirm === true };
+  }
+
+  /**
+   * Plan del lote con la receta vigente (RN-T4-1): el Intermedio activo, con existencias y receta vigente; si
+   * llega una versión, debe seguir siendo la vigente (409 si cambió).
+   */
+  async function productionPlan(reader: InventoryStoreReader, parsed: ParsedProduction): Promise<ProductionPlan> {
+    const item = await reader.getItem(parsed.itemId);
+    const problem = productionItemProblem(item);
+    if (problem !== null || !item) throw new InventoryValidationError({ itemId: problem ?? 'El artículo no existe.' });
+    const version = currentVersion(await reader.recipeVersions(item.id));
+    if (!version) throw new NoActiveRecipeError();
+    if (parsed.recipeVersionId !== null && parsed.recipeVersionId !== version.id) throw new RecipeVersionChangedError(version.id);
+    const ingredientIds = [...new Set(version.lines.map((line) => line.ingredientId))];
+    const [ingredients, stocks] = await Promise.all([reader.itemsByIds(ingredientIds), reader.stockRows(ingredientIds)]);
+    const result = planProduction({ item, version, ingredients: new Map(ingredients.map((entry) => [entry.id, entry])), stocks, batches: parsed.batches, actualQuantity: parsed.actualQuantity });
+    if ('errors' in result) throw new InventoryValidationError(result.errors);
+    return result.plan;
+  }
+
+  /** Merma y consumo interno (RN-T4-3): un motivo de su lista (`otro` exige nota) y salidas al CPP. */
+  async function createOutflow(type: 'merma' | 'consumo_interno', reasons: readonly string[], input: OutflowInput, rawAuthor: KardexAuthor, options: WriteOptions | undefined): Promise<DocumentResult> {
+    const author = normalizeAuthor(rawAuthor);
+    const requestId = readRequestId(options);
+    const errors: FieldErrors = {};
+    const occurredOn = readOccurredOn(input.occurredOn, today());
+    if ('error' in occurredOn) errors.occurredOn = occurredOn.error;
+    const reason = input.reason;
+    if (!(reasons as readonly unknown[]).includes(reason)) errors.reason = type === 'merma' ? 'Elige el motivo de la merma.' : 'Elige el motivo del consumo interno.';
+    const note = readText(input.note, DOCUMENT_NOTE_MAX, 'note', errors);
+    if (reason === 'otro' && note === null && !errors.note) errors.note = 'Con el motivo «otro», explícalo en la nota.';
+    const lines = readLines(input.lines, errors).map((line, index) => readItemLine(line, index, errors));
+    fail(errors);
+    return write({
+      type,
+      author,
+      requestId,
+      input: { occurredOn, reason, note, lines },
+      lockDocumentId: null,
+      lockItemIds: () => lines.map((line) => line.itemId),
+      async build(tx) {
+        const lineErrors: FieldErrors = {};
+        // DT-T4-3: se mantiene RN-T3-1; un artículo inactivo no admite merma ni consumo.
+        const items = await loadItems(tx, lines, false, lineErrors);
+        const planned = lines.map((line): PlannedLine | null => {
+          const item = items.get(line.itemId);
+          const base = item && !lineErrors[`lines.${line.index}.item`] ? toBase(line, item, lineErrors) : null;
+          if (base === null) return null;
+          // RN-T4-3: sale al CPP vigente; sin CPP, «sin costo» (RN-T3-5).
+          return { index: line.index, itemId: line.itemId, enteredQuantity: line.quantity, enteredUnit: line.unit, quantity: -base, sourceMovementId: null, cost: (row) => ({ unitCost: row.avgCost, lineTotal: row.avgCost === null ? null : lineValue(base, row.avgCost) }) };
+        });
+        fail(lineErrors);
+        return {
+          header: { occurredOn: (occurredOn as { value: string }).value, supplierId: null, reference: null, costBasis: null, reason: reason as string, note, reversesDocumentId: null, sourceDocumentId: null },
+          lines: () => planned.filter((line): line is PlannedLine => line !== null),
+        };
+      },
+    });
   }
 
   return Object.freeze<KardexRepository>({
@@ -777,6 +938,85 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       });
     },
 
+    createWaste: (input, author, options) => createOutflow('merma', WASTE_REASONS, input, author, options),
+    createInternalUse: (input, author, options) => createOutflow('consumo_interno', INTERNAL_USE_REASONS, input, author, options),
+
+    async previewProduction(input) {
+      const parsed = readProduction(input, false);
+      return store.read((reader) => productionPlan(reader, parsed));
+    },
+
+    async createProduction(input, rawAuthor, options) {
+      const author = normalizeAuthor(rawAuthor);
+      const requestId = readRequestId(options);
+      const parsed = readProduction(input, true);
+      try {
+        return await write({
+          type: 'produccion',
+          author,
+          requestId,
+          input: parsed,
+          lockDocumentId: null,
+          // La versión es inmutable: sus ingredientes se bloquean antes de leer nada que pueda cambiar.
+          async lockItemIds(tx) {
+            const version = parsed.recipeVersionId === null ? null : await tx.recipeVersion(parsed.recipeVersionId);
+            return [parsed.itemId, ...(version && version.itemId === parsed.itemId ? version.lines.map((line) => line.ingredientId) : [])];
+          },
+          async build(tx) {
+            const plan = await productionPlan(tx, parsed);
+            // D-SF-2: comprobado dentro de la transacción; un cambio desde la vista previa no se cuela.
+            if (plan.costIncomplete && !parsed.confirmIncompleteCost) throw new IncompleteCostUnconfirmedError(plan.missing);
+            const unit = plan.item.baseUnit ?? '';
+            const outflows = plan.ingredients
+              .filter((ingredient) => ingredient.inventoriable)
+              .map((ingredient, index): PlannedLine => ({
+                index,
+                itemId: ingredient.itemId,
+                enteredQuantity: ingredient.quantity,
+                enteredUnit: ingredient.baseUnit ?? '',
+                quantity: -ingredient.quantity,
+                sourceMovementId: null,
+                cost: () => ({ unitCost: ingredient.unitCost, lineTotal: ingredient.value }),
+              }));
+            // D-SF-4: la entrada lleva el costo calculado y, como importe, la suma exacta (la reversión la devuelve igual).
+            const entry: PlannedLine = {
+              index: outflows.length,
+              itemId: plan.item.id,
+              enteredQuantity: plan.actualQuantity,
+              enteredUnit: unit,
+              quantity: plan.actualQuantity,
+              sourceMovementId: null,
+              cost: () => ({ unitCost: plan.entryUnitCost, lineTotal: plan.entryValue }),
+            };
+            return {
+              header: {
+                occurredOn: parsed.occurredOn,
+                supplierId: null,
+                reference: null,
+                costBasis: null,
+                reason: null,
+                note: parsed.note,
+                reversesDocumentId: null,
+                sourceDocumentId: null,
+                costIncomplete: plan.costIncomplete,
+                production: { itemId: plan.item.id, recipeVersionId: plan.version.id, batches: plan.batches, expectedQuantity: plan.expectedQuantity, actualQuantity: plan.actualQuantity },
+              },
+              lines: () => [...outflows, entry],
+              // DT-T4-5: el total de un lote es el valor de la entrada, no la suma de todas sus líneas.
+              total: plan.entryValue,
+            };
+          },
+        });
+      } catch (err) {
+        // Los límites de una línea (existencia o valor fuera de rango) dependen de las tandas.
+        if (err instanceof InventoryValidationError && Object.keys(err.fields).some((key) => key.startsWith('lines'))) {
+          const fields = Object.fromEntries(Object.entries(err.fields).map(([key, message]) => [key.startsWith('lines') ? 'batches' : key, message]));
+          throw new InventoryValidationError(fields);
+        }
+        throw err;
+      }
+    },
+
     async reverseDocument(id, input, rawAuthor, options) {
       const author = normalizeAuthor(rawAuthor);
       const requestId = readRequestId(options);
@@ -795,6 +1035,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           const original = await tx.documentById(id);
           if (!original) throw new DocumentNotFoundError();
           if (original.type === 'reversion') throw new ReversalNotReversibleError();
+          if (original.type === 'conteo') throw new CountNotReversibleError();
           if (original.reversedById !== null) throw new AlreadyReversedError(original.reversedById);
           const movements = await tx.documentMovements(id);
           if (original.type === 'compra') {
@@ -806,6 +1047,8 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           return {
             header: { occurredOn: today(), supplierId: original.supplierId, reference: null, costBasis: null, reason: null, note: reason, reversesDocumentId: id, sourceDocumentId: null },
             lines: () => reversalLines(movements),
+            // Un lote vale lo que entró (DT-T4-5): su reversión, también.
+            ...(original.type === 'produccion' ? { total: original.totalCost } : {}),
             async after(locked, stocks) {
               // DT-T3-4: al revertir una compra, el último costo es el de la última compra no revertida.
               if (original.type !== 'compra') return;
@@ -824,6 +1067,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         const original = await reader.documentById(id);
         if (!original) throw new DocumentNotFoundError();
         if (original.type === 'reversion') throw new ReversalNotReversibleError();
+        if (original.type === 'conteo') throw new CountNotReversibleError();
         if (original.reversedById !== null) throw new AlreadyReversedError(original.reversedById);
         const movements = await reader.documentMovements(id);
         if (original.type === 'compra') {
@@ -850,10 +1094,13 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         const document = await reader.documentById(id);
         if (!document) throw new DocumentNotFoundError();
         const movements = await reader.documentMovements(id);
-        const [items, supplier, returns] = await Promise.all([
-          reader.itemsByIds([...new Set(movements.map((movement) => movement.itemId))]),
+        const record = document.production;
+        const [items, supplier, returns, reversed, version] = await Promise.all([
+          reader.itemsByIds([...new Set([...movements.map((movement) => movement.itemId), ...(record ? [record.itemId] : [])])]),
           document.supplierId === null ? Promise.resolve(null) : reader.getSupplier(document.supplierId),
           document.type === 'compra' ? reader.returnsOf(id) : Promise.resolve([]),
+          document.reversesDocumentId === null ? Promise.resolve(null) : reader.documentById(document.reversesDocumentId),
+          record ? reader.recipeVersion(record.recipeVersionId) : Promise.resolve(null),
         ]);
         const byId = new Map(items.map((item) => [item.id, item]));
         const returnable = document.type === 'compra' && document.reversedById === null ? (await returnableOf(reader, movements, id)).remaining : null;
@@ -863,7 +1110,9 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           baseUnit: byId.get(movement.itemId)?.baseUnit ?? null,
           returnable: returnable?.get(movement.id) ?? null,
         }));
-        return { document, lines, supplier, returns };
+        const produced = record ? byId.get(record.itemId) : undefined;
+        const production = record ? { ...record, itemName: produced?.name ?? '', baseUnit: produced?.baseUnit ?? null, versionNumber: version?.number ?? null } : null;
+        return { document, lines, supplier, returns, production, reversesType: reversed?.type ?? null };
       });
     },
 
@@ -876,7 +1125,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       fail(errors);
       const page = readPage(filter.page);
       return store.read(async (reader) => {
-        const result = await reader.listDocuments({ type: type as string | null, supplierId, page, pageSize: KARDEX_PAGE_SIZE });
+        const result = await reader.listDocuments({ type: type as string | null, supplierId, page, pageSize: KARDEX_PAGE_SIZE, scope: filter.scope ?? null });
         const names = new Map((await reader.listSuppliers('all')).map((supplier) => [supplier.id, supplier.name]));
         return {
           documents: result.documents.map((document) => ({ ...document, supplierName: document.supplierId === null ? null : (names.get(document.supplierId) ?? null) })),
@@ -975,6 +1224,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           stock: stocks.get(itemId) ?? null,
           movements: result.movements,
           occurredOn: new Map(documents.map((document) => [document.id, document.occurredOn])),
+          incomplete: new Set(documents.filter((document) => document.costIncomplete).map((document) => document.id)),
           page: { number: page, size: KARDEX_PAGE_SIZE, total: result.total },
         };
       });

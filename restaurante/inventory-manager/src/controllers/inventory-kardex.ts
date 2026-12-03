@@ -1,11 +1,18 @@
-import { IDEMPOTENCY_KEY_PATTERN, INVENTORY_MANAGER_ROLES, type AdminApiClient, type KardexDocumentDetailResponse } from '@restaurante/contracts';
+import {
+  IDEMPOTENCY_KEY_PATTERN,
+  INVENTORY_MANAGER_ROLES,
+  type AdminApiClient,
+  type AdminApiResult,
+  type KardexDocumentDetailKitchenResponse,
+  type KardexDocumentDetailResponse,
+} from '@restaurante/contracts';
 import type { Logger, SafeHtml } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import type { Views } from '../views/index.ts';
 import { DOCUMENTS_PATH, NEW_SUPPLIER_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH, documentPath, reversalPath, supplierEditPath, type SupplierFormValues } from '../views/inventory-kardex.ts';
 import { createControllerKit, type Ctx, type Session } from './common.ts';
-import { UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryText } from './inventory-common.ts';
+import { FORBIDDEN, UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryText } from './inventory-common.ts';
 
 /**
  * Pantallas del Kardex (REQ-F-051, T3; PR 3a), solo para administradores y gerentes: existencias
@@ -20,6 +27,9 @@ import { UNAVAILABLE, createInventoryAccess, httpFailure, newRequestId, queryTex
  * - Con la API caída: 503 con lo escrito conservado.
  *
  * Nunca se registran nombres, contactos, cantidades ni costos: solo la ruta, ids y códigos.
+ *
+ * REQ-F-052 (DT-T4-2): Cocina abre la lista y el detalle de documentos; la API solo le entrega los de T4
+ * (lotes, mermas y consumo interno) y sus reversiones, sin costos. Revertir sigue siendo de gestión.
  */
 
 type Handler = (ctx: Ctx) => Promise<void>;
@@ -68,6 +78,10 @@ export function createKardexController({ config, api, views, logger }: { config:
     return typeof ok === 'string' && Object.hasOwn(SUCCESS, ok) ? [views.notice({ tone: 'success', title: SUCCESS[ok] as string })] : [];
   }
   const warning = (title: string, paragraphs: string[] = ['No se guardó nada. Lo que escribiste sigue en el formulario.']) => views.notice({ tone: 'warning', urgent: true, title, paragraphs });
+
+  /** La reversión es de gestión: su detalle llega siempre con costos (si no, el rol cambió y no hay permiso). */
+  const managed = (result: AdminApiResult<KardexDocumentDetailResponse | KardexDocumentDetailKitchenResponse>): KardexDocumentDetailResponse | null =>
+    result.ok && !('costsVisible' in result.data) ? result.data : null;
 
   // --- Proveedores (RF-1) ---------------------------------------------------------------------------
 
@@ -266,14 +280,16 @@ export function createKardexController({ config, api, views, logger }: { config:
     reactivateSupplier: (ctx) => changeSupplierStatus(ctx, true),
 
     async documents(ctx) {
-      const auth = await inventorySession(ctx, DOCUMENTS_PATH);
+      const auth = await readSession(ctx, DOCUMENTS_PATH);
       if (!auth) return;
-      const filter = { tipo: queryText(ctx.query.tipo), proveedor: queryText(ctx.query.proveedor) };
+      // Cocina no consulta proveedores (DT-T4-2): su lista no tiene ese filtro.
+      const manager = INVENTORY_MANAGER_ROLES.includes(auth.user.role);
+      const filter = { tipo: queryText(ctx.query.tipo), proveedor: manager ? queryText(ctx.query.proveedor) : '' };
       const [result, suppliers] = await Promise.all([
         api.listKardexDocuments(credentials(auth), { type: filter.tipo, supplierId: filter.proveedor, page: queryText(ctx.query.pagina) }),
-        api.listInventorySuppliers(credentials(auth), { status: 'all' }),
+        manager ? api.listInventorySuppliers(credentials(auth), { status: 'all' }) : null,
       ]);
-      const options = suppliers.ok ? suppliers.data.suppliers.map(({ id, name }) => ({ id, name })) : [];
+      const options = suppliers?.ok ? suppliers.data.suppliers.map(({ id, name }) => ({ id, name })) : [];
       if (result.ok) return send(ctx, 200, views.inventoryDocuments({ context: auth, filter, suppliers: options, data: result.data }));
       const errors = fieldErrors(result);
       if (errors) return send(ctx, 422, views.inventoryDocuments({ context: auth, filter, suppliers: options, data: null, errors }));
@@ -281,7 +297,7 @@ export function createKardexController({ config, api, views, logger }: { config:
     },
 
     async document(ctx) {
-      const auth = await inventorySession(ctx, DOCUMENTS_PATH);
+      const auth = await readSession(ctx, DOCUMENTS_PATH);
       if (!auth) return;
       const id = idOf(ctx);
       if (id === null) return notFound(ctx, auth, 'inventory-documents');
@@ -297,9 +313,11 @@ export function createKardexController({ config, api, views, logger }: { config:
       if (id === null) return notFound(ctx, auth, 'inventory-documents');
       const found = await api.getKardexDocument(credentials(auth), id);
       if (!found.ok) return apiFailure(ctx, found, auth, ctx.path, 'inventory-documents');
-      const { document } = found.data;
-      if (document.type === 'reversion' || document.reversedById !== null) return seeOther(ctx, documentPath(id));
-      return reversalForm(ctx, 200, auth, found.data, { reason: '', requestId: newRequestId() });
+      const detail = managed(found);
+      if (!detail) return kit.forbidden(ctx, auth, FORBIDDEN);
+      const { document } = detail;
+      if (document.type === 'reversion' || document.type === 'conteo' || document.reversedById !== null) return seeOther(ctx, documentPath(id));
+      return reversalForm(ctx, 200, auth, detail, { reason: '', requestId: newRequestId() });
     },
 
     async reverse(ctx) {
@@ -332,11 +350,13 @@ export function createKardexController({ config, api, views, logger }: { config:
         if (isUnavailable(found)) return reversalUnavailable(ctx, auth, csrf, id, state);
         return apiFailure(ctx, found, auth, reversalPath(id), 'inventory-documents');
       }
-      if (errors) return reversalForm(ctx, 422, auth, found.data, { ...state, errors });
+      const detail = managed(found);
+      if (!detail) return kit.forbidden(ctx, auth, FORBIDDEN);
+      if (errors) return reversalForm(ctx, 422, auth, detail, { ...state, errors });
       logger.info('inventory_reversal_rejected', { documentId: id, code: result.ok ? '' : result.kind === 'http' ? result.error.code : '' });
       const returns = !result.ok && result.kind === 'http' ? result.error.returnIds?.map((returnId) => `#${returnId}`).join(', ') : undefined;
       const message = !result.ok && result.kind === 'http' ? result.error.message : '';
-      return reversalForm(ctx, 409, auth, found.data, { ...state, notices: [warning(message, returns ? [`Devoluciones vigentes: ${returns}.`] : [])] });
+      return reversalForm(ctx, 409, auth, detail, { ...state, notices: [warning(message, returns ? [`Devoluciones vigentes: ${returns}.`] : [])] });
     },
   });
 }

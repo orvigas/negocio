@@ -76,7 +76,18 @@ function fail(ctx: Context, status: number, code: string, message: string, more:
 const invalid = (ctx: Context, fields: Record<string, string>) => fail(ctx, 422, 'VALIDATION_FAILED', 'Los datos no son válidos: no se guardó nada.', { fields });
 
 /** Rutas que Cocina puede consultar (REQ-F-052, DT-T4-2). */
-const KITCHEN_PATHS: readonly RegExp[] = [/^\/existencias$/, /^\/reorden(\/resumen)?$/, /^\/recetas$/, /^\/recetas\/versiones\/\d+$/, /^\/articulos\/\d+\/recetas$/];
+const KITCHEN_PATHS: readonly RegExp[] = [
+  /^\/existencias$/,
+  /^\/reorden(\/resumen)?$/,
+  /^\/recetas$/,
+  /^\/recetas\/versiones\/\d+$/,
+  /^\/articulos\/\d+\/recetas$/,
+  /^\/kardex\/opciones$/,
+  /^\/documentos$/,
+  /^\/documentos\/\d+$/,
+];
+/** Escrituras de Cocina (REQ-F-052, permiso `operate`): lote, merma y consumo interno. */
+const KITCHEN_WRITES = /^\/documentos\/(produccion|produccion\/vista-previa|mermas|consumo-interno)$/;
 
 /** Copia sin los campos de costo (Cocina, REQ-F-052). */
 const omit = (record: object, keys: readonly string[]): Record<string, unknown> => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
@@ -102,7 +113,8 @@ function kitchenRecipe(body: Record<string, unknown>): Record<string, unknown> {
 export function handleInventory(ctx: Context, double: InventoryDouble, user: AdminUser, path: string, record: Record<string, unknown>): void {
   // REQ-F-052: Cocina solo consulta existencias, Por reordenar y recetas, sin costos (como la API).
   if (user.role === 'cocina') {
-    if (ctx.method !== 'GET' || !KITCHEN_PATHS.some((pattern) => pattern.test(path))) return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
+    const allowed = ctx.method === 'GET' ? KITCHEN_PATHS.some((pattern) => pattern.test(path)) : ctx.method === 'POST' && KITCHEN_WRITES.test(path);
+    if (!allowed) return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
     if (isKardexPath(path)) return handleKardex(ctx, double.kardex, double.items, user, path, record);
     handleRecipes(ctx, double, user, path, record);
     if (ctx.status === 200 && ctx.body && typeof ctx.body === 'object') ctx.body = kitchenRecipe(ctx.body as Record<string, unknown>);

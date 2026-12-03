@@ -6,7 +6,10 @@ import {
   type ItemKardexResponse,
   type ItemStock,
   type KardexDocument,
+  type KardexDocumentDetailKitchenResponse,
   type KardexDocumentDetailResponse,
+  type KardexDocumentKitchen,
+  type KardexDocumentListKitchenResponse,
   type KardexDocumentListResponse,
   type KardexReversalPreviewResponse,
   type InventoryReorderStatus,
@@ -19,7 +22,7 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { TYPE_LABELS, itemPath, trimDecimal } from './inventory.ts';
-import { money, unitCost } from './inventory-recipes.ts';
+import { money, recipeVersionPath, unitCost } from './inventory-recipes.ts';
 
 export { unitCost };
 
@@ -43,14 +46,21 @@ export const reversalPath = (id: number): string => `${documentPath(id)}/reverti
 /** Parámetro de la página del Kardex en la ficha (la ficha ya usa `cantidad` y `unidad`). */
 export const KARDEX_PAGE_PARAM = 'kardex';
 
-/** Tipos de documento que escribe T3 (filtro de la lista). */
+/** Tipos de documento que se escriben (filtro de la lista): los de T3 y, desde REQ-F-052, los de T4. */
 const DOCUMENT_TYPES: readonly [string, string][] = [
   ['saldo_inicial', 'Saldo inicial'],
   ['compra', 'Compra'],
   ['devolucion_proveedor', 'Devolución a proveedor'],
   ['ajuste', 'Ajuste'],
+  ['produccion', 'Producción'],
+  ['merma', 'Merma'],
+  ['consumo_interno', 'Consumo interno'],
   ['reversion', 'Reversión'],
 ];
+/** Cocina (REQ-F-052, DT-T4-2) solo ve los de T4 y sus reversiones. */
+const KITCHEN_DOCUMENT_TYPES = DOCUMENT_TYPES.filter(([value]) => ['produccion', 'merma', 'consumo_interno', 'reversion'].includes(value));
+/** Formularios de T4 (REQ-F-052): los registran administrador, gerente y Cocina. */
+export const PRODUCTION_PATH = `${DOCUMENTS_PATH}/nuevo/lote`;
 const STOCK_STATUS_LABELS: readonly [string, string][] = [
   ['todos', 'Todos'],
   ['negativos', 'Negativos'],
@@ -68,7 +78,17 @@ const SUPPLIER_STATUS_LABELS: readonly [string, string][] = [
   ['inactive', 'Inactivos'],
   ['all', 'Todos'],
 ];
-const REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({ error_captura: 'Error de captura', otro: 'Otro' });
+const REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  error_captura: 'Error de captura',
+  otro: 'Otro',
+  // REQ-F-052: merma y consumo interno.
+  caducidad: 'Caducidad',
+  dano: 'Daño',
+  preparacion: 'Preparación',
+  derrame: 'Derrame',
+  comida_personal: 'Comida del personal',
+  prueba: 'Prueba',
+});
 const COST_BASIS_LABELS: Readonly<Record<string, string>> = Object.freeze({ con_iva: 'Con IVA', sin_iva: 'Sin IVA' });
 const HISTORY_FIELDS: Readonly<Record<string, string>> = Object.freeze({ name: 'Nombre', contact: 'Contacto', active: 'Estado' });
 
@@ -195,8 +215,8 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
     return `${path}?${params.toString()}`;
   };
   const filterNotice = (errors: Record<string, string>) => (Object.keys(errors).length > 0 ? [notice({ tone: 'error', title: 'Revisa los filtros.', paragraphs: Object.values(errors) })] : []);
-  const supplierText = (document: KardexDocument) => document.supplier?.name ?? (document.type === 'compra' || document.type === 'devolucion_proveedor' ? 'Sin proveedor' : '—');
-  const documentState = (document: KardexDocument): SafeHtml =>
+  const supplierText = (document: KardexDocument | KardexDocumentKitchen) => document.supplier?.name ?? (document.type === 'compra' || document.type === 'devolucion_proveedor' ? 'Sin proveedor' : '—');
+  const documentState = (document: KardexDocument | KardexDocumentKitchen): SafeHtml =>
     document.reversedById !== null
       ? join([state('Revertido por', 'reversed'), render('partials/recipe-link', { href: documentPath(document.reversedById), text: ` #${document.reversedById}` })])
       : document.reversesDocumentId !== null
@@ -235,7 +255,11 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
                   cell(`${movement.quantity.startsWith('-') ? '' : '+'}${quantityWithUnit(movement.quantity, unit)}`, 'text-right tabular-nums'),
                   cell(quantityWithUnit(movement.balanceBefore, unit), 'text-right tabular-nums'),
                   cell(quantityWithUnit(movement.balanceAfter, unit), 'text-right tabular-nums'),
-                  movement.unitCost === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(unitCost(movement.unitCost), 'text-right tabular-nums'),
+                  movement.unitCost === null
+                    ? cellHtml(state('Sin costo', 'no-cost'), 'text-right')
+                    : movement.costIncomplete
+                      ? cellHtml(join([render('partials/inventory-paragraph', { text: unitCost(movement.unitCost) }), state('Costo incompleto', 'no-cost')]), 'text-right tabular-nums')
+                      : cell(unitCost(movement.unitCost), 'text-right tabular-nums'),
                   movement.avgCostAfter === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(unitCost(movement.avgCostAfter), 'text-right tabular-nums'),
                   cell(movement.author),
                 ]),
@@ -329,7 +353,7 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
         intro: kitchen
           ? 'Existencia de cada Insumo, Intermedio y Reventa inventariable, con su mínimo, su punto de reorden y su estado: «Crítico» si está en el mínimo, por debajo o en negativo; «Por reordenar» si llegó al punto de reorden.'
           : 'Existencia de cada Insumo, Intermedio y Reventa inventariable, con su costo promedio (CPP), su último costo y su valor (existencia × CPP, con IVA). El estado señala los negativos, los artículos en «Crítico» (en el mínimo o por debajo) y «Por reordenar» (en el punto de reorden o por debajo). Los totales suman los valores redondeados de todos los resultados, no solo los de esta página.',
-        actions: join([actionLink(REORDER_PATH, 'Por reordenar'), ...(kitchen ? [] : [actionLink(DOCUMENTS_PATH, 'Documentos')])]),
+        actions: join([actionLink(REORDER_PATH, 'Por reordenar'), actionLink(DOCUMENTS_PATH, 'Documentos')]),
         notices: join([...notices, ...filterNotice(errors)]),
         action: STOCK_PATH,
         filterLabel: 'Filtrar existencias',
@@ -505,29 +529,35 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
       ]));
     },
 
-    inventoryDocuments({ context, filter, suppliers, data, errors = {}, notices = [] }: { context: PageContext; filter: { tipo: string; proveedor: string }; suppliers: readonly { id: number; name: string }[]; data: KardexDocumentListResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+    /**
+     * Lista de documentos (RF-9). REQ-F-052: con los de T4; para Cocina (`costsVisible: false`), solo los de T4
+     * y sus reversiones, sin total ni filtro de proveedor, y con sus tres formularios como acciones.
+     */
+    inventoryDocuments({ context, filter, suppliers, data, errors = {}, notices = [] }: { context: PageContext; filter: { tipo: string; proveedor: string }; suppliers: readonly { id: number; name: string }[]; data: KardexDocumentListResponse | KardexDocumentListKitchenResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+      const kitchen = !INVENTORY_MANAGER_ROLES.includes(context.user.role);
       const filters = join([
-        select('tipo', 'Tipo', [option('', 'Todos', filter.tipo), ...DOCUMENT_TYPES.map(([value, label]) => option(value, label, filter.tipo))], errors.tipo),
-        select('proveedor', 'Proveedor', [option('', 'Todos', filter.proveedor), ...suppliers.map((supplier) => option(String(supplier.id), supplier.name, filter.proveedor))], errors.proveedor),
+        select('tipo', 'Tipo', [option('', 'Todos', filter.tipo), ...(kitchen ? KITCHEN_DOCUMENT_TYPES : DOCUMENT_TYPES).map(([value, label]) => option(value, label, filter.tipo))], errors.tipo),
+        ...(kitchen ? [] : [select('proveedor', 'Proveedor', [option('', 'Todos', filter.proveedor), ...suppliers.map((supplier) => option(String(supplier.id), supplier.name, filter.proveedor))], errors.proveedor)]),
       ]);
       let summary = '';
       let results: SafeHtml = none();
       let pagination: SafeHtml = none();
       if (data) {
+        const withCosts = !('costsVisible' in data);
+        const documents: (KardexDocument | KardexDocumentKitchen)[] = data.documents;
         const rows =
-          data.documents.length > 0
+          documents.length > 0
             ? table(
                 'documents-caption',
                 'Documentos del Kardex, del más reciente al más antiguo',
-                ['Documento', 'Tipo', 'Fecha del hecho', 'Registro', 'Proveedor', ['Total', 'text-right'], 'Estado', 'Usuario'],
-                data.documents.map((document) =>
+                ['Documento', 'Tipo', 'Fecha del hecho', 'Registro', ...(withCosts ? ['Proveedor', ['Total', 'text-right'] as [string, string]] : []), 'Estado', 'Usuario'],
+                documents.map((document) =>
                   row([
                     headCell(link(documentPath(document.id), `#${document.id}`)),
-                    cell(document.typeLabel),
+                    document.costIncomplete ? cellHtml(join([render('partials/inventory-paragraph', { text: document.typeLabel }), state('Costo incompleto', 'no-cost')])) : cell(document.typeLabel),
                     cell(dayText(document.occurredOn)),
                     cell(displayDate(document.recordedAt)),
-                    cell(supplierText(document)),
-                    cell(money(document.totalCost), 'text-right tabular-nums'),
+                    ...('totalCost' in document ? [cell(supplierText(document)), cell(money(document.totalCost), 'text-right tabular-nums')] : []),
                     cellHtml(documentState(document)),
                     cell(document.author),
                   ]),
@@ -536,14 +566,17 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
             : null;
         ({ summary, results, pagination } = listing(data.page, ['documento', 'documentos'], 'No hay documentos que coincidan con los filtros.', rows, (number) => queryHref(DOCUMENTS_PATH, filter, number)));
       }
+      const operations = [actionLink(PRODUCTION_PATH, 'Registrar lote'), actionLink(`${DOCUMENTS_PATH}/nuevo/merma`, 'Registrar merma'), actionLink(`${DOCUMENTS_PATH}/nuevo/consumo-interno`, 'Registrar consumo interno')];
       return inventoryPage('Documentos', context, 'inventory-documents', render('pages/inventory-list', {
         title: 'Documentos',
-        intro: 'Saldos iniciales, compras, devoluciones, ajustes y reversiones. Un documento no se edita ni se borra: un error se corrige revirtiéndolo.',
-        // REQ-F-051 (PR 3b): los formularios con líneas.
+        intro: kitchen
+          ? 'Lotes de producción, mermas y consumo interno de todo el personal, y sus reversiones. Un documento no se edita ni se borra: si hay un error, pide a un gerente que lo revierta.'
+          : 'Saldos iniciales, compras, devoluciones, ajustes, lotes de producción, mermas, consumo interno y reversiones. Un documento no se edita ni se borra: un error se corrige revirtiéndolo.',
+        // REQ-F-051 (PR 3b): los formularios con líneas; REQ-F-052: los de T4.
         actions: join([
-          actionLink(`${DOCUMENTS_PATH}/nuevo/compra`, 'Nueva compra'),
-          actionLink(`${DOCUMENTS_PATH}/nuevo/saldo-inicial`, 'Saldo inicial'),
-          actionLink(`${DOCUMENTS_PATH}/nuevo/ajuste`, 'Ajuste'),
+          ...(kitchen
+            ? operations
+            : [actionLink(`${DOCUMENTS_PATH}/nuevo/compra`, 'Nueva compra'), actionLink(`${DOCUMENTS_PATH}/nuevo/saldo-inicial`, 'Saldo inicial'), actionLink(`${DOCUMENTS_PATH}/nuevo/ajuste`, 'Ajuste'), ...operations]),
           actionLink(STOCK_PATH, 'Existencias'),
         ]),
         notices: join([...notices, ...filterNotice(errors)]),
@@ -557,10 +590,16 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
       }));
     },
 
-    inventoryDocument({ context, data, notices = [] }: { context: PageContext; data: KardexDocumentDetailResponse; notices?: SafeHtml[] }): SafeHtml {
-      const { document, lines, returns } = data;
+    /**
+     * Detalle de un documento (RF-9). REQ-F-052: el lote (tandas, esperado, real y versión de la receta) y la
+     * marca «Costo incompleto»; para Cocina, sin costos, sin enlaces a la ficha y sin «Revertir».
+     */
+    inventoryDocument({ context, data, notices = [] }: { context: PageContext; data: KardexDocumentDetailResponse | KardexDocumentDetailKitchenResponse; notices?: SafeHtml[] }): SafeHtml {
+      const { document, production } = data;
+      const full = 'costsVisible' in data ? null : data;
+      const manager = INVENTORY_MANAGER_ROLES.includes(context.user.role);
       const title = `${document.typeLabel} #${document.id}`;
-      const reversible = document.type !== 'reversion' && document.reversedById === null;
+      const reversible = manager && full !== null && document.type !== 'reversion' && document.type !== 'conteo' && document.reversedById === null;
       const header = [
         dataRow('Fecha del hecho', dayText(document.occurredOn)),
         dataRow('Registrado', `${displayDate(document.recordedAt)} por ${document.author}`),
@@ -569,20 +608,37 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
         ...(document.costBasis ? [dataRow('Criterio de costo', COST_BASIS_LABELS[document.costBasis] ?? document.costBasis)] : []),
         ...(document.reason ? [dataRow('Motivo', REASON_LABELS[document.reason] ?? document.reason)] : []),
         ...(document.note ? [dataRow(document.type === 'reversion' ? 'Motivo de la reversión' : 'Nota', document.note)] : []),
-        dataRow('Total', money(document.totalCost)),
+        ...(full ? [dataRow('Total', money(full.document.totalCost))] : []),
       ];
-      const lineRows = lines.map((line) =>
-        row([
-          headCell(link(itemPath(line.itemId), line.itemName)),
-          cell(`${trimDecimal(line.enteredQuantity)} ${line.enteredUnit}`, 'text-right tabular-nums'),
-          cell(`${line.quantity.startsWith('-') ? '' : '+'}${quantityWithUnit(line.quantity, line.baseUnit)}`, 'text-right tabular-nums'),
-          line.unitCost === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(unitCost(line.unitCost), 'text-right tabular-nums'),
-          line.lineTotal === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : document.type === 'compra' && /^0+\.0+$/.test(line.lineTotal) ? cell('Sin cargo', 'text-right') : cell(money(line.lineTotal), 'text-right tabular-nums'),
-          cell(quantityWithUnit(line.balanceAfter, line.baseUnit), 'text-right tabular-nums'),
-          ...(document.type === 'compra' ? [cell(line.returnable === null ? '—' : quantityWithUnit(line.returnable, line.baseUnit), 'text-right tabular-nums')] : []),
-        ]),
-      );
-      const labels: (string | [string, string])[] = ['Artículo', ['Capturado', 'text-right'], ['En unidad base', 'text-right'], ['Costo unitario', 'text-right'], ['Importe', 'text-right'], ['Existencia nueva', 'text-right'], ...(document.type === 'compra' ? [['Por devolver', 'text-right'] as [string, string]] : [])];
+      const itemName = (itemId: number, name: string) => (manager ? link(itemPath(itemId), name) : render('partials/recipe-ingredient', { name, flag: none() }));
+      const lineRows = full
+        ? full.lines.map((line) =>
+            row([
+              headCell(itemName(line.itemId, line.itemName)),
+              cell(`${trimDecimal(line.enteredQuantity)} ${line.enteredUnit}`, 'text-right tabular-nums'),
+              cell(`${line.quantity.startsWith('-') ? '' : '+'}${quantityWithUnit(line.quantity, line.baseUnit)}`, 'text-right tabular-nums'),
+              line.unitCost === null
+                ? cellHtml(state('Sin costo', 'no-cost'), 'text-right')
+                : document.costIncomplete && document.type === 'produccion' && !line.quantity.startsWith('-')
+                  ? cellHtml(join([render('partials/inventory-paragraph', { text: unitCost(line.unitCost) }), state('Costo incompleto', 'no-cost')]), 'text-right tabular-nums')
+                  : cell(unitCost(line.unitCost), 'text-right tabular-nums'),
+              line.lineTotal === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : document.type === 'compra' && /^0+\.0+$/.test(line.lineTotal) ? cell('Sin cargo', 'text-right') : cell(money(line.lineTotal), 'text-right tabular-nums'),
+              cell(quantityWithUnit(line.balanceAfter, line.baseUnit), 'text-right tabular-nums'),
+              ...(document.type === 'compra' ? [cell(line.returnable === null ? '—' : quantityWithUnit(line.returnable, line.baseUnit), 'text-right tabular-nums')] : []),
+            ]),
+          )
+        : data.lines.map((line) =>
+            row([
+              headCell(itemName(line.itemId, line.itemName)),
+              cell(`${trimDecimal(line.enteredQuantity)} ${line.enteredUnit}`, 'text-right tabular-nums'),
+              cell(`${line.quantity.startsWith('-') ? '' : '+'}${quantityWithUnit(line.quantity, line.baseUnit)}`, 'text-right tabular-nums'),
+              cell(quantityWithUnit(line.balanceAfter, line.baseUnit), 'text-right tabular-nums'),
+            ]),
+          );
+      const labels: (string | [string, string])[] = full
+        ? ['Artículo', ['Capturado', 'text-right'], ['En unidad base', 'text-right'], ['Costo unitario', 'text-right'], ['Importe', 'text-right'], ['Existencia nueva', 'text-right'], ...(document.type === 'compra' ? [['Por devolver', 'text-right'] as [string, string]] : [])]
+        : ['Artículo', ['Capturado', 'text-right'], ['En unidad base', 'text-right'], ['Existencia nueva', 'text-right']];
+      const returns = full?.returns ?? [];
       const returnsHtml =
         document.type === 'compra'
           ? section(
@@ -595,16 +651,33 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
                 : render('partials/empty', { text: 'Sin devoluciones.' }),
             )
           : none();
+      const productionHtml = production
+        ? section(
+            'lote',
+            'Lote de producción',
+            render('partials/kardex-totals-list', {
+              rows: join([
+                dataRow('Intermedio', production.item.name),
+                dataRow('Receta usada', production.recipeVersionNumber === null ? `Versión #${production.recipeVersionId}` : `Versión ${production.recipeVersionNumber}`),
+                dataRow('Tandas', trimDecimal(production.batches)),
+                dataRow('Cantidad esperada', quantityWithUnit(production.expectedQuantity, production.item.baseUnit)),
+                dataRow('Cantidad real', quantityWithUnit(production.actualQuantity, production.item.baseUnit)),
+                ...(document.costIncomplete ? [dataRow('Costo', 'Costo incompleto: algún ingrediente no tenía costo; la entrada lleva solo el de los ingredientes conocidos.')] : []),
+              ]),
+            }),
+          )
+        : none();
       return inventoryPage(title, context, 'inventory-documents', render('pages/inventory-detail', {
         backHref: DOCUMENTS_PATH,
         backLabel: 'Volver a documentos',
         eyebrow: 'Documento del Kardex',
         title,
-        subtitle: document.reversedById !== null ? `Revertido por #${document.reversedById}` : document.reversesDocumentId !== null ? `Reversión de #${document.reversesDocumentId}` : 'Vigente',
+        subtitle: document.reversedById !== null ? `Revertido por #${document.reversedById}` : document.reversesDocumentId !== null ? `Reversión de #${document.reversesDocumentId}` : document.costIncomplete ? 'Vigente · Costo incompleto' : 'Vigente',
         // OBS-22: «Revertido por #N» y «Reversión de #N» enlazan al otro documento.
         actions: join([
-          ...(document.type === 'compra' && document.reversedById === null ? [actionLink(`${documentPath(document.id)}/devolver`, 'Devolver')] : []),
+          ...(manager && document.type === 'compra' && document.reversedById === null ? [actionLink(`${documentPath(document.id)}/devolver`, 'Devolver')] : []),
           ...(reversible ? [actionLink(reversalPath(document.id), 'Revertir')] : []),
+          ...(production ? [actionLink(recipeVersionPath(production.recipeVersionId), 'Ver la receta usada')] : []),
           ...(document.reversedById !== null ? [actionLink(documentPath(document.reversedById), `Ver la reversión #${document.reversedById}`)] : []),
           ...(document.reversesDocumentId !== null ? [actionLink(documentPath(document.reversesDocumentId), `Ver el documento revertido #${document.reversesDocumentId}`)] : []),
         ]),
@@ -612,6 +685,7 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
         notices: join(notices),
         sections: join([
           render('partials/inventory-section', { id: 'cabecera', title: 'Datos', content: render('partials/kardex-totals-list', { rows: join(header) }) }),
+          productionHtml,
           section('lineas', 'Líneas', table('lines-caption', `Líneas del documento #${document.id}`, labels, lineRows)),
           returnsHtml,
         ]),

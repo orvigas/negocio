@@ -5,11 +5,14 @@ import { describe, expect, it } from 'vitest';
 import {
   AlreadyReversedError,
   DocumentHasReturnsError,
+  IncompleteCostUnconfirmedError,
   INVENTORY_ACTIONS,
   IdempotencyKeyReusedError,
   InitialBalanceNotAllowedError,
   InventoryValidationError,
   ItemLockedError,
+  NoActiveRecipeError,
+  RecipeVersionChangedError,
   ReversalNotReversibleError,
   SupplierConflictError,
   VERIFY_CHECKS,
@@ -646,5 +649,153 @@ describe('mínimo, punto de reorden y Por reordenar (REQ-F-052, RF-T4-5, RF-T4-6
     await adjust(masa.id, 'entrada', '15');
     expect(await kardex.reorderSummary()).toEqual({ critical: 2, reorder: 1 });
     expect((await kardex.listStock({ q: 'masa' })).entries[0]?.reorderStatus).toBeNull();
+  });
+});
+
+// --- Operación diaria (REQ-F-052, T4): lotes, mermas y consumo interno ------------------------------
+
+describe('lote de producción (REQ-F-052, RF-T4-1, RN-T4-1 y RN-T4-2)', () => {
+  /** Salsa (Intermedio, kg) que rinde 2.000 kg con 1.500 kg de Tomate y 0.500 kg de Chile (CA-1). */
+  async function productionSetup({ tomato = true }: { tomato?: boolean } = {}) {
+    const base = await kardexSetup();
+    const { store, inventory, abarrotes, purchase } = base;
+    const recipes = createRecipeRepository({ store, now: () => NOW });
+    const tomate = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Tomate', baseUnit: 'kg' }, ANA);
+    const chile = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Chile', baseUnit: 'kg' }, ANA);
+    const salsa = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Salsa', baseUnit: 'kg' }, ANA);
+    const saved = await recipes.saveVersion(salsa.id, { baseVersionId: null, yieldQuantity: '2', lines: [{ ingredientId: tomate.id, quantity: '1.5', unit: 'kg', wastePercent: '0' }, { ingredientId: chile.id, quantity: '0.5', unit: 'kg', wastePercent: '0' }] }, ANA);
+    if (tomato) await purchase(tomate.id, '10', '200.00'); // CPP 20.0000
+    await purchase(chile.id, '10', '400.00'); // CPP 40.0000
+    const versionId = saved.version.id;
+    const lot = (extra: Record<string, unknown> = {}, requestId: string | null = null) =>
+      base.kardex.createProduction({ itemId: salsa.id, recipeVersionId: versionId, batches: '2', actualQuantity: '3.8', occurredOn: TODAY, ...extra }, ANA, { requestId });
+    const moves = (document: DocumentResult) => store.state.movements.filter((m) => m.documentId === document.document.id).map((m) => [m.itemId, q3(m.quantity), c4(m.unitCost), c4(m.lineTotal)]);
+    return { ...base, recipes, tomate, chile, salsa, versionId, lot, moves };
+  }
+
+  it('CA-1: salen los ingredientes a su CPP y entra la cantidad real a Σ valores / real (4 decimales); el documento guarda esperado, real y versión', async () => {
+    const { kardex, tomate, chile, salsa, versionId, lot, moves, stockOf } = await productionSetup();
+    const preview = await kardex.previewProduction({ itemId: salsa.id, batches: '2', actualQuantity: '3.8', occurredOn: TODAY });
+    expect([q3(preview.expectedQuantity), c4(preview.entryUnitCost), c4(preview.entryValue), preview.costIncomplete, preview.version.id]).toEqual(['4.000', '26.3158', '100.0000', false, versionId]);
+
+    const done = await lot();
+    expect(moves(done)).toEqual([
+      [tomate.id, '-3.000', '20.0000', '60.0000'],
+      [chile.id, '-1.000', '40.0000', '40.0000'],
+      [salsa.id, '3.800', '26.3158', '100.0000'],
+    ]);
+    expect(done.document).toMatchObject({ type: 'produccion', costIncomplete: false, actorName: 'Ana Gerente' });
+    expect(c4(done.document.totalCost)).toBe('100.0000');
+    const detail = await kardex.getDocument(done.document.id);
+    expect(detail.production).toMatchObject({ itemId: salsa.id, recipeVersionId: versionId, itemName: 'Salsa', baseUnit: 'kg', versionNumber: 1 });
+    expect([q3(detail.production?.batches), q3(detail.production?.expectedQuantity), q3(detail.production?.actualQuantity)]).toEqual(['2.000', '4.000', '3.800']);
+    expect([q3(stockOf(salsa.id)?.quantity), c4(stockOf(salsa.id)?.avgCost), q3(stockOf(tomate.id)?.quantity)]).toEqual(['3.800', '26.3158', '7.000']);
+  });
+
+  it('CA-2 y CA-3: un ingrediente que no se puede descontar o un Intermedio sin receta vigente no escriben nada; la receta cambiada desde la vista previa se rechaza', async () => {
+    const { store, kardex, inventory, recipes, abarrotes, tomate, salsa, versionId, lot } = await productionSetup();
+    const before = { movements: store.state.movements.length, documents: store.state.documents.length, stock: structuredClone([...store.state.stock.entries()]) };
+    // El consumo de un ingrediente (1.500 kg × tandas) que no cabe en su columna: nada se escribe.
+    expect(await fieldsOf(lot({ batches: '9999999999', actualQuantity: '1' }))).toHaveProperty('batches');
+    const empty = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Adobo', baseUnit: 'kg' }, ANA);
+    await expect(kardex.createProduction({ itemId: empty.id, recipeVersionId: versionId, batches: '1', actualQuantity: '1', occurredOn: TODAY }, ANA)).rejects.toBeInstanceOf(NoActiveRecipeError);
+    await expect(kardex.previewProduction({ itemId: empty.id, batches: '1', actualQuantity: '1', occurredOn: TODAY })).rejects.toBeInstanceOf(NoActiveRecipeError);
+    expect(await fieldsOf(kardex.createProduction({ itemId: tomate.id, recipeVersionId: versionId, batches: '1', actualQuantity: '1', occurredOn: TODAY }, ANA))).toHaveProperty('itemId');
+
+    await recipes.saveVersion(salsa.id, { baseVersionId: versionId, yieldQuantity: '3', lines: [{ ingredientId: tomate.id, quantity: '2', unit: 'kg', wastePercent: '0' }] }, ANA);
+    const changed: unknown = await lot().catch((err: unknown) => err);
+    expect(changed).toBeInstanceOf(RecipeVersionChangedError);
+    expect((changed as RecipeVersionChangedError).currentVersionId).not.toBe(versionId);
+    expect({ movements: store.state.movements.length, documents: store.state.documents.length, stock: [...store.state.stock.entries()].filter(([id]) => id !== empty.id) }).toEqual(before);
+  });
+
+  it('CA-4 y CA-6: la existencia puede quedar negativa (la vista previa lo avisa); un Intermedio ingrediente sale de su existencia sin explotar su receta', async () => {
+    const { kardex, inventory, recipes, abarrotes, tomate, chile, salsa, lot, moves, stockOf, adjust } = await productionSetup();
+    await adjust(tomate.id, 'salida', '8'); // Tomate: 2.000 kg.
+    const preview = await kardex.previewProduction({ itemId: salsa.id, batches: '2', actualQuantity: '3.8', occurredOn: TODAY });
+    expect(preview.ingredients.map((line) => [line.name, q3(line.balanceAfter), line.negative])).toEqual([
+      ['Tomate', '-1.000', true],
+      ['Chile', '9.000', false],
+    ]);
+    await lot();
+    expect(q3(stockOf(tomate.id)?.quantity)).toBe('-1.000');
+    expect((await kardex.listStock({ status: 'critical' })).entries.map((entry) => entry.item.name)).toContain('Tomate');
+
+    const enchilada = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Relleno', baseUnit: 'kg' }, ANA);
+    await recipes.saveVersion(enchilada.id, { baseVersionId: null, yieldQuantity: '1', lines: [{ ingredientId: salsa.id, quantity: '1', unit: 'kg', wastePercent: '0' }] }, ANA);
+    const version = (await recipes.getRecipe(enchilada.id)).current?.version.id;
+    const second = await kardex.createProduction({ itemId: enchilada.id, recipeVersionId: version, batches: '1', actualQuantity: '1', occurredOn: TODAY }, ANA);
+    expect(moves(second)).toEqual([
+      [salsa.id, '-1.000', '26.3158', '26.3158'],
+      [enchilada.id, '1.000', '26.3158', '26.3158'],
+    ]);
+    expect([q3(stockOf(tomate.id)?.quantity), q3(stockOf(chile.id)?.quantity)]).toEqual(['-1.000', '9.000']);
+  });
+
+  it('CA-5: sin CPP de un ingrediente pide confirmación; confirmado, entra con el costo conocido y queda «Costo incompleto» en el documento y en su entrada del Kardex', async () => {
+    const { kardex, store, salsa, lot } = await productionSetup({ tomato: false });
+    const preview = await kardex.previewProduction({ itemId: salsa.id, batches: '2', actualQuantity: '3.8', occurredOn: TODAY });
+    expect([preview.missing, preview.costIncomplete, c4(preview.entryUnitCost)]).toEqual([['Tomate'], true, '10.5263']);
+    const refused: unknown = await lot().catch((err: unknown) => err);
+    expect(refused).toBeInstanceOf(IncompleteCostUnconfirmedError);
+    expect((refused as IncompleteCostUnconfirmedError).missing).toEqual(['Tomate']);
+    expect(store.state.documents.filter((d) => d.type === 'produccion')).toHaveLength(0);
+
+    const done = await lot({ confirmIncompleteCost: true });
+    expect(done.document.costIncomplete).toBe(true);
+    expect(c4(store.state.stock.get(salsa.id)?.avgCost)).toBe('10.5263');
+    const kardexOfSalsa = await kardex.itemKardex(salsa.id);
+    expect(kardexOfSalsa.incomplete.has(done.document.id)).toBe(true);
+  });
+
+  it('CA-5: sin ningún costo, la entrada es 0.0000 con la misma marca', async () => {
+    const { kardex, store, inventory, abarrotes } = await kardexSetup();
+    const recipes = createRecipeRepository({ store, now: () => NOW });
+    const papa = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Papa', baseUnit: 'kg' }, ANA);
+    const pure = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Puré', baseUnit: 'kg' }, ANA);
+    const saved = await recipes.saveVersion(pure.id, { baseVersionId: null, yieldQuantity: '1', lines: [{ ingredientId: papa.id, quantity: '1', unit: 'kg', wastePercent: '0' }] }, ANA);
+    const done = await kardex.createProduction({ itemId: pure.id, recipeVersionId: saved.version.id, batches: '1', actualQuantity: '1', occurredOn: TODAY, confirmIncompleteCost: true }, ANA);
+    expect([done.document.costIncomplete, c4(done.document.totalCost), c4(store.state.stock.get(pure.id)?.avgCost)]).toEqual([true, '0.0000', '0.0000']);
+  });
+
+  it('CA-9 y CA-23: la reversión devuelve los ingredientes y saca el Intermedio al mismo costo; no se revierte dos veces; el mismo envío crea un solo lote; la cadena cuadra', async () => {
+    const { store, kardex, tomate, chile, salsa, lot, moves, stockOf } = await productionSetup();
+    const done = await lot({}, 'lote-0001');
+    const again = await lot({}, 'lote-0001');
+    expect([again.replayed, again.document.id]).toEqual([true, done.document.id]);
+    expect(store.state.documents.filter((d) => d.type === 'produccion')).toHaveLength(1);
+
+    const reversal = await kardex.reverseDocument(done.document.id, { reason: 'Se registró dos veces' }, LUIS);
+    expect(moves(reversal)).toEqual([
+      [tomate.id, '3.000', '20.0000', '60.0000'],
+      [chile.id, '1.000', '40.0000', '40.0000'],
+      [salsa.id, '-3.800', '26.3158', '100.0000'],
+    ]);
+    expect(c4(reversal.document.totalCost)).toBe('100.0000');
+    expect([q3(stockOf(tomate.id)?.quantity), q3(stockOf(chile.id)?.quantity), q3(stockOf(salsa.id)?.quantity)]).toEqual(['10.000', '10.000', '0.000']);
+    expect((await kardex.getDocument(done.document.id)).document.reversedById).toBe(reversal.document.id);
+    expect((await kardex.getDocument(reversal.document.id)).reversesType).toBe('produccion');
+    await expect(kardex.reverseDocument(done.document.id, { reason: 'otra vez' }, ANA)).rejects.toBeInstanceOf(AlreadyReversedError);
+    const reader = { movementsAfter: (id: number, seq: number, limit: number) => store.read((r) => r.movementsAfter(id, seq, limit)), allStock: () => store.read((r) => r.allStock()) };
+    expect((await verifyKardex(reader)).issues).toEqual([]);
+  });
+});
+
+describe('merma y consumo interno (REQ-F-052, RF-T4-2, RF-T4-3, CA-7, CA-8 y CA-24)', () => {
+  it('salen al CPP con un solo motivo por documento; «otro» exige nota; cada tipo acepta solo sus motivos; la fecha futura se rechaza', async () => {
+    const { store, kardex, masa, purchase, stockOf } = await kardexSetup();
+    await purchase(masa.id, '10', '200.00');
+    const waste = await kardex.createWaste({ occurredOn: TODAY, reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '1.5', unit: 'kg' }] }, ANA);
+    expect(waste.document).toMatchObject({ type: 'merma', reason: 'caducidad', actorName: 'Ana Gerente' });
+    expect([q3(lastMovement(store, waste)?.quantity), c4(lastMovement(store, waste)?.unitCost), q3(stockOf(masa.id)?.quantity)]).toEqual(['-1.500', '20.0000', '8.500']);
+    expect(await fieldsOf(kardex.createWaste({ occurredOn: TODAY, reason: 'otro', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('note');
+    expect(await fieldsOf(kardex.createWaste({ occurredOn: TODAY, reason: 'comida_personal', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('reason');
+    expect(await fieldsOf(kardex.createWaste({ occurredOn: '2026-11-26', reason: 'dano', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('occurredOn');
+
+    const meal = await kardex.createInternalUse({ occurredOn: TODAY, reason: 'comida_personal', lines: [{ itemId: masa.id, quantity: '0.5', unit: 'kg' }] }, ANA, { requestId: 'consumo-0001' });
+    const replay = await kardex.createInternalUse({ occurredOn: TODAY, reason: 'comida_personal', lines: [{ itemId: masa.id, quantity: '0.5', unit: 'kg' }] }, ANA, { requestId: 'consumo-0001' });
+    expect([meal.document.type, meal.document.reason, replay.replayed, q3(stockOf(masa.id)?.quantity)]).toEqual(['consumo_interno', 'comida_personal', true, '8.000']);
+    expect(await fieldsOf(kardex.createInternalUse({ occurredOn: TODAY, reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('reason');
+    await expect(kardex.createInternalUse({ occurredOn: TODAY, reason: 'otro', note: 'Degustación', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA)).resolves.toMatchObject({ replayed: false });
   });
 });

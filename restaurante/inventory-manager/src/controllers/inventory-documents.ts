@@ -4,8 +4,8 @@ import {
   type AdminApiClient,
   type AdminApiResult,
   type InitialBalanceRequest,
-  type KardexDocumentWriteResponse,
-  type KardexOptionsResponse,
+  type KardexDocumentWriteAnyResponse,
+  type OutflowRequest,
   type PurchaseRequest,
 } from '@restaurante/contracts';
 import type { Logger, SafeHtml } from '@restaurante/web';
@@ -19,6 +19,7 @@ import {
   emptyDocumentForm,
   isDocumentKind,
   isEmptyLine,
+  isOperateKind,
   lineField,
   newDocumentPath,
   readDocumentForm,
@@ -26,6 +27,7 @@ import {
   visibleRows,
   type DocumentFormValues,
   type DocumentKind,
+  type DocumentOptions,
 } from '../views/inventory-documents.ts';
 import { DOCUMENTS_PATH, documentPath } from '../views/inventory-kardex.ts';
 import { trimDecimal } from '../views/inventory.ts';
@@ -89,15 +91,21 @@ function lineErrorsToSlots(errors: Record<string, string>, slots: readonly numbe
   );
 }
 
-type Item = KardexOptionsResponse['items'][number];
+type Item = DocumentOptions['items'][number];
 
 export function createDocumentController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): DocumentController {
   const kit = createControllerKit({ config, api, views, logger });
   const { send, seeOther, failureReason, isUnavailable, readClosedForm, fieldErrors, idOf, credentials } = kit;
-  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, api, kit, views });
+  const { notFound, inventorySession, readSession, apiFailure } = createInventoryAccess({ config, api, kit, views });
+  /**
+   * REQ-F-052: la merma y el consumo interno los registra también Cocina (`operate`); el resto de formularios,
+   * solo administradores y gerentes. Un tipo desconocido pide cualquier rol del inventario y responde 404.
+   */
+  const sessionFor = (kind: unknown, ctx: Ctx, returnTo: string, onUnavailable?: () => boolean) =>
+    isDocumentKind(kind) && !isOperateKind(kind) ? inventorySession(ctx, returnTo, onUnavailable) : readSession(ctx, returnTo, onUnavailable);
   const warning = (title: string, paragraphs: string[] = ['No se guardó nada. Lo que escribiste sigue en el formulario.']) => views.notice({ tone: 'warning', urgent: true, title, paragraphs });
 
-  async function options(auth: Session): Promise<KardexOptionsResponse | null> {
+  async function options(auth: Session): Promise<DocumentOptions | null> {
     const result = await api.kardexOptions(credentials(auth));
     return result.ok ? result.data : null;
   }
@@ -106,17 +114,17 @@ export function createDocumentController({ config, api, views, logger }: { confi
    * Artículos por nombre. Todos los que admiten movimientos: en el saldo inicial, uno con movimientos se
    * resuelve igual para explicar en su fila por qué no se admite (DEF-007), aunque el datalist no lo ofrezca.
    */
-  const itemsByName = (data: KardexOptionsResponse) => new Map(data.items.map((item) => [nameKey(item.name), item]));
+  const itemsByName = (data: DocumentOptions) => new Map<string, Item>(data.items.map((item) => [nameKey(item.name), item]));
 
   /** PV-T3-7: el costo del saldo inicial se precarga con el costo de referencia en las filas con artículo y sin costo. */
-  function prefill(kind: DocumentKind, values: DocumentFormValues, data: KardexOptionsResponse | null): DocumentFormValues {
+  function prefill(kind: DocumentKind, values: DocumentFormValues, data: DocumentOptions | null): DocumentFormValues {
     if (kind !== 'saldo-inicial' || !data) return values;
     const byName = itemsByName(data);
     return {
       ...values,
       lines: values.lines.map((line) => {
         const item = byName.get(nameKey(line.item));
-        return item && item.referenceCost && line.unitCost.trim() === '' ? { ...line, unitCost: trimDecimal(item.referenceCost) } : line;
+        return item && 'referenceCost' in item && item.referenceCost && line.unitCost.trim() === '' ? { ...line, unitCost: trimDecimal(item.referenceCost) } : line;
       }),
     };
   }
@@ -127,7 +135,12 @@ export function createDocumentController({ config, api, views, logger }: { confi
     return views.notice(UNAVAILABLE);
   }
 
-  type DocumentRequest = { kind: 'saldo-inicial'; body: InitialBalanceRequest } | { kind: 'compra'; body: PurchaseRequest } | { kind: 'ajuste'; body: AdjustmentRequest };
+  type DocumentRequest =
+    | { kind: 'saldo-inicial'; body: InitialBalanceRequest }
+    | { kind: 'compra'; body: PurchaseRequest }
+    | { kind: 'ajuste'; body: AdjustmentRequest }
+    | { kind: 'merma'; body: OutflowRequest }
+    | { kind: 'consumo-interno'; body: OutflowRequest };
 
   /** Cuerpo para la API con las filas escritas (sin las vacías) y la fila del formulario de cada línea. */
   function body(kind: DocumentKind, values: DocumentFormValues, byName: ReadonlyMap<string, Item>): { request: DocumentRequest; slots: number[]; unknown: Set<number> } {
@@ -160,6 +173,10 @@ export function createDocumentController({ config, api, views, logger }: { confi
         },
       };
     }
+    if (kind === 'merma' || kind === 'consumo-interno') {
+      const outflow: OutflowRequest = { occurredOn, note, reason: values.reason, lines: written.map(({ common }) => common) };
+      return { slots, unknown, request: kind === 'merma' ? { kind, body: outflow } : { kind, body: outflow } };
+    }
     return {
       slots,
       unknown,
@@ -167,18 +184,20 @@ export function createDocumentController({ config, api, views, logger }: { confi
     };
   }
 
-  function write(auth: Session, fields: Map<string, string>, request: DocumentRequest, requestId: string): Promise<AdminApiResult<KardexDocumentWriteResponse>> {
+  function write(auth: Session, fields: Map<string, string>, request: DocumentRequest, requestId: string): Promise<AdminApiResult<KardexDocumentWriteAnyResponse>> {
     const credential = credentials(auth, fields);
     if (request.kind === 'saldo-inicial') return api.createInitialBalance(credential, request.body, requestId);
     if (request.kind === 'compra') return api.createPurchase(credential, request.body, requestId);
+    if (request.kind === 'merma') return api.createWaste(credential, request.body, requestId);
+    if (request.kind === 'consumo-interno') return api.createInternalUse(credential, request.body, requestId);
     return api.createAdjustment(credential, request.body, requestId);
   }
 
   return Object.freeze<DocumentController>({
     async newDocument(ctx) {
-      const auth = await inventorySession(ctx, DOCUMENTS_PATH);
-      if (!auth) return;
       const kind = ctx.params.tipo;
+      const auth = await sessionFor(kind, ctx, DOCUMENTS_PATH);
+      if (!auth) return;
       if (!isDocumentKind(kind)) return notFound(ctx, auth, 'inventory-documents');
       const data = await options(auth);
       if (!data) return send(ctx, 503, views.message({ title: 'Servicio no disponible', notice: UNAVAILABLE, context: auth, section: 'inventory-documents', backHref: DOCUMENTS_PATH, backLabel: 'Volver a documentos' }));
@@ -194,7 +213,7 @@ export function createDocumentController({ config, api, views, logger }: { confi
       const requestId = requestIdOf(fields.get('requestId'));
       const rows = rowsOf(fields.get('rows'));
       const csrf = fields.get('_csrf') ?? '';
-      const auth = await inventorySession(ctx, isDocumentKind(kind) ? newDocumentPath(kind) : DOCUMENTS_PATH, () => {
+      const auth = await sessionFor(kind, ctx, isDocumentKind(kind) ? newDocumentPath(kind) : DOCUMENTS_PATH, () => {
         if (!isDocumentKind(kind)) return false;
         send(ctx, 503, views.inventoryDocumentForm({ context: null, csrfToken: csrf, kind, values, rows, requestId, options: null, today: todayOf(fields.get('today')), notices: [views.notice(UNAVAILABLE)] }));
         return true;
@@ -216,7 +235,10 @@ export function createDocumentController({ config, api, views, logger }: { confi
       if (kind === 'saldo-inicial') {
         // DEF-007 (RN-T3-8, CA-5): un artículo que ya tiene movimientos se explica en su fila, como el 409 de la API.
         const taken = Object.fromEntries(
-          values.lines.flatMap((line, slot) => (!isEmptyLine(line) && byName.get(nameKey(line.item))?.initialBalanceAllowed === false ? [[lineField(slot, 'item'), HAS_MOVEMENTS]] : [])),
+          values.lines.flatMap((line, slot) => {
+            const item = byName.get(nameKey(line.item));
+            return !isEmptyLine(line) && item && 'initialBalanceAllowed' in item && !item.initialBalanceAllowed ? [[lineField(slot, 'item'), HAS_MOVEMENTS]] : [];
+          }),
         );
         if (Object.keys(taken).length > 0) return repaint(409, { errors: taken, notices: [warning(HAS_MOVEMENTS)] });
       }
@@ -253,10 +275,10 @@ export function createDocumentController({ config, api, views, logger }: { confi
       if (id === null) return notFound(ctx, auth, 'inventory-documents');
       const [found, data] = await Promise.all([api.getKardexDocument(credentials(auth), id), options(auth)]);
       if (!found.ok) return apiFailure(ctx, found, auth, ctx.path, 'inventory-documents');
-      const { document } = found.data;
-      if (document.type !== 'compra' || document.reversedById !== null) return seeOther(ctx, documentPath(id));
+      const purchase = 'costsVisible' in found.data ? null : found.data;
+      if (!purchase || purchase.document.type !== 'compra' || purchase.document.reversedById !== null) return seeOther(ctx, documentPath(id));
       const today = data?.today ?? '';
-      send(ctx, 200, views.inventoryReturnForm({ context: auth, csrfToken: auth.csrfToken, purchase: found.data, purchaseId: id, occurredOn: today, note: '', quantities: new Map(), today, requestId: newRequestId() }));
+      send(ctx, 200, views.inventoryReturnForm({ context: auth, csrfToken: auth.csrfToken, purchase, purchaseId: id, occurredOn: today, note: '', quantities: new Map(), today, requestId: newRequestId() }));
     },
 
     async createReturn(ctx) {
@@ -296,7 +318,7 @@ export function createDocumentController({ config, api, views, logger }: { confi
       // Para volver a pintar hacen falta las líneas de la compra; si la API no las da, el formulario va sin ellas.
       const [found, data] = await Promise.all([api.getKardexDocument(credentials(auth), id), options(auth)]);
       const repaint = (status: number, extra: { errors?: Record<string, string>; notices?: SafeHtml[] }) =>
-        send(ctx, status, views.inventoryReturnForm({ context: auth, csrfToken: auth.csrfToken, purchase: found.ok ? found.data : null, today: data?.today ?? sentToday, ...state, ...extra }));
+        send(ctx, status, views.inventoryReturnForm({ context: auth, csrfToken: auth.csrfToken, purchase: found.ok && !('costsVisible' in found.data) ? found.data : null, today: data?.today ?? sentToday, ...state, ...extra }));
       const errors = fieldErrors(result);
       if (errors) return repaint(422, { errors: lineErrorsToSlots(errors, lines.map((line) => line.slot)) });
       if (httpFailure(result, 409)) {

@@ -462,6 +462,7 @@ model InventoryItem {
   usedInLines    InventoryRecipeLine[]
   stock          InventoryStock?
   movements      InventoryMovement[]
+  productions    InventoryProduction[]
 
   @@index([active, type])
   @@index([categoryId, active])
@@ -548,6 +549,7 @@ model InventoryRecipeVersion {
   currentItem   InventoryItem?        @relation("currentRecipe", fields: [currentItemId], references: [id], onDelete: Restrict)
   createdBy     User?                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
   lines         InventoryRecipeLine[]
+  productions   InventoryProduction[]
 
   @@unique([itemId, number])
   @@index([itemId, validFrom])
@@ -663,6 +665,8 @@ model InventoryDocument {
   requestHash        String?             @map("request_hash") @db.Char(64)
   actorId            Int?                @map("actor_id")
   actorName          String              @map("actor_name") @db.VarChar(60)
+  /// Producción (REQ-F-052, RN-T4-2): algún ingrediente no tenía costo; la entrada lleva solo el de los conocidos.
+  costIncomplete     Boolean             @default(false) @map("cost_incomplete")
   supplier           InventorySupplier?  @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   reverses           InventoryDocument?  @relation("reversal", fields: [reversesDocumentId], references: [id], onDelete: Restrict)
   reversedBy         InventoryDocument?  @relation("reversal")
@@ -670,11 +674,33 @@ model InventoryDocument {
   returns            InventoryDocument[] @relation("returns")
   actor              User?               @relation(fields: [actorId], references: [id], onDelete: Restrict)
   movements          InventoryMovement[]
+  production         InventoryProduction?
 
   @@index([type, id])
   @@index([supplierId, id])
   @@index([sourceDocumentId])
   @@map("inventory_document")
+}
+
+/// Lote de producción (REQ-F-052, RF-T4-1 y RN-T4-1): 1:1 con su documento `produccion`. Solo altas.
+model InventoryProduction {
+  documentId       Int                    @id @map("document_id")
+  /// Intermedio producido.
+  itemId           Int                    @map("item_id")
+  /// Versión de la receta usada (vigente al registrar).
+  recipeVersionId  Int                    @map("recipe_version_id")
+  batches          Decimal                @db.Decimal(13, 3)
+  /// Rendimiento × tandas, en la unidad base del Intermedio.
+  expectedQuantity Decimal                @map("expected_quantity") @db.Decimal(13, 3)
+  /// Lo que realmente salió (la entrada del Intermedio).
+  actualQuantity   Decimal                @map("actual_quantity") @db.Decimal(13, 3)
+  document         InventoryDocument      @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  item             InventoryItem          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  recipeVersion    InventoryRecipeVersion @relation(fields: [recipeVersionId], references: [id], onDelete: Restrict)
+
+  @@index([itemId])
+  @@index([recipeVersionId])
+  @@map("inventory_production")
 }
 
 /// Movimiento del Kardex (RN-8, RN-T3-2): solo altas; `seq` contiguo por artículo.

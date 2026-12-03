@@ -228,3 +228,50 @@ describe('persistencia', () => {
     expect((await stockOf(prisma, masa.id)).quantity).toBe('3.000');
   });
 });
+
+describe('lote de producción en MySQL (REQ-F-052, T4)', () => {
+  /** Salsa (Intermedio) que rinde 2 kg con 1.5 kg de Tomate y 0.5 kg de Chile; Tomate con 10 kg a $20. */
+  async function production() {
+    const base = await setup();
+    const { store, inventory, abarrotes, ana, insumo, purchase } = base;
+    const [tomate, chile] = [await insumo('Tomate'), await insumo('Chile')];
+    const salsa = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Salsa', baseUnit: 'kg' }, ana);
+    const recipes = createRecipeRepository({ store });
+    const saved = await recipes.saveVersion(salsa.id, { baseVersionId: null, yieldQuantity: '2', lines: [{ ingredientId: tomate.id, quantity: '1.5', unit: 'kg', wastePercent: '0' }, { ingredientId: chile.id, quantity: '0.5', unit: 'kg', wastePercent: '0' }] }, ana);
+    await purchase([{ itemId: tomate.id, quantity: '10', amount: '200.00' }]);
+    const lot = (extra: Record<string, unknown> = {}) => base.kardex.createProduction({ itemId: salsa.id, recipeVersionId: saved.version.id, batches: '2', actualQuantity: '3.8', occurredOn: base.today, ...extra }, ana);
+    return { ...base, tomate, chile, salsa, versionId: saved.version.id, lot };
+  }
+
+  it('CA-5 y CA-9: el lote, su versión de receta y «Costo incompleto» se guardan y se leen tras reiniciar; la reversión devuelve el mismo total; la lista de Cocina trae el lote y su reversión', async () => {
+    const { prisma, store, kardex, ana, salsa, versionId, lot, verify } = await production();
+    const done = await lot({ confirmIncompleteCost: true }); // Chile sin CPP: solo cuenta el Tomate (3 kg × $20).
+    const restarted = createKardexRepository({ store: createPrismaInventoryStore({ prisma }), timeZone: TZ });
+    const detail = await restarted.getDocument(done.document.id);
+    expect([detail.document.type, detail.document.costIncomplete, formatDecimal(detail.document.totalCost, 4)]).toEqual(['produccion', true, '60.0000']);
+    expect(detail.production).toMatchObject({ itemId: salsa.id, recipeVersionId: versionId, versionNumber: 1, itemName: 'Salsa' });
+    expect([detail.production?.batches, detail.production?.expectedQuantity, detail.production?.actualQuantity].map((value) => formatDecimal(value ?? 0n, 3))).toEqual(['2.000', '4.000', '3.800']);
+    expect((await restarted.itemKardex(salsa.id)).incomplete.has(done.document.id)).toBe(true);
+    expect(await stockOf(prisma, salsa.id)).toMatchObject({ quantity: '3.800', avgCost: '15.7895' });
+
+    const reversal = await kardex.reverseDocument(done.document.id, { reason: 'Lote duplicado' }, ana);
+    expect(formatDecimal(reversal.document.totalCost, 4)).toBe('60.0000');
+    const kitchen = await restarted.listDocuments({ scope: ['produccion', 'merma', 'consumo_interno'] });
+    expect(kitchen.documents.map((document) => document.type)).toEqual(['reversion', 'produccion']);
+    expect((await verify(store)).issues).toEqual([]);
+  });
+
+  it('CA-25: un lote y una compra simultáneos del mismo insumo dejan la existencia y el CPP exactos, en el orden en que se aplicaron', async () => {
+    const { prisma, kardex, tomate, chile, lot, purchase, today, ana, verify } = await production();
+    await purchase([{ itemId: chile.id, quantity: '10', amount: '400.00' }]);
+    const [produced, bought] = await Promise.allSettled([lot(), kardex.createPurchase({ occurredOn: today, lines: [{ itemId: tomate.id, quantity: '10', unit: 'kg', amount: '300.00' }] }, ana)]);
+    expect([produced.status, bought.status]).toEqual(['fulfilled', 'fulfilled']);
+    if (produced.status !== 'fulfilled') return;
+    const out = await prisma.inventoryMovement.findFirstOrThrow({ where: { documentId: produced.value.document.id, itemId: tomate.id } });
+    // Si la compra entró antes, el lote sacó el Tomate a $25; si no, a $20 y la compra promedió después.
+    const expected = out.unitCost?.toFixed(4) === '25.0000' ? '25.0000' : '25.8824';
+    expect(out.unitCost?.toFixed(4)).toMatch(/^(25|20)\.0000$/);
+    expect(await stockOf(prisma, tomate.id)).toMatchObject({ quantity: '17.000', avgCost: expected, lastSeq: 3 });
+    expect((await verify()).issues).toEqual([]);
+  });
+});

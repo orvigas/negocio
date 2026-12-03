@@ -2,11 +2,17 @@
 
 ## Estado
 
-IN_PROGRESS
+READY_FOR_MERGE
+
+PR 2 (lotes, mermas y consumo interno): QA aprobado en la ronda 1 (ver "QA Report — PR 2"). Commit y Pull Request a `main` autorizados por el usuario ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes`: commit `641ca53`, PR #215 (https://github.com/orvigas/negocio/pull/215). El PR se marca como listo solo con este registro dentro, y el usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta el merge del PR 3.
+
+**Seguimientos para el PR 3** (decisión del usuario sobre DEF-001: "Dejar como seguimiento (Recomendado)"):
+- **DEF-001 (TRIVIAL, PR 2):** el texto de ayuda de los formularios de merma y consumo interno menciona el CPP y los importes también a Cocina. Hay que darle a Cocina una ayuda sin costos.
+- **OBS-1 (PR 2):** la reversión de un lote hecha por la `api` anterior lleva como total la suma de las líneas, no el total del lote (DT-T4-5). Ya se menciona en la nota de `docs/despliegue.md` §6. Al cerrar la épica, valorar si hace falta algo más.
 
 PR 1 (reorden y rol Cocina) mergeado. El usuario mergeó el PR #213 (https://github.com/orvigas/negocio/pull/213) en `main` con el merge `02860bc` (2026-12-03 00:13:22 UTC). La cabeza del PR era el commit `7a3921e`, con el CI en `pass`: `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)`, `verificacion` y `cambios`.
 
-El ticket sigue en `in-progress/` hasta el merge del PR 3. El PR 2 (lotes, mermas y consumo interno) está pendiente de que el usuario lo pida, y saldrá de `main` actualizado con el sufijo `-lotes`. Technical Action Plan aprobado por el usuario el 2026-12-02 ("Apruebo el plan"), con D-SF-1 a D-SF-7.
+El ticket sigue en `in-progress/` hasta el merge del PR 3. El usuario pidió el PR 2 ("lanza el PR 2 de T4"). Technical Action Plan aprobado por el usuario el 2026-12-02 ("Apruebo el plan"), con D-SF-1 a D-SF-7.
 
 ## Aprobación
 
@@ -1106,6 +1112,134 @@ Con esas dos decisiones, CA-22 cuenta como cumplido.
 
 **Limpieza comprobada:** no quedan bases `restaurante_test*`, worktrees de más ni procesos de Vitest o de navegador.
 
+### PR 2. Lotes, mermas y consumo interno (T2, 2026-12-02)
+
+#### Rama
+
+`feature/REQ-F-052-operacion-diaria-inventario-lotes`, desde `main` actualizado (`6399f56`). Sin commits: el commit y el PR son de la fase T4.
+
+#### Cambios realizados
+
+**Base de datos (migración `20261203120200_inventario_produccion`, aditiva).**
+- `inventory_document.cost_incomplete` (BOOLEAN NOT NULL DEFAULT false, `ALGORITHM=INSTANT`).
+- Tabla `inventory_production` (`document_id` PK y FK, Intermedio, versión de receta, tandas, cantidad esperada y real, `DECIMAL(13,3)`; FKs `RESTRICT`), con la colación `utf8mb4_es_0900_as_cs` fijada a mano.
+- La carpeta se renombró desde el nombre generado (`20261203002458`), que se ordenaba antes de las migraciones del PR 1.
+
+**Dominio (`packages/core/inventory`).**
+- `production.ts` (nuevo, puro): `productionItemProblem` y `planProduction`. La vista previa y el registro usan la misma función.
+  - Una salida por ingrediente (D-SF-3): las brutas repetidas se suman y se redondean una vez.
+  - Un ingrediente con existencias sale a su CPP; sin CPP, sale sin costo y deja el lote «Costo incompleto». Un no inventariable aporta su costo de referencia sin movimiento. Un Intermedio ingrediente sale de su propia existencia, sin explotar su receta (CA-6).
+  - Entrada del Intermedio = Σ valores / cantidad real, con 4 decimales y mitad hacia arriba (D-SF-4). Ese valor es también el total del documento (DT-T4-5).
+- `kardex-repository.ts`: `previewProduction`, `createProduction`, `createWaste` y `createInternalUse`.
+  - El lote es todo o nada: va en una sola transacción (`write`) con el Intermedio y los ingredientes de la versión bloqueados en orden.
+  - La vista previa usa la receta vigente. El registro exige la `recipeVersionId` revisada; si cambió, `RecipeVersionChangedError`, y sin receta vigente, `NoActiveRecipeError`.
+  - Con costo incompleto, el registro exige `confirmIncompleteCost`. Se comprueba dentro de la transacción (`IncompleteCostUnconfirmedError`, con los nombres).
+  - Merma y consumo interno: un motivo por documento, de su lista; `otro` exige nota; cada línea sale al CPP vigente.
+  - La reversión de un lote conserva su total. Un `conteo` no se revierte (`CountNotReversibleError`), preparado para el PR 3.
+  - `listDocuments` admite `scope`: tipos más las reversiones de esos tipos. El detalle trae `production` y `reversesType`, y el Kardex del artículo trae `incomplete`.
+- Store en memoria y Prisma (`prisma-kardex.ts`): `costIncomplete`, `production` con un create anidado, y filtro por `scope`.
+
+**API (`api/src/admin/inventory-kardex-routes.ts` y `router.ts`).**
+- `POST documentos/produccion/vista-previa`, `POST documentos/produccion`, `POST documentos/mermas` y `POST documentos/consumo-interno`, con permiso `operate` (administrador, gerente y Cocina), CSRF y `Idempotency-Key`.
+- 409 `NO_ACTIVE_RECIPE`, `RECIPE_VERSION_CHANGED` (con `currentVersionId`), `INCOMPLETE_COST_UNCONFIRMED` (con `missing`) y `COUNT_NOT_REVERSIBLE`.
+- Cocina lee también `GET kardex/opciones`, `GET documentos` y `GET documentos/:id`. Solo ve los documentos de T4 y sus reversiones: otro `tipo` da 422 y otro documento, 403. Las respuestas usan esquemas estrictos sin costos (`*KitchenResponseSchema` en `packages/contracts`). La reversión sigue con `manage`.
+- `GET articulos/:id/kardex` marca `costIncomplete` en la entrada de un lote con costo incompleto.
+
+**Admin (`inventory-manager`).**
+- «Registrar lote» (`/inventario/documentos/nuevo/lote`), en dos pasos y sin JavaScript (D-SF-1):
+  - formulario (Intermedio, tandas, cantidad real, fecha y nota);
+  - vista previa del servidor con la cantidad esperada, el consumo de cada ingrediente, los avisos de negativo, de inactivo y de «Costo incompleto» (con los nombres de los ingredientes) y la casilla de confirmación cuando falta algún costo (D-SF-2);
+  - «Registrar lote» y «Corregir».
+  - Un 409 por receta cambiada vuelve a mostrar la vista previa con la receta vigente; sin confirmar, el error queda en la casilla.
+  - La clave de envío viaja oculta en los dos pasos (CA-23).
+- «Registrar merma» y «Registrar consumo interno» reutilizan el formulario con líneas, con un solo motivo en la cabecera (PV-T4-2). Cocina los usa con sus opciones sin costos.
+- «Documentos» para Cocina (el pendiente del PR 1):
+  - en la navegación, una lista solo de T4 sin «Total» ni filtro de proveedor;
+  - un detalle sin costos, sin enlaces a la ficha y sin «Revertir»;
+  - una URL directa a otro documento da 403.
+- Detalle de documento: sección «Lote de producción» (Intermedio, receta usada con su enlace, tandas, cantidad esperada y real) y la marca «Costo incompleto». La lista marca también el tipo, y el Kardex del artículo, el costo de la entrada.
+- Revertir un lote, una merma o un consumo interno queda en la acción «Revertir» de T3 (administrador y gerente). Un conteo no la ofrece.
+
+**Documentación.** `docs/arquitectura.md` (sección del PR 2), `README.md` (admin, roles y tablas) y `docs/despliegue.md`: nota en §6 sobre la vuelta atrás de `inventario_produccion` (aditiva, sin pasos) y la tabla en los respaldos y la restauración. `.claude/CLAUDE.md` §8 no se tocó (es del PR 3).
+
+#### Decisiones tomadas dentro del plan
+
+- Los datos del lote se guardan en una tabla 1:1 con el documento (`inventory_production`) y la marca en `inventory_document.cost_incomplete`. No se añaden columnas por tipo a la cabecera.
+- Si con las tandas el consumo de un ingrediente redondea a 0 o no cabe en su columna, es un 422 en `batches`; lo mismo si la cantidad esperada no cabe.
+- La vista previa es `POST` (con CSRF) porque recibe un cuerpo. No escribe nada.
+- La lista de Cocina incluye las reversiones de los documentos de T4, también las que hizo un gerente, para que vea que se revirtieron.
+
+#### Criterios de aceptación
+
+| CA | Estado | Evidencia |
+| --- | --- | --- |
+| CA-1 | Cumple | Core (`inventory-kardex.test.ts`): 3.000 kg de Tomate a 20, 1.000 kg de Chile a 40, entrada de 3.800 kg a 26.3158, total 100.0000, y documento con esperado 4.000, real 3.800 y versión. API y admin: vista previa y detalle. |
+| CA-2 | Cumple | Core: un consumo que no cabe responde 422 sin documento ni movimientos, con las existencias iguales. La transacción única garantiza el todo o nada también en MySQL. |
+| CA-3 | Cumple | Core: `NoActiveRecipeError` en la vista previa y en el registro. El admin lo muestra en el campo del Intermedio. |
+| CA-4 | Cumple | Core: la vista previa marca la línea como negativa; tras registrar, Tomate queda en −1.000 y en Crítico. El admin muestra el aviso «Quedará negativa». |
+| CA-5 | Cumple | Core: aviso con «Tomate», sin confirmar no escribe y confirmado entra a 10.5263 con la marca en el documento y en el Kardex del artículo. Sin ningún costo entra a 0.0000. MySQL: la marca y el lote se leen tras reiniciar. Admin: aviso, casilla y error en la casilla. |
+| CA-6 | Cumple | Core: un Intermedio ingrediente sale a su CPP (26.3158) sin tocar sus ingredientes. |
+| CA-7 | Cumple | Core: la merma sale al CPP, el documento guarda el motivo y el usuario, `otro` sin nota da error en `note` y un motivo de otro tipo da error en `reason`. Admin: un solo motivo en la cabecera y ningún campo de motivo por línea. |
+| CA-8 | Cumple | Igual que CA-7 con `comida_personal`, `prueba` y `otro` (core, API y admin). |
+| CA-9 | Cumple | Core: la reversión devuelve 3.000 y 1.000, saca 3.800 a 26.3158, enlaza «Revertido por» y un segundo intento se rechaza. API: Cocina recibe 403 en la vista previa y en la reversión, y el gerente revierte. Admin: Cocina no ve «Revertir» y la URL directa da 403. |
+| CA-19 (documentos de T4 y aviso) | Cumple | Las respuestas de Cocina (opciones, vista previa, alta, lista y detalle) no tienen campos de costo: esquemas estrictos, comprobado en la prueba de la API. Las pantallas no muestran «$», Importe, Total ni Costo unitario. El aviso nombra el ingrediente sin costo sin importes. |
+| CA-20 (documentos) | Cumple | Cocina recibe 403 en compras, ajustes, reversión y cualquier documento fuera de T4 (API y admin), y 422 al filtrar por otro tipo. |
+| CA-23 | Cumple | Core (lote y consumo interno), API (lote de Cocina: 200 con `replayed`) y admin (la clave viaja en los dos pasos). |
+| CA-24 | Cumple | Core: la fecha futura de una merma da error en `occurredOn`. Para el lote se reutiliza la misma validación (`readOccurredOn`) y el admin limita el campo con `min` y `max`. |
+| CA-25 (lote y compra) | Cumple | MySQL: un lote y una compra simultáneos del mismo insumo dejan 17.000 kg y el CPP exacto según el orden aplicado, con `verify` en 0. La parte del conteo es del PR 3. |
+| CA-27 | Parcial | Las pantallas son SSR y funcionan sin JavaScript, los errores van asociados a su campo (`aria-invalid` y resumen enlazado) y los estados se muestran con texto. Falta la revisión con axe a 360 px y con teclado, que queda para el QA. |
+| CA-28 | Cumple | Suite completa en verde (ver validaciones). Se actualizaron dos pruebas del PR 1 que exigían el 403 de Cocina en los documentos, porque ese comportamiento cambia por decisión del usuario (los documentos de Cocina pasaron al PR 2). |
+
+CA-10 a CA-12, CA-21, CA-22 y CA-26 se cerraron en el PR 1. CA-13 a CA-18 y la parte de conteos de CA-25 son del PR 3.
+
+#### Validaciones ejecutadas
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run db:migrate` y `npm run db:generate` | Migración aplicada al MySQL local y cliente generado |
+| `npm run build:css` | 0 |
+| `npm run typecheck` | 0 errores |
+| `npm run lint` | 0 errores y 0 avisos (también `check-private-data`: sin datos privados) |
+| `npm test` | api: 57 archivos y 1294 pruebas; landing-pages: 65 archivos y 920 pruebas (incluida `migrations-collation`); inventory-manager: 20 archivos y 320 pruebas. Todo en verde. |
+| `npm run inventory:verify -w api` | `inventory_verify_ok` (la base local está vacía; con documentos de T4, `verifyKardex` da 0 en las pruebas de core y de MySQL) |
+
+Duración de los archivos tocados: `prisma-inventory-kardex.test.ts` 5.7 s, `admin-inventory-e2e.test.ts` 5.4 s y el resto por debajo de 2 s (límite: 20 s).
+
+**Pruebas permanentes añadidas** (funcionales, en archivos existentes):
+- core: 7 casos en `api/tests/unit/inventory-kardex.test.ts`;
+- API: un caso de Cocina en `admin-inventory-kardex-api.test.ts`, y las 4 rutas nuevas en la matriz de acceso del editor, sin sesión y sin CSRF;
+- admin: 3 casos en `inventory-kardex-forms.test.ts`;
+- MySQL: 2 casos en `prisma-inventory-kardex.test.ts`;
+- el lote en la cadena real de `admin-inventory-e2e.test.ts`.
+
+El doble de la API de `inventory-manager` añade las rutas de T4 y el alcance de Cocina.
+
+**Limpieza comprobada:** no quedan bases `restaurante_test*` (en el MySQL local solo están `restaurante` y `restaurante_shadow`), procesos de Vitest ni de servidores, ni worktrees de más. Los logs temporales del scratchpad se borraron.
+
+#### Archivos afectados
+
+- Nuevos:
+  - `restaurante/packages/core/inventory/production.ts`;
+  - `restaurante/packages/db/prisma/migrations/20261203120200_inventario_produccion/migration.sql`;
+  - `restaurante/inventory-manager/src/controllers/inventory-production.ts`;
+  - `restaurante/inventory-manager/src/views/inventory-production.ts`;
+  - `restaurante/inventory-manager/src/views/partials/submit-secondary.html`.
+- Modificados:
+  - core: `errors.ts`, `index.ts`, `inventory-store.ts`, `kardex-repository.ts`, `kardex-schema.ts` y `memory-inventory-store.ts`;
+  - db: `schema.prisma` y `src/prisma-kardex.ts`;
+  - contracts: `inventory-kardex.ts` y `admin-client.ts`;
+  - api: `src/admin/inventory-kardex-routes.ts` y `src/admin/router.ts`;
+  - inventory-manager: `app.ts`, `routes.ts`, `controllers/inventory-common.ts`, `controllers/inventory-documents.ts`, `controllers/inventory-kardex.ts`, `views/index.ts`, `views/inventory-documents.ts` y `views/inventory-kardex.ts`;
+  - documentación: `docs/arquitectura.md`, `docs/despliegue.md` y `README.md`;
+  - pruebas y dobles: los archivos citados arriba, más `inventory-kardex-views.test.ts`, `inventory.test.ts` y `tests/support/api-double-*.ts`.
+
+#### Riesgos o pendientes
+
+- **CA-27:** la revisión con axe a 360 px y con teclado de las pantallas nuevas queda para el QA.
+- **Vuelta atrás:** la de `inventario_produccion` no se ejecutó en local. Es aditiva y una `api` anterior ya conoce los tipos de T4 (documentado en §6). Si se vuelve atrás, esa `api` mostraría los lotes como documentos sin sus datos de lote y podría revertirlos.
+- **Conteo:** `COUNT_NOT_REVERSIBLE` ya está en el código, pero solo se podrá probar con un conteo real en el PR 3.
+- **NotebookLM:** el servidor MCP no estaba disponible en esta sesión, así que no se consultó. Las fuentes fueron el ticket, el código (CodeGraph) y las reglas del proyecto.
+
 ## QA Action Plan — PR 1
 
 Plan de senior-qa (Q1, 2026-12-02). No se ha ejecutado ninguna prueba.
@@ -1686,6 +1820,516 @@ Ningún paquete compartido (`packages/`) ni `landing-pages` cambió.
 
 QA_APPROVED
 
+## QA Action Plan — PR 2
+
+Plan de senior-qa (Q1, 2026-12-02), sobre los cambios sin commit de `feature/REQ-F-052-operacion-diaria-inventario-lotes` (base `6399f56`). No se ha ejecutado ninguna prueba.
+
+### Objetivo
+
+Comprobar con evidencia que el PR 2 cumple los CA que le tocan: CA-1 a CA-9, CA-19 (documentos de T4 y aviso de costo incompleto), CA-20 (documentos), CA-23, CA-24, CA-25 (lote y compra), CA-27 y CA-28. También hay que comprobar cuatro cosas más:
+
+- la migración `inventario_produccion` se aplica sin pérdida sobre una copia con datos de T3 y del PR 1;
+- la vuelta atrás a la `api` anterior (`main`, `6399f56`) funciona como dice `despliegue.md` §6, también con lotes ya registrados;
+- `inventory:verify` termina en 0 sobre una base con documentos de T4, incluida la reversión de un lote;
+- no hay regresión en T1 a T3, en el PR 1, en las landings, en el bot ni en el resto del admin.
+
+### Requisito bajo prueba
+
+RF-T4-1, RF-T4-2, RF-T4-3, RF-T4-7 y la parte de documentos de RF-T4-8; RN-T4-1, RN-T4-2, RN-T4-3, RN-T4-7, RN-T4-8 (filas de registrar, revertir y consultar documentos de T4) y RN-T4-9. Las decisiones D-SF-1 a D-SF-5 y DT-T4-2, DT-T4-5 y DT-T4-6 del plan técnico.
+
+El alcance lo ajustan las decisiones aprobadas con la implementación:
+
+- los datos del lote van en la tabla 1:1 `inventory_production` y la marca en `inventory_document.cost_incomplete`;
+- un consumo que redondea a 0 o no cabe en su columna (o una cantidad esperada que no cabe) es un 422 en `batches`;
+- la vista previa es un `POST` con CSRF que no escribe;
+- la lista de Cocina incluye las reversiones de documentos de T4, también las que hizo un gerente;
+- dos pruebas del PR 1 se actualizaron porque los documentos de Cocina pasaron al PR 2.
+
+Fuera del PR 2 (no se prueban aquí): CA-10 a CA-18, CA-21, CA-22, CA-26 y la parte de conteos de CA-25. `COUNT_NOT_REVERSIBLE` solo se comprueba a nivel de dominio (N-14), porque todavía no se puede crear un conteo.
+
+### Criterios de aceptación
+
+| CA | Pruebas |
+| --- | --- |
+| CA-1 | F-1, F-2 |
+| CA-2 | F-3, N-3, C-3 |
+| CA-3 | F-4, N-2 |
+| CA-4 | F-5 |
+| CA-5 | F-6, N-5 |
+| CA-6 | F-7 |
+| CA-7 | F-8, N-10 |
+| CA-8 | F-9, N-10 |
+| CA-9 | F-10, N-12, P-1, P-3 |
+| CA-19 (documentos y aviso) | P-2, P-4, F-6 |
+| CA-20 (documentos) | P-1, P-3 |
+| CA-23 | F-11, N-11, C-2 |
+| CA-24 | N-1, N-10 |
+| CA-25 (lote y compra) | C-1 |
+| CA-27 | A-1 a A-5 y las pruebas responsive |
+| CA-28 | T-1, T-2, R-1 a R-7, M-1 a M-5, V-1 a V-5 |
+
+### Riesgos identificados
+
+- **R-Q1. Costos de Cocina en las respuestas nuevas.** La vista previa, el 409 de costo incompleto, el alta, la repetición idempotente (200 `replayed`), la lista, el detalle (con `production` y `reversesType`) y las opciones de los formularios son caminos nuevos. Un esquema que no sea estricto en uno de ellos, o un error (409 o 422) que copie datos del plan, filtraría importes.
+- **R-Q2. El alcance de Cocina en documentos.** `inKitchenScope` decide con el tipo y con `reversesType`. Hay que probar las reversiones de documentos de T3 (no deben verse), el filtro `proveedor`, `tipo=reversion` y la paginación con el alcance (el total no debe contar documentos fuera de él).
+- **R-Q3. La receta cambia entre la vista previa y el envío.** El registro exige la `recipeVersionId` revisada. También hay que cubrir que la receta se cierre (sin vigente) o que cambie el costo de un ingrediente entre los dos pasos (CPP que aparece o desaparece). La confirmación del costo incompleto se comprueba dentro de la transacción (D-SF-2).
+- **R-Q4. Aritmética del lote.** Ingredientes repetidos (D-SF-3), un Intermedio como ingrediente (CA-6), no inventariables con y sin costo de referencia, el redondeo mitad hacia arriba en la entrada (D-SF-4) y un total del documento que no es la suma de las líneas (DT-T4-5). La reversión debe devolver exactamente ese total.
+- **R-Q5. La `api` anterior con lotes en la base.** `main` puede leer y **revertir** un lote sin conocer `inventory_production`. Su reversión calcula el total como la suma de las líneas, distinta del total del lote. Hay que ver que la rama, al volver, lea esa reversión, que la cadena del Kardex siga sana (`inventory:verify` en 0) y que el detalle del lote muestre "Revertido por #N".
+- **R-Q6. Migración con FK nuevas.** Las 3 FK de `inventory_production` piden el permiso `REFERENCES` del migrador. `ALGORITHM=INSTANT` sobre `inventory_document` con filas. La colación de la tabla está fijada a mano.
+- **R-Q7. Idempotencia en dos pasos.** La clave viaja oculta entre la vista previa y el registro. "Corregir" y volver a enviar con otros datos no debe chocar con `IdempotencyKeyReusedError`, y Atrás o recargar tras registrar no debe duplicar.
+- **R-Q8. Concurrencia.** Lote y compra del mismo insumo. Dos envíos simultáneos con la misma clave (`IdempotencyRaceError`). Dos reversiones simultáneas del mismo lote.
+- **R-Q9. Logs.** Las notas y los costos no deben aparecer en los logs de `api` ni de `inventory-manager` (sección "Seguridad" del plan técnico).
+
+### Entorno de las pruebas
+
+- MySQL 8.4 local (`restaurante-mysql-dev-1`), con bases propias `restaurante_test_qa052b_*` creadas con `TEST_ADMIN_DATABASE_URL`.
+- Código de `main` (`6399f56`): se exporta con `git archive` a `scratchpad/q052b/main`, sin worktrees y sin tocar el checkout ni los cambios sin commit. Recibe una copia de `node_modules` (`cp -a`) y su propio `npm run db:generate`, para que el cliente de Prisma sea el de `main`.
+- Código de la rama: el del checkout.
+- `api`, `inventory-manager` y `landing-pages` de cada versión arrancan con un entorno exportado explícito y puertos 3101 a 3106. Como `api/.env` existe, en cada arranque se comprueba con conteos que la base usada es la de QA.
+- Usuarios de QA: administrador, gerente, Cocina y editor con Molotes, con contraseñas generadas en la sesión (no se escriben en el ticket).
+- Datos ficticios: los de CA-1 (Salsa, Tomate y Chile), más el `inventory:seed-dev`.
+
+### Pruebas funcionales
+
+Contra la `api` y el `inventory-manager` de la rama, sobre la copia migrada de M-2 (`restaurante_test_qa052b_main`). Cada prueba revisa la API, la pantalla y, cuando aplica, los movimientos y las existencias en la base.
+
+- **F-1. CA-1, lote básico (gerente y Cocina).** Salsa con rendimiento 2.000 kg, Tomate (CPP 20.0000) 1.500 kg y Chile (CPP 40.0000) 0.500 kg; 2 tandas y real 3.800 kg. Esperado:
+  - vista previa: esperado 4.000 kg, consumo 3.000 y 1.000;
+  - salidas de 3.000 a 20.0000 y 1.000 a 40.0000; entrada de 3.800 a 26.3158; total del documento 100.0000;
+  - detalle: esperado, real, tandas y la versión de receta enlazada;
+  - en `inventory_production`, la fila 1:1 con esos valores.
+- **F-2. Lote desde el admin, de punta a punta.** Formulario → vista previa → "Corregir" (vuelve con lo escrito) → vista previa → "Registrar lote" → detalle con el mensaje de éxito. Una sola fila en `inventory_document`.
+- **F-3. CA-2, todo o nada.** Un ingrediente cuyo consumo no cabe en `DECIMAL(13,3)` (o redondea a 0) da 422 en `batches`. Antes y después: mismos conteos de documentos y movimientos y mismas existencias (checksums de `inventory_stock`, `inventory_document`, `inventory_movement` e `inventory_production`).
+- **F-4. CA-3, sin receta vigente.** Un Intermedio sin versión vigente da 409 `NO_ACTIVE_RECIPE` en la vista previa y en el registro, con el mensaje en el campo del Intermedio en el admin. Sin movimientos.
+- **F-5. CA-4, negativo.** Tomate con 2.000 kg y un lote que consume 3.000: la vista previa avisa con texto ("Quedará negativa"); tras confirmar, Tomate queda en −1.000, señalado en Existencias, en Crítico y en el aviso de la cabecera.
+- **F-6. CA-5, costo incompleto (gerente y Cocina).** CA-1 con Tomate sin CPP. Esperado:
+  - la vista previa nombra a "Tomate" y pide la casilla de confirmación; para Cocina, sin importes;
+  - enviar sin la casilla: 409 `INCOMPLETE_COST_UNCONFIRMED` con `missing: ["Tomate"]`, el error en la casilla y nada escrito;
+  - confirmado: Salsa entra a 10.5263; el documento y su entrada en el Kardex de la ficha muestran "Costo incompleto"; `cost_incomplete = 1` en la base;
+  - un lote sin ningún ingrediente con costo entra a 0.0000 con la marca;
+  - DT-T4-6: un ingrediente inventariable sin CPP pero con costo de referencia cuenta como sin costo.
+- **F-7. CA-6, Intermedio como ingrediente.** Receta que usa 1.000 kg de Salsa: 1 tanda saca 1.000 kg de Salsa a su CPP y no toca Tomate ni Chile.
+- **F-8. CA-7, merma (gerente y Cocina).** Tomate con 10.000 kg y CPP 20.0000: merma de 1.500 kg con `caducidad`. Salen 1.500 a 20.0000; el documento guarda el motivo, la nota y el usuario (`actor_name`); el formulario tiene un solo motivo en la cabecera y ningún motivo por línea. Una línea en un empaque convertible sale en la unidad base. Sin CPP, la salida queda "sin costo".
+- **F-9. CA-8, consumo interno.** Igual que F-8 con `comida_personal`, `prueba` y `otro` con nota.
+- **F-10. CA-9, reversión.** El gerente revierte el lote de F-1. Esperado:
+  - vista previa de la reversión con las cantidades;
+  - entran 3.000 de Tomate a 20.0000 y 1.000 de Chile a 40.0000; sale 3.800 de Salsa a 26.3158; total igual al del lote;
+  - el original muestra "Revertido por #N";
+  - un segundo intento da 409;
+  - el administrador revierte una merma y un consumo interno: cada artículo vuelve a entrar al costo con que salió.
+- **F-11. CA-23, doble envío.** El mismo cuerpo con la misma `Idempotency-Key` en lote, merma y consumo interno: la primera da 201 y la segunda 200 con `replayed: true`, el mismo id y una sola fila. En el admin, reenviar el mismo formulario (y Atrás o recargar tras registrar) no crea un segundo documento.
+- **F-12. Lista y filtros de documentos.** Con el gerente, el filtro por tipo admite `produccion`, `merma` y `consumo_interno`, y la lista marca el tipo y el costo incompleto.
+- **F-13. `inventory:verify`.** Con la rama, tras F-1 a F-11 (lotes, mermas, consumos, costo incompleto y sus reversiones) y otra vez al final de V-5. Esperado: 0 las dos veces. Control: una existencia alterada en una copia da 1.
+
+### Pruebas negativas y casos límite
+
+- **N-1. Validación del lote (API y formulario).** Tandas 0, negativas, con 4 decimales, texto o coma decimal; cantidad real 0 (caso límite: no se admite) y negativa; nota de 401 caracteres; campo desconocido; sin `recipeVersionId`. Fecha del hecho (CA-24): mañana y hoy − 32 días, rechazadas con el error junto al campo; hoy y hoy − 31 días, aceptadas, en `BUSINESS_TIMEZONE`. Esperado: 422 con el campo, lo escrito conservado y nada escrito.
+- **N-2. Artículo del lote.** Un Insumo, un Compuesto, un padre, un no inventariable, un Intermedio inactivo y un id inexistente: rechazados con su mensaje, sin movimientos.
+- **N-3. Consumo fuera de rango.** Tandas que hacen redondear un consumo a 0, o que desbordan el consumo o la cantidad esperada: 422 en `batches` y nada escrito.
+- **N-4. Receta cambiada entre los dos pasos (R-Q3).**
+  - Se guarda una versión nueva tras la vista previa: 409 `RECIPE_VERSION_CHANGED` con `currentVersionId`; el admin vuelve a mostrar la vista previa con la receta vigente.
+  - Se cierra la receta tras la vista previa: 409 `NO_ACTIVE_RECIPE`.
+  - Sin movimientos en los dos casos.
+- **N-5. Costo que cambia entre los dos pasos.** La vista previa sale completa y antes de registrar se revierte la única compra de un ingrediente (queda sin CPP): el registro sin confirmar da 409 con su nombre. Al revés: la vista previa sale incompleta y una compra le da CPP antes del registro: se registra completo y sin la marca, aunque llegue la casilla marcada.
+- **N-6. Ingrediente inactivo** en la receta vigente: se descuenta igual y la vista previa lo avisa.
+- **N-7. Real distinta de la esperada** (mayor y menor): válido, entra la real y el detalle muestra las dos.
+- **N-8. Ingrediente repetido** en la receta (D-SF-3): una sola salida con la suma, redondeada una vez.
+- **N-9. No inventariables** en la receta: sin movimiento; con costo de referencia aportan su costo; sin él, el lote queda "Costo incompleto".
+- **N-10. Merma y consumo interno.** 0 líneas, 51 líneas, cantidad 0 o con 4 decimales, un artículo sin existencias (Compuesto o no inventariable), una unidad no convertible, un motivo de la otra lista, `otro` sin nota (error en `note`), un motivo dentro de una línea (campo desconocido) y fecha futura (CA-24). Esperado: 422 con el error en su campo o línea (`lines.N.campo`) y nada escrito.
+- **N-11. Idempotencia.** La misma clave con otro cuerpo da error de clave reutilizada sin escribir. La misma clave usada por otro usuario crea su propio documento. En el admin: vista previa → "Corregir" → cambiar las tandas → vista previa → registrar crea un solo documento con los datos finales (R-Q7).
+- **N-12. Reversión.** Revertir un lote cuyo Intermedio ya se consumió deja un negativo: se permite y se señala. Revertir una merma de un artículo que hoy no tiene CPP: entra al costo con que salió. Revertir una reversión: rechazado.
+- **N-13. CSRF y sesión en las rutas nuevas.** Sin sesión, 401. Con sesión y sin token CSRF (también en la vista previa), 403. Se comprueba el orden 401 → 403 `FORBIDDEN_ROLE` → CSRF.
+- **N-14. Conteo no reversible.** Sonda sobre el core con el store en memoria y un documento `conteo` insertado a mano: `reverseDocument` lanza `CountNotReversibleError` y no escribe. Se comprueba además que la ruta traduce el error a 409 `COUNT_NOT_REVERSIBLE` y que la vista del detalle no ofrece "Revertir" para un conteo (con el doble de la API). La prueba con un conteo real queda para el PR 3.
+- **N-15. La API caída.** Con la `api` detenida, la vista previa y el registro del admin dan 503 "Servicio no disponible", sin un 500 y sin escribir.
+
+### Matriz de permisos (P)
+
+- **P-1. API.** Una sonda recorre las 88 rutas de `api/src/admin/router.ts` (las 84 del PR 1 más las 4 nuevas) con las sesiones de Cocina, editor, gerente y administrador, con el token CSRF válido en las escrituras. Esperado para Cocina:
+  - **200/201:** las 13 lecturas del PR 1; `GET kardex/opciones`; `GET documentos` (solo T4 y sus reversiones); `GET documentos/:id` de un documento de T4 o de su reversión; la vista previa, el lote, la merma y el consumo interno;
+  - **422:** `GET documentos?tipo=compra` (y los demás tipos de T3);
+  - **403 `FORBIDDEN_ROLE`:** `GET documentos/:id` de una compra, un ajuste, un saldo inicial, una devolución y la reversión de una compra; la vista previa de la reversión y la reversión (CA-9); las devoluciones; el resto del inventario y del admin, como en el PR 1.
+  - Editor: 403 en las 4 rutas nuevas y en todo el inventario. Gerente y administrador: todas las rutas del inventario abiertas.
+  - **Ningún efecto** en las respuestas 403: los checksums de las tablas del inventario no cambian.
+- **P-2. JSON sin costos (CA-19).** Se recorren en profundidad todas las respuestas de Cocina (200, 201, 200 `replayed`, 409 y 422) de las rutas abiertas.
+  - Claves prohibidas: `cost`, `unitCost`, `avgCost`, `lastCost`, `cpp`, `value`, `total`, `totalCost`, `lineTotal`, `price` y `amount`, en cualquier forma.
+  - Se buscan también cifras con 4 decimales.
+  - Se admiten `costIncomplete` (booleano, sin importe) y `missing` (solo nombres), que son el aviso de RN-T4-2 que CA-19 pide.
+  - Control positivo: las mismas rutas con el gerente sí traen los costos.
+  - Casos: lote con costo incompleto, lote revertido por un gerente, merma sin CPP y Kardex de opciones con artículos sin costo.
+- **P-3. Admin por URL directa con la sesión de Cocina.**
+  - **Esperado 200:** `/inventario/documentos`, `/documentos/:id` de T4 y de su reversión, `/documentos/nuevo/{lote,merma,consumo-interno}`.
+  - **Esperado 403 "Sin permiso":** `/documentos/:id` de un documento de T3, `/documentos/:id/revertir` y `/devolver`, `/documentos/nuevo/{saldo-inicial,compra,ajuste}` y los POST correspondientes con el CSRF válido, sin efecto en la base (checksums).
+  - El detalle de Cocina no tiene "Revertir", ni enlaces a la ficha, ni "Total".
+  - En la navegación de Cocina aparece "Documentos"; en la lista, solo las acciones de T4, sin "Total" ni filtro de proveedor.
+  - Repaso de la matriz del PR 1 en el admin (31 GET) para ver que no se abrió nada más.
+- **P-4. HTML de Cocina sin costos.** En la lista, el detalle (lote, merma, consumo y reversión), los tres formularios, la vista previa (con y sin costo incompleto) y los errores 409 y 422 se buscan `$`, "CPP", "Valor", "Importe", "Total", "Costo unitario" y cifras con formato de dinero. Esperado: nada. Se admite el texto "Costo incompleto" con los nombres de los ingredientes (CA-19, aviso).
+- **P-5. Sesión de Cocina tras un cambio de rol.** Con un lote a medias (vista previa abierta), el administrador cambia su rol: el registro siguiente vuelve al acceso y no escribe.
+
+### Concurrencia (C; CA-25)
+
+Contra la `api` de la rama sobre una base propia, con peticiones en paralelo (`Promise.all`) y 20 repeticiones de cada escenario. En cada repetición se comprueban la existencia y el CPP final frente a los dos órdenes en serie posibles, y al final `inventory:verify` en 0.
+
+- **C-1. Lote y compra simultáneos del mismo insumo.** Esperado: existencia exacta y CPP igual al de uno de los dos órdenes en serie.
+- **C-2. Doble envío simultáneo** del mismo lote, merma y consumo con la misma clave: un solo documento y una respuesta `replayed` (camino de `IdempotencyRaceError`).
+- **C-3. Dos reversiones simultáneas del mismo lote:** una da 201 y la otra 409, con una sola reversión en la base.
+- **C-4. Lote y merma simultáneos de un ingrediente compartido:** cadena del Kardex sin huecos (`seq` contiguo) y existencias exactas.
+
+Si aparece un `INVENTORY_BUSY` (503), se anota cuántas veces y se comprueba que no escribió nada.
+
+### Migraciones (M)
+
+- **M-1. Desde cero.** `migrate deploy` de la rama sobre una base vacía, con el usuario de los permisos del migrador (decisión 3). Esperado:
+  - `migrate status` al día;
+  - en `information_schema`: `inventory_document.cost_incomplete` `tinyint(1)` NOT NULL DEFAULT 0, y la tabla `inventory_production` con la colación `utf8mb4_es_0900_as_cs`, sus 3 FK `RESTRICT`/`CASCADE` y sus 2 índices.
+- **M-2. Copia con datos de T3 y del PR 1.**
+  - Base creada con el `migrate deploy` de `main` y cargada con el código de `main`: `inventory:seed-dev`, el administrador, un editor con Molotes, un gerente, un usuario Cocina, umbrales en dos artículos y, por la `api` de `main`, una compra, un ajuste, una devolución y una reversión.
+  - Antes de migrar: conteos de filas, `CHECKSUM TABLE … EXTENDED` de todas las tablas y un volcado ordenado de `inventory_document`.
+  - `migrate deploy` de la rama con el usuario migrador. Esperado:
+    - la migración se aplica sin error (`ALGORITHM=INSTANT` con filas y FK con datos);
+    - todas las tablas salvo `inventory_document` conservan su checksum;
+    - el volcado de las columnas anteriores de `inventory_document` es idéntico y todas sus filas tienen `cost_incomplete = 0`;
+    - `inventory_production` está vacía;
+    - `_prisma_migrations` crece en 1.
+- **M-3. Sin desfase entre el esquema y las migraciones.** `prisma migrate diff --from-migrations … --to-schema-datamodel …` con una base sombra `restaurante_test_qa052b_shadow`: sin diferencias, salvo la colación fijada a mano, que se anota.
+- **M-4. Colación.** La prueba `migrations-collation` de la suite en verde (T-1) y la colación de la tabla nueva leída en M-1.
+- **M-5. `inventory:verify`** sobre la copia recién migrada: 0.
+
+### Vuelta atrás y `despliegue.md` §6 (V)
+
+Sobre la copia de M-2, ya migrada y con documentos de T4 creados con la rama (F-1 a F-11): un lote completo, uno con costo incompleto, uno revertido, una merma y un consumo interno.
+
+- **V-1. `api` de `main` sin `DATABASE_ALLOW_NEWER_SCHEMA`.** Esperado: termina con `DATABASE_NEWER_THAN_CODE` (migración `20261203120200_inventario_produccion`) y un código distinto de 0.
+- **V-2. `api` y `inventory-manager` de `main` con la variable.** Esperado, según la nota nueva de §6:
+  - arranca;
+  - la lista, el detalle y el Kardex muestran los lotes, las mermas y los consumos como documentos, sin los datos del lote ni la marca;
+  - una compra y un ajuste con `main` funcionan e insertan `cost_incomplete = 0`;
+  - el usuario Cocina se comporta como en V-3 del PR 1 (503 al leerlo): §6 sigue vigente.
+- **V-3. La `api` de `main` revierte un lote** sin revertir y una merma (R-Q5). Se registra el resultado: el total de su reversión frente al del lote, las existencias y los CPP, y que no se crea una fila en `inventory_production`.
+- **V-4. Volver a avanzar** con la `api` de la rama sin la variable. Esperado:
+  - arranca;
+  - el detalle del lote revertido por `main` muestra "Revertido por #N", y la reversión es visible para Cocina;
+  - los datos del lote y la marca siguen ahí;
+  - `inventory:verify` da 0, como pide la nota de §6.
+- **V-5. §6 tal como está escrito.** Se sigue la nota de `inventario_produccion` palabra por palabra, sin pasos extra; cualquier paso que falte o sobre se anota como hallazgo de documentación. Se repite el procedimiento de roles de §6 (pasos 1 a 4) solo si V-2 muestra algo distinto de lo que se vio en el PR 1.
+- **V-6. Imagen anterior.** Según la decisión 2: código fuente de `main` (A) o, además, las imágenes `api` de `main` y de la rama construidas en local (B).
+
+### Pruebas responsive
+
+360 × 800 (CA-27), 768 × 1024 y 1280 × 900, más una comprobación de desbordamiento a 1440 × 900. Pantallas:
+
+- formulario del lote (vacío y con errores);
+- vista previa (normal, con negativo, con inactivo, con costo incompleto y la casilla, con el error de la casilla, tras el 409 de receta cambiada);
+- merma y consumo interno (vacíos, con error de motivo y con error de línea);
+- lista de documentos (gerente y Cocina);
+- detalle de lote (con costo incompleto y revertido), de merma y de reversión (gerente y Cocina);
+- Kardex de la ficha con la entrada marcada.
+
+En cada una: `scrollWidth` ≤ `clientWidth`, textos sin cortes en las capturas, tablas de consumo legibles a 360 y botones de al menos 44 px de alto ("Registrar lote", "Corregir", "Registrar").
+
+### Pruebas de accesibilidad (CA-27)
+
+- **A-1. axe-core** 4.10.2 por CDP en Chrome sin interfaz, a 360 y 1280 px, en todas las pantallas de la sección anterior y sus estados de error (decisión 1). Esperado: 0 violaciones.
+- **A-2. Teclado.** Orden lógico en los dos pasos del lote: campos → "Vista previa"; avisos → casilla de confirmación → "Registrar lote" → "Corregir". En la merma: motivo, nota, líneas y "Registrar". Foco visible en todos, sin trampas de foco, y foco o resumen de errores enlazado tras un 409 o un 422. Se toman `activeElement` y el estilo del foco.
+- **A-3. Sin JavaScript.** Con un cliente HTTP que envía los formularios como un navegador (CDP con `setScriptExecutionDisabled` bloquea la sonda, como se vio en el PR 1):
+  - el lote en los dos pasos, con "Corregir" y con el 409 de costo incompleto;
+  - la merma con un error y su corrección;
+  - la reversión.
+- **A-4. Semántica.** Un solo `h1`; tablas de consumo con `caption` o encabezado y `th` con `scope`; los avisos (negativo, inactivo, costo incompleto) con texto y no solo color, e iconos con `aria-hidden`; la casilla con su `label`; "Registrar lote" y "Corregir" como `button` del formulario.
+- **A-5. Errores asociados.** `aria-invalid` y `aria-describedby` apuntan a un `id` existente en cada error de campo, de línea y de la casilla, y el resumen enlaza a cada uno.
+
+### Pruebas UX/UI
+
+`_stich_source_/` no tiene diseños del admin. La referencia es el sistema visual vigente del admin (parciales y tokens):
+
+- el lote, la vista previa y los formularios usan los parciales y clases existentes (`notice`, formularios con líneas y tablas de documentos);
+- el parcial nuevo `submit-secondary.html` sigue los tokens del `@theme`, sin colores ni espaciados nuevos;
+- capturas a 360 y 1280 px.
+
+### Pruebas de rendimiento
+
+Solo informativas, sin umbral bloqueante (`rendimiento.md`):
+
+- tiempo de la vista previa y del registro de un lote con 40 ingredientes (el máximo del plan: 41 filas), y de una merma de 50 líneas (mediana de 20 peticiones);
+- tiempo de la lista de documentos de Cocina con el alcance sobre 500 documentos;
+- llamadas a la API por paso del lote en el admin;
+- errores en los logs.
+
+### Seguridad y logs
+
+- **S-1.** Tras F, N y P, se buscan en los logs de `api` y de `inventory-manager` las notas capturadas (con un marcador único) y los costos de los documentos. Esperado: ninguno; solo ids, tipos y contadores.
+- **S-2.** Los errores 409 y 422 usan el formato común `{error}` y no exponen SQL, trazas ni datos internos.
+
+### Pruebas de regresión
+
+- **T-1. Calidad del código.** Desde `restaurante/`: `npm run build:css`, `npm run typecheck`, `npm run lint` (0 errores y 0 avisos) y `npm test` (las tres apps completas). Se anotan los conteos y la duración de cada archivo tocado: ninguno de más de 20 s (`testing.md`).
+- **T-2. Pruebas permanentes frente a `testing.md`.**
+  - Las nuevas y las ampliadas son funcionales y no están duplicadas, usan `listenLocal` y no llevan el sufijo `qa-req-f-*`.
+  - Las dos pruebas del PR 1 modificadas cambian solo por el comportamiento aprobado (Cocina ya lee documentos de T4).
+  - La cadena real de `admin-inventory-e2e.test.ts` solo añade el lote.
+- **R-1. T1 a T3 en el navegador**, con el administrador, sobre la copia migrada: catálogo, recetas (guardar y cerrar), proveedores, saldo inicial, compra, ajuste, devolución, reversión de T3 y Kardex de la ficha.
+- **R-2. PR 1:** Existencias, Por reordenar, el aviso de la cabecera (también en las pantallas nuevas del lote y de la merma) y los umbrales; las lecturas de Cocina del PR 1 sin cambios.
+- **R-3. Resto del admin:** productos de los dos negocios, página, usuarios, cuenta, bot y cotizador.
+- **R-4. Landings:** `/`, `/molotes` y `/birria` en 200 con el contenido de la `api` de la rama.
+- **R-5. Bot:** suite de `api` en verde y el webhook sin cambios en el diff.
+- **R-6. Diff fuera de lo esperado.** Se revisan los consumidores según el blast radius de CodeGraph de `listDocuments`, `KardexDocument`, `insertDocument` y `reverseDocument`, y los dobles de la API de `inventory-manager`.
+- **R-7. Documentación.** `arquitectura.md`, `README.md` y `despliegue.md` (§6, restauración y respaldos) frente a lo observado. Se comprueba que los scripts de respaldo vuelcan la base completa, de modo que `inventory_production` entra sin cambiarlos, como dice el texto.
+
+### Pruebas automatizadas
+
+- **Existentes:** toda la suite (T-1).
+- **Sondas temporales** (decisión 1), en `scratchpad/q052b/`:
+  - la matriz P-1 y la búsqueda de claves de P-2;
+  - los checksums y volcados de M-2;
+  - la concurrencia C-1 a C-4;
+  - la sonda del core de N-14;
+  - el recorrido con CDP y axe.
+
+  Se ejecutan importando los paquetes del checkout o de la copia de `main`, y se borran al terminar. No se añade ninguna prueba al repositorio. Si una sonda encuentra un defecto sin cobertura, se propone la prueba más barata en el QA Report.
+
+### Pruebas en navegador
+
+- Chrome sin interfaz con CDP, para axe, teclado, desbordamiento y capturas (como en el PR 1).
+- Claude in Chrome, en una pestaña nueva que se cierra al terminar, para revisar lo visual a 360 y 1280 px. Si no responde tras 2 o 3 intentos, lo visual queda con las capturas de CDP; ningún CA depende solo de esa revisión.
+
+### Evidencia requerida
+
+- Salidas y códigos de salida de `build:css`, `typecheck`, `lint` y `test`, con los conteos y las duraciones.
+- Para F-1 a F-12: los movimientos, las existencias y los CPP leídos de la base y de la API.
+- Tabla de P-1 con el estado y el código de cada ruta y rol, y el resultado de P-2 (claves prohibidas encontradas: 0).
+- Resultados de C-1 a C-4 por repetición.
+- Conteos, checksums y volcados de M-2, antes y después; columnas de `information_schema` (M-1); salida de M-3.
+- Salidas de `inventory:verify` (F-13, M-5 y V-4).
+- Logs de arranque de V-1, V-2 y V-4, y lo observado en V-3.
+- HTML relevante, capturas, `scrollWidth`, `activeElement` y el resultado de axe por pantalla y ancho.
+- Búsqueda en los logs (S-1).
+- Comprobación final de la limpieza.
+
+### Criterios de aprobación
+
+- CA-1 a CA-9, CA-19 (documentos y aviso), CA-20 (documentos), CA-23, CA-24, CA-25 (lote y compra), CA-27 y CA-28 en PASS con evidencia.
+- P-1 sin ninguna ruta abierta de más y P-2 sin claves de costo.
+- C-1 a C-4 exactos en todas las repeticiones, con `inventory:verify` en 0.
+- M-1 a M-5 sin pérdida de datos.
+- V-1 a V-5 según §6, o con sus diferencias documentadas y aceptadas por el usuario.
+- `build:css`, `typecheck`, `lint` y `test` en verde.
+- Ningún defecto BLOCKER ni CRITICAL, y los MAJOR decididos por el usuario.
+- Limpieza comprobada:
+  - las bases `restaurante_test_qa052b_*` borradas, tras confirmar el prefijo (`SHOW DATABASES LIKE 'restaurante\_test%'`);
+  - el usuario temporal de MySQL borrado (`mysql.user` en 0 para ese nombre);
+  - sin procesos ni puertos ocupados (3101 a 3106, Chrome sin interfaz y `vitest`);
+  - `git worktree list` solo con el checkout, sin tocar los cambios sin commit;
+  - `scratchpad/q052b` borrado, con la copia de `main`, sus `node_modules`, las sondas, axe, las capturas y los logs;
+  - las imágenes de Docker de V-6 borradas, si se construyeron;
+  - la pestaña de Claude in Chrome cerrada.
+
+### Decisiones que se piden con la aprobación del plan
+
+Las autorizaciones del QA del PR 1 no se dan por vigentes: se vuelven a pedir.
+
+1. **Sondas, Chrome sin interfaz y axe-core.**
+   - Escribir y ejecutar las sondas en `scratchpad/q052b/`, fuera del repositorio, y borrarlas al terminar.
+   - Descargar `axe-core` 4.10.2 con `npm pack` al scratchpad (sin tocar ningún `package.json`), comprobar su sha256 y ejecutarlo por CDP en un Chrome sin interfaz.
+
+   Sin esa autorización, axe se ejecutaría sobre jsdom (sin reglas de color ni de viewport) y CA-27 quedaría parcial.
+2. **Imagen anterior (V-6):**
+   - **A (recomendada):** solo el código fuente de `main` desde una copia con `git archive`, como en el PR 1.
+   - **A + B:** además, construir en local las imágenes `api` de `main` y de la rama (unos minutos cada una) y borrarlas al terminar.
+3. **Usuario temporal de MySQL.** ¿Se autoriza crear y borrar un usuario MySQL temporal (`qa052b_migrator`) con exactamente los permisos del migrador de producción (`SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES`), limitado a las bases `restaurante_test_qa052b_*`? Importa más que en el PR 1, porque la migración crea 3 FK y necesita `REFERENCES`. Si no se autoriza, M-1 y M-2 se ejecutan con el usuario DDL de pruebas, y el permiso `REFERENCES` queda como revisión estática.
+4. **Vuelta atrás que revierte un lote (V-3, R-Q5).** La nota nueva de §6 dice que la `api` anterior "puede revertirlos". ¿Se ejecuta V-3, en la que la `api` de `main` revierte de verdad un lote y una merma sobre la copia de QA?
+   - **Recomendado:** sí. Es la única forma de comprobar que, al volver a avanzar, la rama lee esa reversión y que `inventory:verify` sigue en 0.
+   - Si no, V-3 queda como revisión estática del código de `main`, y R-Q5 queda sin evidencia.
+5. **Datos de prueba en el Kardex de la copia.** Las pruebas F, N, P, C y V escriben documentos reales (lotes, mermas, consumos, compras y reversiones) solo en bases `restaurante_test_qa052b_*`, que se borran al terminar. ¿Se autoriza? Sin esto no se pueden ejecutar F, C ni V.
+
+**Aprobación (2026-12-02), citas textuales del usuario:**
+
+- **Plan:** "Apruebo el plan de QA".
+- **Decisión 1:** "Sí, autorizo (Recomendado)".
+- **Decisión 2:** "A: solo código de main (Recomendado)" (sin construir imágenes Docker).
+- **Decisión 3:** "Sí, autorizo (Recomendado)". El usuario se borra al terminar y se comprueba el borrado.
+- **Decisión 4 (reversión con la `api` de `main`, V-3):** "Sí, ejecutarla (Recomendado)".
+- **Decisión 5 (documentos solo en bases `restaurante_test_qa052b_*`):** "Sí, autorizo (Recomendado)". Nunca en desarrollo ni en producción; las bases se borran al terminar.
+
+NotebookLM: en esta sesión no hay herramientas MCP de `notebooklm`, así que no se consultó. El plan se basa en el ticket, el diff, CodeGraph y las reglas del proyecto.
+
+## QA Report — PR 2
+
+### Ronda
+
+1 (2026-12-02), sobre el checkout con los cambios sin commit de `feature/REQ-F-052-operacion-diaria-inventario-lotes` (base `6399f56`).
+
+**Entorno:**
+- MySQL 8.4 local, con las bases `restaurante_test_qa052b_main` (copia con datos de T3 y del PR 1), `_fresh`, `_shadow` y `_conc` (concurrencia y rendimiento).
+- Código de `main` exportado con `git archive` y su propio cliente de Prisma.
+- `api`, `inventory-manager` y `landing-pages` arrancados con un entorno explícito (`env -i`, sin `api/.env`) en los puertos 3101 a 3105.
+- Usuarios de QA: administrador, gerente, Cocina y editor con Molotes.
+- Chrome sin interfaz con CDP en el puerto 9301.
+
+### Pruebas ejecutadas
+
+| ID | Acción | Resultado |
+| --- | --- | --- |
+| T-1 | `npm run build:css`, `typecheck`, `lint` y `test` desde `restaurante/` | Los cuatro con código 0. `lint` sin errores ni avisos (`check-private-data`: 924 archivos, sin datos privados). Pruebas: api, 57 archivos y 1294; landing-pages, 65 y 920; inventory-manager, 20 y 320. Duración de los archivos tocados: entre 0.1 y 4.1 s (`prisma-inventory-kardex` 4.1 s, `admin-inventory-e2e` 3.4 s). PASS |
+| T-2 | Revisión de las pruebas nuevas y modificadas | 14 casos `it` nuevos o renombrados, todos funcionales y con nombre de dominio, sin el sufijo `qa-req-f-*` y sin `callback()`. Las 2 pruebas del PR 1 cambian solo por el comportamiento aprobado (Cocina ve «Documentos»). Los cambios en `inventory-kardex-views` solo añaden `costIncomplete` y `production` a los datos de prueba. PASS |
+| M-1 | `migrate deploy` de la rama sobre una base vacía con `qa052b_migrator` (permisos del migrador de producción) | 10 migraciones aplicadas y `migrate status` al día. `cost_incomplete` `tinyint(1)` NOT NULL DEFAULT 0. `inventory_production` con `utf8mb4_es_0900_as_cs`, 3 FK (`RESTRICT` al borrar, `CASCADE` al actualizar), 2 índices y PK `document_id`. El permiso `REFERENCES` alcanza. PASS |
+| M-2 | Copia cargada con el código de `main`: `migrate deploy` y `inventory:seed-dev`; usuarios editor, gerente y Cocina; umbrales en 2 artículos; compra, ajuste, devolución y reversión con la `api` de `main`. Después, `CHECKSUM TABLE … EXTENDED`, volcado de `inventory_document` y `migrate deploy` de la rama con el migrador | La migración se aplica sin error (INSTANT con 11 filas, FK con datos). De las 28 tablas, 26 conservan su checksum. Solo cambian `_prisma_migrations` (pasa de 9 a 10 filas) e `inventory_document` (columna nueva): el volcado de sus columnas anteriores es idéntico y sus 11 filas tienen `cost_incomplete = 0`. `inventory_production` queda vacía. PASS |
+| M-3 | `prisma migrate diff --from-migrations … --to-schema … --exit-code` con base sombra | «No difference detected». PASS |
+| M-4 | Colación | `migrations-collation` en verde (T-1) y la colación leída en M-1. PASS |
+| M-5 | `inventory:verify` tras migrar | `inventory_verify_ok` (20 artículos, 13 movimientos, 11 documentos). PASS |
+| F-1 | CA-1 con Salsa QA: rendimiento 2.000, Tomate 1.500 (CPP 20) y Chile 0.500 (CPP 40); 2 tandas y real 3.800 | Vista previa: esperado 4.000, consumo 3.000 y 1.000, entrada 26.3158 y valor 100.0000. Documento #13: salen −3.000 a 20.0000 y −1.000 a 40.0000, entra 3.800 a 26.3158, total 100.0000. `production` con tandas 2.000, esperado 4.000, real 3.800 y versión 1. Fila en `inventory_production` (13, 25, 4, 2.000, 4.000, 3.800). Ningún documento `produccion` sin su fila. PASS |
+| F-2 | Lote completo en el admin (HTTP, sin JS): formulario → vista previa → «Corregir» → tandas cambiadas → vista previa → «Registrar lote» → reenvío | «Corregir» conserva lo escrito y la misma `requestId`. El registro da 303 a `/documentos/45?ok=created`. Reenviar el mismo formulario lleva al mismo #45. Se creó 1 documento. El detalle muestra la sección «Lote de producción». PASS |
+| F-3 / N-3 | CA-2: tandas 9999999999.999 (consumo que no cabe) y consumo que redondea a 0 | 422 en `batches` («supera el máximo que se puede guardar» / «menor que 0.001: aumenta las tandas»), en la vista previa y en el registro. Mismo total de documentos y misma existencia de Tomate. PASS |
+| F-4 | CA-3: Intermedio sin receta | 409 `NO_ACTIVE_RECIPE` en la vista previa y en el registro, con un mensaje que lo explica. PASS |
+| F-5 | CA-4: Comino 5 kg con una receta de 6 kg | La vista previa marca `negative` y `balanceAfter −1.000`. Tras registrar: −1.000, «crítico» y `negative` en Existencias, y suma en el resumen de la cabecera. El admin muestra «Alguna existencia quedará negativa» y «⚠ Quedará negativa». PASS |
+| F-6 | CA-5: Ajo sin CPP (con costo de referencia: DT-T4-6) y Chile | Vista previa: `missing ["Ajo QA"]`, entrada 10.5263 y valor 40.0000. Sin confirmar: 409 `INCOMPLETE_COST_UNCONFIRMED` con `missing`, y nada escrito. Confirmado: 201, `costIncomplete` en el documento, entrada 3.800 a 10.5263, y el Kardex de la ficha marca la entrada. Lote sin ningún costo (Hierba no inventariable sin referencia): entra 2.000 a 0.0000 con la marca. En el admin: aviso con el nombre, casilla con `label`, 409 con el error en la casilla (`aria-invalid` y `-error` enlazado en el resumen), y registro al marcarla. PASS |
+| F-7 | CA-6: Enchilada usa 1.000 de Salsa QA | Sale −1.000 de Salsa a 26.3158 y entra a 26.3158. Tomate y Chile no cambian. PASS |
+| F-8 | CA-7: merma `caducidad` de Tomate 1.500 (CPP 20) y Chile | Salen 1.500 a 20.0000 y 0.100 a 40.0000. El documento guarda el motivo, la nota y el autor. Una línea de 0.1 caja sale 1.000 kg. Una merma de Ajo sin CPP sale sin costo (`unitCost null`). Un solo motivo en la cabecera y ningún campo de motivo por línea, en la API (`lines.0.reason`: campo desconocido) y en el admin. PASS |
+| F-9 | CA-8: consumo interno | `comida_personal`, `prueba` y `otro` con nota dan 201. Un motivo de merma da 422 en `reason`, y `otro` sin nota, 422 en `note`. PASS |
+| F-10 | CA-9: el gerente revierte el lote #13, y el administrador revierte una merma y un consumo | Vista previa de la reversión con las cantidades y `negative` en Salsa. Reversión #25: entran 3.000 a 20.0000 y 1.000 a 40.0000, sale 3.800 a 26.3158, total 100.0000 (igual al lote). El original muestra `reversedById 25`. Segundo intento: 409 `ALREADY_REVERSED`. Revertir la reversión: 409 `REVERSAL_NOT_REVERSIBLE`. La merma vuelve a 20.0000 aunque el CPP de Tomate ya sea 26.3158; la merma sin CPP vuelve sin costo; el consumo vuelve a 40.0000. En el admin, «Revertir» lleva a «Revertido por #49» y el botón desaparece. PASS |
+| F-11 / N-11 | CA-23: la misma clave en lote, merma y consumo | 201 y luego 200 `replayed: true` con el mismo id. La misma clave con otro cuerpo: 422 `IDEMPOTENCY_KEY_REUSED`. La misma clave con otro usuario crea su propio documento. Admin: el reenvío del lote, de la merma y del consumo (gerente y Cocina) lleva al mismo documento. PASS |
+| F-12 | Filtros `tipo=produccion`, `merma`, `consumo_interno` y `reversion` (gerente) | 200, solo con ese tipo. La lista marca «Costo incompleto». PASS |
+| F-13 | `inventory:verify` con la rama | 0 tras F-1 a F-11 (40 artículos, 60 movimientos y 40 documentos), tras P (52 documentos), tras V-4 (56) y tras R-1 (67). PASS |
+| N-1 | Validación del lote | Tandas 0, negativas, con 4 decimales, texto o coma; real 0 y negativa; nota de 401; campo desconocido: 422 con el campo, en la vista previa y en el registro. Sin `recipeVersionId`: 422 en el registro. Fecha (CA-24): mañana y hoy − 32 días dan 422 en `occurredOn`; hoy y hoy − 31 días dan 200. El admin limita la fecha con `min` y `max`. Nada escrito. PASS |
+| N-2 | Artículo del lote | Insumo, Compuesto y no inventariable: 422 «Solo se registran lotes de Intermedios.». Inexistente: «El artículo no existe.». Texto: «Elige el Intermedio…». Intermedio inactivo: «El artículo está inactivo.». El selector del admin solo ofrece Intermedios activos. PASS |
+| N-4 | Receta cambiada o cerrada entre los dos pasos | Versión nueva: 409 `RECIPE_VERSION_CHANGED` con `currentVersionId`. En el admin, la vista previa vuelve con la versión vigente y el aviso «La receta cambió…». Receta cerrada: 409 `NO_ACTIVE_RECIPE`. Nada escrito. PASS |
+| N-5 | Costo que cambia entre los dos pasos | Vista previa incompleta y compra de Orégano antes del registro: se registra completo y sin la marca (sale a 20.0000), aunque llega la casilla marcada. El caso contrario no se puede provocar: al revertir la única compra, el CPP se conserva con existencia 0 (OBS-2), así que el lote sale completo. PASS (con OBS-2) |
+| N-6 | Ingrediente inactivo (Comino) | `active: false` en la vista previa, aviso «La receta usa ingredientes inactivos… Se descuentan igual» y «Inactivo» en la línea. Se descuenta. PASS |
+| N-7 | Real distinta de la esperada | 3.8/4 y 2.5/2: válidas; entra la real. PASS |
+| N-8 | Ingrediente repetido | El editor de recetas lo rechaza (`lines.1.ingredient`: «Ingrediente repetido…»), así que la suma de D-SF-3 no se alcanza desde la app (OBS-3). N/A |
+| N-9 | No inventariables | Pimienta (referencia 5.0000) sin movimiento: aporta su costo y la entrada es 45.0000, completa. Hierba sin referencia: lote «Costo incompleto». PASS |
+| N-10 | Merma y consumo: casos negativos | Sin líneas, 51 líneas, cantidad 0 o con 4 decimales, Compuesto, no inventariable, unidad inexistente, motivo de la otra lista, `otro` sin nota, motivo dentro de una línea, fecha futura y sin motivo: 422 en su campo o línea, sin escribir. Dos líneas del mismo artículo: 201 (OBS-4). En el admin: errores en `note` y `lines.0.quantity`, con `aria-invalid`, `aria-describedby` válido y resumen enlazado, conservando lo escrito. PASS |
+| N-12 | Reversión con negativo | La reversión del lote #13, con Salsa ya consumida, deja Salsa en −1.000 y la vista previa lo señala. PASS |
+| N-13 | Rutas nuevas sin sesión o sin CSRF | Sin sesión: 401. Gerente o Cocina sin token: 403 `CSRF_INVALID`. Editor sin token: 403 `FORBIDDEN_ROLE` (el rol se comprueba antes que el CSRF). PASS |
+| N-14 | Conteo no reversible | Core con el store en memoria: `CountNotReversibleError` sin escribir. API (con un documento `conteo` insertado por SQL en la base de QA): 409 `COUNT_NOT_REVERSIBLE` en la vista previa y en la reversión, sin crear ninguna. La vista no ofrece «Revertir» para `conteo` (`views/inventory-kardex.ts`, comprobado en el código). PASS |
+| N-15 | API caída a mitad del lote | La vista previa y el registro del admin dan 503 «Servicio no disponible», sin un 500. Log `api_unavailable`. PASS |
+| P-1 | Matriz de la API (141 combinaciones: 112 de Cocina y 29 del editor) | 0 discrepancias. **Cocina:** 200 en las 20 lecturas abiertas (existencias, reorden, recetas, opciones, documentos con filtros T4, `proveedor`, `pagina=2` y el detalle de T4 y de sus reversiones). 422 con `tipo` de T3. 403 `FORBIDDEN_ROLE` en el detalle de una compra, un ajuste, un saldo, una devolución y en las reversiones de T3, en la vista previa de la reversión y en las reversiones, en las devoluciones y en el resto del inventario, los usuarios y el bot. 403 `FORBIDDEN_BUSINESS` en productos, página y cotizador. Los cuerpos son solo `{error}`. Escrituras de Cocina: vista previa 200, lote 409 sin confirmar y 201 confirmado, merma y consumo 201, repeticiones 200 `replayed`. **Editor:** 403 en todas. Los checksums de las tablas, salvo `user`, son idénticos antes y después de los 403. PASS |
+| P-2 | Claves de costo en el JSON de Cocina (34 respuestas, también 409, 422 y repeticiones) | 0 claves de importe (`cost`, `unitCost`, `avgCost`, `lastCost`, `value`, `total`, `totalCost`, `lineTotal`, `price`, `amount` y `entry`) y 0 cifras con 4 decimales. Solo `page.total` (cuenta de la paginación) y `costBasis`, siempre `null` en T4, que no son importes. El 409 de costo incompleto trae solo `missing` con nombres. Control con el gerente: 479 coincidencias (`avgCost`, `value`, etc.). PASS |
+| P-3 | Admin por URL directa con Cocina | 200 en la lista, el detalle de T4 y de su reversión, y los tres formularios. 403 «Sin permiso» en 21 GET: documentos de T3, `/revertir`, `/devolver`, formularios de T3, artículos, ficha, proveedores, categorías, usuarios, bot, productos, página y cotizador. Los POST a `/revertir` dan 403; los de los formularios de T3 y `/devolver`, 400 sin efecto (OBS-7). Checksums idénticos. Navegación: Recetas, Existencias, Por reordenar y Documentos. Lista sin «Total» ni filtro de proveedor, con solo las acciones de T4. PASS |
+| P-4 | HTML de Cocina sin costos | Lista, detalle (lote, lote incompleto, reversión, merma y consumo), vista previa (columnas: Ingrediente, Consumo, Existencia resultante y Aviso), 409 y detalle tras registrar: sin `$`, CPP, Valor, Importe, Total, Costo unitario ni cifras de dinero. Sin «Revertir» y sin enlaces a la ficha. Sí aparece «Costo incompleto» con los nombres, como pide CA-19. **Excepción:** el texto de ayuda de los formularios de merma y consumo interno menciona el CPP y los importes (DEF-001). PASS (con DEF-001) |
+| P-5 | Cambio de rol de Cocina con la vista previa abierta | El registro posterior lleva a `/acceso?…&expirada=1` y no escribe nada. PASS |
+| C-1 | CA-25: lote y compra simultáneos del mismo insumo (2 tandas de 20 repeticiones) | 40 de 40 exactos: existencia 13.000; CPP del insumo 23.3333 y entrada del Intermedio 46.6666 (2 × 23.3333), que corresponden al orden compra → lote. Ningún 503. `inventory:verify` en 0 (OBS-5). PASS |
+| C-2 | Mismo envío ×3 en paralelo (lote, merma y consumo) | 40 de 40: un 201 y dos 200 `replayed` con el mismo id. 0 claves de idempotencia duplicadas en la base. PASS |
+| C-3 | Dos reversiones simultáneas del mismo lote | 40 de 40: 201 y 409. Ningún documento con dos reversiones. PASS |
+| C-4 | Lote y merma simultáneos del mismo ingrediente | 40 de 40: existencia exacta (−3.000). `inventory:verify` en 0 (520 movimientos y 360 documentos). PASS |
+| V-1 | `api` de `main` sin la variable | `database_init_failed` `DATABASE_NEWER_THAN_CODE` (`20261203120200_inventario_produccion`), código 1. PASS |
+| V-2 | `api` e `inventory-manager` de `main` con `DATABASE_ALLOW_NEWER_SCHEMA=true` | Arranca (`database_newer_than_code_allowed`). La lista (52 documentos con `produccion`, `merma` y `consumo_interno`), los detalles y el Kardex responden 200, sin `production` ni `costIncomplete`. Compra y ajuste con `main`: 201, con `cost_incomplete = 0` en la base. Cocina entra y se listan los usuarios (`main` ya incluye el PR 1). Las rutas de T4 no existen en `main` (404 y 405). Las 7 pantallas del admin de `main` dan 200, sin los datos del lote. PASS |
+| V-3 | La `api` de `main` revierte el lote #17 (Adobo: total 45.0000 con un no inventariable) y la merma #47 | 201 y 201. El lote vuelve con Chile +1.000 a 40.0000 y Adobo −1.000 a 45.0000, pero con un total de **85.0000** (suma de las dos líneas), distinto de los 45.0000 del lote (OBS-1). No se crea ninguna fila en `inventory_production` (14 → 14) y `cost_incomplete = 0`. Ejecutado (decisión 4) |
+| V-4 | Volver a la rama sin la variable | Arranca. El lote #17 muestra `reversedById 55` y conserva `production`. El #15 conserva la marca y la cantidad real. Cocina ve la reversión #55 (`reversesDocumentId 17`) y la de la merma, y las dos están en su lista. El admin muestra «Revertido por #55». `inventory:verify` da 0. PASS |
+| V-5 | La nota de §6 tal como está escrita | Aditiva y sin pasos: es correcta. Tras volver a avanzar, `inventory:verify` da 0, como pide la nota. Hallazgo de documentación: no dice que la reversión de un lote hecha por la versión anterior lleva otro total (OBS-1). No hizo falta repetir el procedimiento de roles. PASS |
+| V-6 | Imagen anterior | Opción A (decisión 2): código fuente de `main`. No se construyó ninguna imagen. PASS |
+| A-1 | axe-core 4.10.2 por CDP | **0 violaciones en 108 combinaciones**: 27 pantallas y estados × 4 anchos (360, 768, 1280 y 1440). Pantallas: formulario del lote, 422, vista previa normal, con negativo e inactivo, incompleta, 409 de la casilla, 409 de receta cambiada, merma y consumo (formulario y 422), lista, detalles, ficha con Kardex y «Revertir» (gerente); lista, formulario, vista previa incompleta, 409, 422 de merma, detalles y 403 (Cocina). Un `h1` por página. PASS |
+| A-2 | Teclado (CDP, Tab, 360 px) | Orden lógico: saltar al contenido, cabecera, navegación, aviso de reposición, «Volver», Intermedio, tandas, cantidad real, fecha, nota y botón. Tras el 409, el foco va al resumen de errores, y Tab sigue con el enlace del error, la tabla con desplazamiento, la receta, la casilla y los botones. Foco visible: `outline` sólido de 2 px `rgb(234,179,8)`. La casilla usa un anillo blanco de 2 px, visible en la captura (como OBS-4 del PR 1), y la barra espaciadora la marca. «Registrar lote», «Corregir» y «Cancelar» miden 44 px. PASS |
+| A-3 | Sin JavaScript (cliente HTTP que envía los formularios como el navegador) | Lote en dos pasos con «Corregir», 409 de la casilla, 409 de receta, merma y consumo con error y su corrección, y reversión: todo funciona (F-2, F-6, N-4, N-10 y F-10). PASS |
+| A-4/A-5 | Semántica y errores | Las tablas tienen `caption` y todos los `th` llevan `scope`. Los iconos ⚠ y • llevan `aria-hidden` (0 sin él). Los avisos usan texto. Hay `aria-current` en Inventario y Documentos. Los botones son `submit` del formulario. Los errores son `aria-invalid` con un `aria-describedby` que apunta a ids existentes, y el resumen enlaza a `#f-…`. PASS |
+| S-1 | Logs de `api` e `inventory-manager` | 0 apariciones del marcador de las notas y 0 costos. Solo nombres de evento, rutas y contadores. El único `error` es el esperado de V-1. PASS |
+| S-2 | Formato de error | 409 y 422 con `{error:{code,message,…}}`, sin SQL ni trazas. PASS |
+| R-1 | T1 a T3 con la rama, con el administrador | Ajuste, compra, devolución, reversión y saldo inicial: 201. 35 pantallas del admin en 200 (y `/inventario` en 303): catálogo, ficha, edición, receta, cierre, categorías, recetas, versión, existencias, Por reordenar, documentos, detalle, devolver, revertir, los 6 formularios, proveedores, productos de los dos negocios, página, cotizador, usuarios, bot y cuenta. 0 errores en los logs. PASS |
+| R-2 | PR 1 | El aviso de reposición aparece en las pantallas GET nuevas (lista, formularios y detalle), también para Cocina. Existencias y Por reordenar responden. El PR 1 no se tocó en la matriz (P-1). PASS |
+| R-3 | Editor | 200 en sus productos y 403 en documentos y en el lote. PASS |
+| R-4 | Landings de la rama contra la `api` de QA | `/`, `/molotes` y `/birria` en 200, cada una con su `title`. PASS |
+| R-5 | Bot | Suite de `api` en verde (T-1) y el webhook no cambia en el diff. PASS |
+| R-6 | Consumidores | `listDocuments` lo usa también `inventory-dev-seed` (`scope` es opcional). La semilla de la rama sobre una base nueva: 22 artículos y 7 documentos, `verify` en 0. Alcance de Cocina contra SQL: 42 de 42 en la copia y 320 de 320 en `_conc`. Las reversiones de documentos de T3 (#7, #11 y la de N-5) no aparecen. PASS |
+| R-7 | Documentación | `arquitectura.md` y `README.md` coinciden con lo observado. `ops/backup/backup.sh` vuelca la base completa (`mysqldump --databases restaurante`), así que `inventory_production` entra sin cambiar los scripts, como dice `despliegue.md`. §6: ver V-5. PASS |
+| Rend. | `_conc`, con 402 documentos; mediana de 20 | Vista previa de un lote de 40 ingredientes: 12.2 ms. Registro de ese lote: 136.8 ms. Merma de 50 líneas: 121.4 ms. Lista de Cocina (320 en su alcance): 9.3 ms; del gerente: 10.8 ms. Informativo. |
+| Visual | Capturas CDP a 360 y 1280 (54) y Claude in Chrome (detalle #15 de Cocina en escritorio) | Usan los parciales, colores y tipografías del admin. La tabla de ingredientes a 360 px se desplaza dentro de su contenedor, como las tablas de T3, sin desbordar la página. La pestaña de Claude in Chrome se cerró. PASS |
+
+### Criterios de aceptación
+
+| CA | Estado | Evidencia |
+| --- | --- | --- |
+| CA-1 | PASS | F-1 y F-2 |
+| CA-2 | PASS | F-3, N-3 y C-3 |
+| CA-3 | PASS | F-4 y N-4 |
+| CA-4 | PASS | F-5 |
+| CA-5 | PASS | F-6 y N-9 (con 0.0000 sin ningún costo) |
+| CA-6 | PASS | F-7 |
+| CA-7 | PASS | F-8 y N-10 |
+| CA-8 | PASS | F-9 y N-10 |
+| CA-9 | PASS | F-10, N-12, P-1 (Cocina recibe 403 al revertir) y P-3 (sin «Revertir») |
+| CA-19 (documentos y aviso) | PASS | P-2 (JSON) y P-4 (HTML). DEF-001 es texto de ayuda, sin cifras ni columnas |
+| CA-20 (documentos) | PASS | P-1 y P-3 |
+| CA-23 | PASS | F-11, N-11 y C-2 |
+| CA-24 | PASS | N-1 (lote) y N-10 (merma) |
+| CA-25 (lote y compra) | PASS | C-1 (40 de 40) y `verify` en 0 |
+| CA-27 | PASS | A-1 a A-5 y responsive |
+| CA-28 | PASS | T-1, T-2, R-1 a R-7, M-1 a M-5 y V-1 a V-6 |
+
+### Defectos encontrados
+
+#### DEF-001 (PR 2)
+
+- **Severidad:** TRIVIAL.
+- **Criterio de aceptación afectado:** CA-19, solo en el texto; no hay cifras ni columnas.
+- **Descripción:** en «Registrar merma» y «Registrar consumo interno», el texto de ayuda de las líneas que ve Cocina dice que cada línea sale «al costo promedio (CPP) vigente; sin CPP, sale sin costo» y habla de «importes con hasta 2» decimales. Cocina no ve costos ni captura importes. Es el mismo tipo de defecto que DEF-002 del PR 1.
+- **Pasos para reproducir:**
+  1. Iniciar sesión como Cocina.
+  2. Abrir `/inventario/documentos/nuevo/merma` (o `…/consumo-interno`).
+- **Resultado esperado:** textos acordes a lo que Cocina ve y captura.
+- **Resultado actual:** el texto menciona el CPP y los importes.
+- **Evidencia:** P-4 (única coincidencia de «CPP» en el HTML de Cocina, en esas dos pantallas).
+- **Impacto:** cosmético. No expone ningún dato.
+- **Recomendación:** ajustar esa ayuda según el rol, como se hizo con la introducción de Recetas en el PR 1.
+
+#### Observaciones (no son defectos)
+
+- **OBS-1.** Una reversión de un lote hecha por la `api` anterior (V-3) lleva como total la suma de las líneas (85.0000 frente a los 45.0000 del lote), porque esa versión no conoce DT-T4-5. La cadena del Kardex queda correcta (`verify` en 0) y la rama la lee bien. Es comportamiento de la versión anterior. Puede convenir añadirlo a la nota de §6 («la reversión de un lote hecha con la versión anterior puede mostrar otro total»).
+- **OBS-2.** Con existencia 0, el CPP se conserva (regla de T3), así que «un ingrediente pierde su CPP entre la vista previa y el registro» no se puede provocar revirtiendo una compra. D-SF-2 se comprobó en el otro sentido (N-5).
+- **OBS-3.** El editor de recetas rechaza ingredientes repetidos, así que la suma de D-SF-3 no se alcanza desde la app. Es inofensivo.
+- **OBS-4.** Una merma o un consumo con dos líneas del mismo artículo se acepta, como los documentos de T3. El requisito no lo define.
+- **OBS-5.** En C-1, las 40 repeticiones se aplicaron en el orden compra → lote, todas exactas. No se observó el orden contrario, que sí cubre la prueba permanente de MySQL.
+- **OBS-6.** El aviso de reposición no sale en la vista previa ni en los errores del lote o la merma, porque son respuestas a un POST. Es la decisión aceptada en el PR 1 (pregunta 4).
+- **OBS-7.** Como en el PR 1, un POST de Cocina a un formulario de T3 da 400 sin efecto (no 403). Los GET de esas pantallas dan 403.
+
+### Regresión
+
+Sin regresiones:
+
+- suite completa, `typecheck` y `lint` en verde;
+- T1 a T3 con escrituras reales y 35 pantallas del admin;
+- landings en 200;
+- matriz de permisos sin aperturas nuevas;
+- migración sin pérdida;
+- vuelta atrás funcional.
+
+### Responsive
+
+360 × 800, 768 × 1024, 1280 × 900 y 1440 × 900 en las 27 pantallas y estados de A-1: ningún desbordamiento horizontal (`scrollWidth` ≤ `clientWidth`) y botones de 44 px. La tabla de ingredientes se desplaza dentro de su contenedor a 360 px.
+
+### Accesibilidad
+
+axe en 0 en 108 combinaciones. Foco visible y orden lógico, foco en el resumen de errores tras un 409, errores asociados a su campo, línea o casilla, tablas con `caption` y `scope`, iconos ocultos a lectores, y todo funciona sin JavaScript.
+
+### UX/UI
+
+Las capturas a 360 y 1280 usan los parciales y tokens del admin. `_stich_source_/` no tiene diseños del admin.
+
+### Performance
+
+Ver «Rend.»: un lote de 40 ingredientes se registra en unos 137 ms, y las listas en unos 10 ms. Sin errores en los logs.
+
+### SEO
+
+No aplica (admin interno).
+
+### Pendientes de revisión manual
+
+Ninguno.
+
+### Limpieza comprobada
+
+- Bases `restaurante_test_qa052b_main`, `_fresh`, `_shadow` y `_conc` borradas: `SHOW DATABASES LIKE 'restaurante\_test%'` queda vacío. Solo quedan `restaurante` y `restaurante_shadow`, que no se tocaron.
+- Usuario MySQL `qa052b_migrator` borrado: `mysql.user` queda en 0.
+- Procesos detenidos: `api` (rama y `main`), `inventory-manager`, `landing-pages` y Chrome sin interfaz. Ningún puerto 3100–3160 ni 9300–9310 a la escucha, y ningún proceso `src/server.ts`, `vitest` ni `remote-debugging`.
+- `scratchpad/q052b` borrado: copia de `main` con sus `node_modules`, sondas, axe-core, capturas, logs, perfil de Chrome y contraseñas de QA.
+- `git worktree list` solo muestra el checkout. `git status` tiene las mismas 38 entradas de antes del QA; la única tocada es este ticket.
+- Pestaña de Claude in Chrome cerrada; el grupo quedó vacío.
+- El contenedor `restaurante-mysql-dev-1` sigue en marcha, como estaba antes del QA.
+
+### Resultado final
+
+QA_APPROVED
+
+DEF-001 (TRIVIAL) no bloquea. El usuario decide si se corrige en este PR o queda como seguimiento.
+
 ## Historial de cambios
 
 ### Versión 1 (2026-12-02)
@@ -1702,3 +2346,16 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
 - 2026-12-02, senior-qa (Q2, PR 1, ronda 2): el usuario aprueba las correcciones ("Apruebo las correcciones"). DEF-001 y DEF-002 se reprodujeron con el mismo escenario de la ronda 1 y están corregidos. CA-22 se da por cumplido por las decisiones "A" y "A" del usuario. Regresión acotada al diff: `build:css`, `typecheck`, `lint` y las pruebas de api (1286) e inventory-manager (317) en verde, y axe con 0 violaciones en 16 combinaciones. La limpieza se comprobó. Estado `QA_APPROVED`.
 - 2026-12-02, senior-fullstack (T4, PR 1): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR"). Commit `7a3921e`. PR #213 (https://github.com/orvigas/negocio/pull/213), abierto como borrador y marcado como listo cuando terminó su ejecución. CI en `pass`: `calidad`, `docker`, `auditoria`, `pruebas` 1/2 y 2/2, y `verificacion`.
 - 2026-12-03, senior-fullstack (T5, PR 1): el usuario mergea el PR #213 (merge `02860bc`, 00:13:22 UTC). El registro de READY_FOR_MERGE (`3363c29`) llegó a la rama después del merge y no entró en `main`; este registro lo sustituye, con la decisión del usuario "(a) PR de documentación aparte (Recomendado)". El ticket sigue en `in-progress/` (`IN_PROGRESS`) hasta el PR 3, y el PR 2 está pendiente.
+- 2026-12-02, senior-fullstack (T2, PR 2): el usuario pide el PR 2 ("lanza el PR 2 de T4"). Rama `feature/REQ-F-052-operacion-diaria-inventario-lotes` desde `main` (`6399f56`). Implementados los lotes en dos pasos con confirmación del costo incompleto, la merma y el consumo interno, la reversión de los documentos de T4, la lista y el detalle de T4 para Cocina, la migración `inventario_produccion` y la documentación. build:css, typecheck, lint y `npm test` en verde, y limpieza comprobada. Estado `NEEDS_IMPLEMENTATION_APPROVAL`, sin commits.
+- 2026-12-02, senior-qa (Q1, PR 2): el usuario aprueba la implementación ("Apruebo la implementación"), incluidas sus decisiones (tabla 1:1 `inventory_production` y `cost_incomplete` en la cabecera, 422 en `batches`, vista previa como POST con CSRF, reversiones de T4 en la lista de Cocina y las dos pruebas del PR 1 actualizadas). Se escribe el "QA Action Plan — PR 2", con cinco decisiones pedidas: sondas y axe, imagen anterior, usuario migrador temporal, reversión de un lote con la `api` anterior y datos de prueba en las bases de QA. No se ejecutó ninguna prueba. Estado `NEEDS_QA_PLAN_APPROVAL`.
+- 2026-12-02, senior-qa (Q2, PR 2, ronda 1): el usuario aprueba el plan ("Apruebo el plan de QA") y las decisiones 1 a 5 (citas en el plan). Se ejecuta el plan completo:
+  - todos los CA del PR 2 en PASS;
+  - matriz de 141 combinaciones sin discrepancias y 0 claves de costo para Cocina;
+  - concurrencia exacta en 40 de 40 repeticiones por escenario;
+  - migración sin pérdida;
+  - vuelta atrás con la `api` de `main`, que revierte un lote real, y `verify` en 0;
+  - axe en 0 en 108 combinaciones;
+  - un defecto TRIVIAL (DEF-001, ayuda de merma y consumo que menciona el CPP a Cocina) y 7 observaciones.
+
+  La limpieza se comprobó. Estado `QA_APPROVED`.
+- 2026-12-03, senior-fullstack (T4, PR 2): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR") y deja DEF-001 como seguimiento ("Dejar como seguimiento (Recomendado)"). DEF-001 y OBS-1 quedan como seguimientos del PR 3, y OBS-1 se añade a la nota de §6 de `docs/despliegue.md`. Commit `641ca53` en la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes` y PR #215 (https://github.com/orvigas/negocio/pull/215) a `main`, abierto en borrador y marcado como listo con este registro dentro. Estado `READY_FOR_MERGE`.

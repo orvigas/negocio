@@ -23,7 +23,7 @@ function addItem(h: Harness, name: string, type: InventoryItem['type'], extra: P
 }
 
 function purchase(id: number, extra: Partial<KardexDocument> = {}): KardexDocument {
-  return { id, type: 'compra', typeLabel: 'Compra', occurredOn: '2026-11-26', recordedAt: AT, supplier: { id: 1, name: 'Molino ficticio' }, reference: 'F-1', costBasis: 'con_iva', reason: null, note: null, totalCost: '1000.0000', reversesDocumentId: null, reversedById: null, sourceDocumentId: null, author: 'Gema Gerente', ...extra };
+  return { id, type: 'compra', typeLabel: 'Compra', occurredOn: '2026-11-26', recordedAt: AT, supplier: { id: 1, name: 'Molino ficticio' }, reference: 'F-1', costBasis: 'con_iva', reason: null, note: null, totalCost: '1000.0000', reversesDocumentId: null, reversedById: null, sourceDocumentId: null, author: 'Gema Gerente', costIncomplete: false, ...extra };
 }
 
 async function as(user: DoubleUser) {
@@ -44,6 +44,7 @@ function seedDocument(h: Harness, masa: InventoryItem, document: KardexDocument)
       { id: 1, documentId: document.id, line: 1, itemId: masa.id, seq: 1, type: document.type, typeLabel: document.typeLabel, quantity: '50.000', enteredQuantity: '2.000', enteredUnit: 'bulto', balanceBefore: '0.000', balanceAfter: '50.000', unitCost: '20.0000', lineTotal: '1000.0000', avgCostBefore: null, avgCostAfter: '20.0000', sourceMovementId: null, recordedAt: AT, author: 'Gema Gerente', itemName: masa.name, baseUnit: 'kg', returnable: '50.000' },
     ],
     returns: [],
+    production: null,
   };
   h.api.inventory.kardex.documents.set(document.id, detail);
   return detail;
@@ -120,7 +121,7 @@ describe('ficha: costo real y Kardex (RF-8, RF-10, CA-17)', () => {
     h.api.inventory.kardex.kardex.set(masa.id, {
       item: { id: masa.id, name: masa.name, kind: 'simple', type: 'insumo', baseUnit: 'kg', active: true },
       stock: { quantity: '50.000', avgCost: '20.0000', lastCost: '20.0000' },
-      movements: [{ id: 1, documentId: 7, line: 1, itemId: masa.id, seq: 1, type: 'compra', typeLabel: 'Compra', quantity: '50.000', enteredQuantity: '2.000', enteredUnit: 'bulto', balanceBefore: '0.000', balanceAfter: '50.000', unitCost: '20.0000', lineTotal: '1000.0000', avgCostBefore: null, avgCostAfter: '20.0000', sourceMovementId: null, recordedAt: AT, author: 'Gema Gerente', occurredOn: '2026-11-25' }],
+      movements: [{ id: 1, documentId: 7, line: 1, itemId: masa.id, seq: 1, type: 'compra', typeLabel: 'Compra', quantity: '50.000', enteredQuantity: '2.000', enteredUnit: 'bulto', balanceBefore: '0.000', balanceAfter: '50.000', unitCost: '20.0000', lineTotal: '1000.0000', avgCostBefore: null, avgCostAfter: '20.0000', sourceMovementId: null, recordedAt: AT, author: 'Gema Gerente', occurredOn: '2026-11-25', costIncomplete: false }],
       page: { number: 1, size: 50, total: 1 },
     });
     const html = await (await browser.get(`/inventario/articulos/${masa.id}`)).text();

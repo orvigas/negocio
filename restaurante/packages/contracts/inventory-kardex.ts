@@ -8,7 +8,9 @@ import { INVENTORY_HISTORY_ACTIONS, INVENTORY_ITEM_KINDS, INVENTORY_ITEM_TYPES, 
  * proveedores, documentos (saldo inicial, compra, ajuste, devolución a proveedor y reversión), detalle
  * y lista de documentos, existencias valorizadas y Kardex del artículo. Solo administradores y
  * gerentes (403 `FORBIDDEN_ROLE` al resto); las escrituras llevan el token CSRF. Desde REQ-F-052, Cocina
- * consulta Existencias (sin costos: `stockKitchenResponseSchema`) y la lista Por reordenar.
+ * consulta Existencias (sin costos: `stockKitchenResponseSchema`) y la lista Por reordenar, registra lotes,
+ * mermas y consumo interno, y consulta esos documentos y sus reversiones, siempre con las respuestas
+ * `…Kitchen…` (estrictas y con `costsVisible: false`). Revertir sigue siendo de administradores y gerentes.
  *
  * - Las reglas viven en core (`packages/core/inventory`). Un 422 `VALIDATION_FAILED` trae `fields` por
  *   campo y línea (`occurredOn`, `supplierId`, `reason`, `note`, `lines`, `lines.N.item`,
@@ -30,6 +32,14 @@ export const INVENTORY_KARDEX_ERROR_CODES = Object.freeze({
   DOCUMENT_HAS_RETURNS: 'DOCUMENT_HAS_RETURNS',
   DOCUMENT_NOT_RETURNABLE: 'DOCUMENT_NOT_RETURNABLE',
   DOCUMENT_REVERSED: 'DOCUMENT_REVERSED',
+  /** REQ-F-052 (RN-T4-1, CA-3): el Intermedio no tiene receta vigente. */
+  NO_ACTIVE_RECIPE: 'NO_ACTIVE_RECIPE',
+  /** REQ-F-052: la receta cambió entre la vista previa y el registro (trae `currentVersionId`). */
+  RECIPE_VERSION_CHANGED: 'RECIPE_VERSION_CHANGED',
+  /** REQ-F-052 (RN-T4-2, D-SF-2): ingredientes sin costo y sin la confirmación (trae `missing`, solo nombres). */
+  INCOMPLETE_COST_UNCONFIRMED: 'INCOMPLETE_COST_UNCONFIRMED',
+  /** REQ-F-052 (PV-T4-3): un conteo aplicado no se revierte. */
+  COUNT_NOT_REVERSIBLE: 'COUNT_NOT_REVERSIBLE',
 } as const);
 
 /** Tipos de documento y movimiento (copia de `MOVEMENT_TYPES` de core; una prueba de `api/` lo vigila). */
@@ -58,6 +68,9 @@ export type InventoryStockStatus = (typeof INVENTORY_STOCK_STATUSES)[number];
 export const INVENTORY_STOCK_ITEM_TYPES = Object.freeze(['insumo', 'intermedio', 'reventa'] as const);
 export const INVENTORY_ADJUSTMENT_REASONS = Object.freeze(['error_captura', 'otro'] as const);
 export const INVENTORY_ADJUSTMENT_DIRECTIONS = Object.freeze(['entrada', 'salida'] as const);
+/** Motivos de la merma y del consumo interno (copia de core; REQ-F-052, P-5). `otro` exige nota. */
+export const INVENTORY_WASTE_REASONS = Object.freeze(['caducidad', 'dano', 'preparacion', 'derrame', 'otro'] as const);
+export const INVENTORY_INTERNAL_USE_REASONS = Object.freeze(['comida_personal', 'prueba', 'otro'] as const);
 
 const INVENTORY_PREFIX = `${ADMIN_API_PREFIX}/inventario`;
 
@@ -72,6 +85,11 @@ export const inventoryKardexPaths = Object.freeze({
   initialBalances: `${INVENTORY_PREFIX}/documentos/saldo-inicial`,
   purchases: `${INVENTORY_PREFIX}/documentos/compras`,
   adjustments: `${INVENTORY_PREFIX}/documentos/ajustes`,
+  /** REQ-F-052: lote (vista previa y registro), merma y consumo interno. */
+  productionPreview: `${INVENTORY_PREFIX}/documentos/produccion/vista-previa`,
+  productions: `${INVENTORY_PREFIX}/documentos/produccion`,
+  wastes: `${INVENTORY_PREFIX}/documentos/mermas`,
+  internalUses: `${INVENTORY_PREFIX}/documentos/consumo-interno`,
   returns: (purchaseId: number) => `${INVENTORY_PREFIX}/documentos/${purchaseId}/devoluciones`,
   reversal: (id: number) => `${INVENTORY_PREFIX}/documentos/${id}/reversion`,
   stock: `${INVENTORY_PREFIX}/existencias`,
@@ -152,6 +170,8 @@ export const kardexDocumentSchema = z.object({
   reversedById: id.nullable(),
   sourceDocumentId: id.nullable(),
   author: authorSchema,
+  /** Producción (REQ-F-052, RN-T4-2): algún ingrediente no tenía costo. */
+  costIncomplete: z.boolean(),
 });
 export type KardexDocument = z.infer<typeof kardexDocumentSchema>;
 
@@ -186,10 +206,24 @@ export const kardexDocumentLineSchema = kardexMovementSchema.extend({
 });
 export type KardexDocumentLine = z.infer<typeof kardexDocumentLineSchema>;
 
+/** Lote de un documento Producción (REQ-F-052, RF-T4-1): sin costos (lo ve también Cocina). */
+export const productionDetailSchema = z.strictObject({
+  item: z.strictObject({ id, name: z.string(), baseUnit: z.enum(INVENTORY_UNITS).nullable() }),
+  recipeVersionId: id,
+  /** null si la versión ya no se encuentra. */
+  recipeVersionNumber: id.nullable(),
+  batches: quantityText,
+  expectedQuantity: quantityText,
+  actualQuantity: quantityText,
+});
+export type ProductionDetail = z.infer<typeof productionDetailSchema>;
+
 export const kardexDocumentDetailResponseSchema = z.object({
   document: kardexDocumentSchema,
   lines: z.array(kardexDocumentLineSchema),
   returns: z.array(kardexDocumentSchema),
+  /** Solo en un documento Producción (REQ-F-052). */
+  production: productionDetailSchema.nullable(),
 });
 export type KardexDocumentDetailResponse = z.infer<typeof kardexDocumentDetailResponseSchema>;
 
@@ -198,6 +232,27 @@ export type KardexDocumentListResponse = z.infer<typeof kardexDocumentListRespon
 
 export const kardexDocumentWriteResponseSchema = z.object({ document: kardexDocumentSchema, replayed: z.boolean() });
 export type KardexDocumentWriteResponse = z.infer<typeof kardexDocumentWriteResponseSchema>;
+
+/**
+ * Documentos para Cocina (REQ-F-052, RN-T4-8, DT-T4-2 y CA-19): sin total, costos unitarios, importes ni CPP.
+ * Estrictos: si la API dejara pasar un campo de costo, la respuesta no valida (500 en lugar de entregarlo).
+ */
+export const kardexDocumentKitchenSchema = kardexDocumentSchema.omit({ totalCost: true }).strict();
+export type KardexDocumentKitchen = z.infer<typeof kardexDocumentKitchenSchema>;
+export const kardexDocumentLineKitchenSchema = kardexDocumentLineSchema.omit({ unitCost: true, lineTotal: true, avgCostBefore: true, avgCostAfter: true, returnable: true }).strict();
+export const kardexDocumentListKitchenResponseSchema = z.strictObject({ costsVisible: z.literal(false), documents: z.array(kardexDocumentKitchenSchema), page });
+export type KardexDocumentListKitchenResponse = z.infer<typeof kardexDocumentListKitchenResponseSchema>;
+export const kardexDocumentDetailKitchenResponseSchema = z.strictObject({
+  costsVisible: z.literal(false),
+  document: kardexDocumentKitchenSchema,
+  lines: z.array(kardexDocumentLineKitchenSchema),
+  production: productionDetailSchema.nullable(),
+});
+export type KardexDocumentDetailKitchenResponse = z.infer<typeof kardexDocumentDetailKitchenResponseSchema>;
+export const kardexDocumentWriteKitchenResponseSchema = z.strictObject({ costsVisible: z.literal(false), document: kardexDocumentKitchenSchema, replayed: z.boolean() });
+export type KardexDocumentWriteKitchenResponse = z.infer<typeof kardexDocumentWriteKitchenResponseSchema>;
+/** Respuesta de una escritura de documento: con costos o, para Cocina, sin ellos. */
+export type KardexDocumentWriteAnyResponse = KardexDocumentWriteResponse | KardexDocumentWriteKitchenResponse;
 
 export const kardexReversalPreviewResponseSchema = z.object({
   lines: z.array(z.object({ itemId: id, itemName: z.string(), quantity: quantityText, unitCost: costText.nullable(), balanceAfter: quantityText, negative: z.boolean() })),
@@ -230,6 +285,66 @@ export interface SupplierReturnRequest {
 export interface ReversalRequest {
   reason: string;
 }
+/** Merma y consumo interno (REQ-F-052, RF-T4-2 y RF-T4-3): un motivo por documento. */
+export interface OutflowRequest {
+  occurredOn: string;
+  reason: string;
+  note?: string | null;
+  lines: { itemId: number; quantity: string; unit: string }[];
+}
+/** Vista previa del lote (REQ-F-052, D-SF-1): siempre con la receta vigente. */
+export interface ProductionPreviewRequest {
+  itemId: number;
+  batches: string;
+  actualQuantity: string;
+  occurredOn: string;
+  note?: string | null;
+}
+/** Registro del lote: la versión revisada en la vista previa y, si hay ingredientes sin costo, la confirmación. */
+export interface ProductionRequest extends ProductionPreviewRequest {
+  recipeVersionId: number;
+  confirmIncompleteCost?: boolean;
+}
+
+// --- Lote de producción: vista previa (REQ-F-052, RF-T4-1 y D-SF-1) -------------------------------------
+
+const productionPreviewLineSchema = z.object({
+  itemId: id,
+  name: z.string(),
+  baseUnit: z.enum(INVENTORY_UNITS).nullable(),
+  active: z.boolean(),
+  /** Consumo en la unidad base del ingrediente. */
+  quantity: quantityText,
+  /** false: no inventariable (no se descuenta; aporta su costo de referencia). */
+  inventoriable: z.boolean(),
+  unitCost: costText.nullable(),
+  value: totalText.nullable(),
+  /** Existencia después del lote; null en un no inventariable. */
+  balanceAfter: quantityText.nullable(),
+  negative: z.boolean(),
+});
+
+export const productionPreviewResponseSchema = z.object({
+  item: z.object({ id, name: z.string(), baseUnit: z.enum(INVENTORY_UNITS).nullable() }),
+  recipeVersion: z.object({ id, number: id, yieldQuantity: quantityText }),
+  batches: quantityText,
+  expectedQuantity: quantityText,
+  actualQuantity: quantityText,
+  lines: z.array(productionPreviewLineSchema),
+  /** Costo y valor de la entrada del Intermedio. */
+  entry: z.object({ unitCost: costText, value: totalText }),
+  /** Ingredientes sin costo (nombres): el lote quedaría «Costo incompleto». */
+  missing: z.array(z.string()),
+  costIncomplete: z.boolean(),
+});
+export type ProductionPreviewResponse = z.infer<typeof productionPreviewResponseSchema>;
+
+/** Vista previa para Cocina: los mismos avisos (con los nombres sin costo), sin costos ni importes (CA-19). */
+export const productionPreviewKitchenResponseSchema = productionPreviewResponseSchema
+  .omit({ entry: true, lines: true })
+  .extend({ costsVisible: z.literal(false), lines: z.array(productionPreviewLineSchema.omit({ unitCost: true, value: true }).strict()) })
+  .strict();
+export type ProductionPreviewKitchenResponse = z.infer<typeof productionPreviewKitchenResponseSchema>;
 /** Query de la lista de documentos (`tipo`, `proveedor`, `pagina`). */
 export interface KardexDocumentFilter {
   type?: string;
@@ -313,7 +428,11 @@ export interface StockFilter {
 }
 
 /** Movimiento del Kardex del artículo, con la fecha del hecho de su documento (RF-8). */
-export const itemKardexMovementSchema = kardexMovementSchema.extend({ occurredOn: businessDay });
+export const itemKardexMovementSchema = kardexMovementSchema.extend({
+  occurredOn: businessDay,
+  /** Entrada de un lote marcado «Costo incompleto» (REQ-F-052, D-SF-5). */
+  costIncomplete: z.boolean(),
+});
 export type ItemKardexMovement = z.infer<typeof itemKardexMovementSchema>;
 
 export const itemKardexResponseSchema = z.object({ item: stockItemSchema, stock: itemStockSchema.nullable(), movements: z.array(itemKardexMovementSchema), page });
@@ -326,3 +445,11 @@ export const kardexOptionsResponseSchema = z.object({
   today: businessDay,
 });
 export type KardexOptionsResponse = z.infer<typeof kardexOptionsResponseSchema>;
+
+/** Opciones de los formularios para Cocina (REQ-F-052): sin costos ni proveedores (CA-19). */
+export const kardexOptionsKitchenResponseSchema = z.strictObject({
+  costsVisible: z.literal(false),
+  items: z.array(stockItemSchema.extend({ units: z.array(packagingUnitSchema) }).strict()),
+  today: businessDay,
+});
+export type KardexOptionsKitchenResponse = z.infer<typeof kardexOptionsKitchenResponseSchema>;

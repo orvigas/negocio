@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED (PR 1 de 3, ronda 2 de QA, rama `feature/REQ-F-053-reportes-inventario`). DEF-001 de la ronda 1 está corregido y verificado. La corrección la aprobó el usuario ("Aprobar y repetir QA").
+READY_FOR_MERGE (PR 1 de 3, rama `feature/REQ-F-053-reportes-inventario`): Pull Request https://github.com/orvigas/negocio/pull/218 hacia `main`. Se abrió como borrador y se marca como listo cuando termine de subirse este commit; el resultado del CI se informa en el PR.
 
 ## Aprobación
 
@@ -1124,3 +1124,4 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
   - limpieza comprobada.
 
   Estado: `QA_APPROVED`.
+- 2026-12-03, senior-fullstack: commit `c382e71` (`feat: añade los reportes del inventario de movimientos, valorización, compras y precios`) y PR #218 (https://github.com/orvigas/negocio/pull/218) hacia `main`. Estado: `READY_FOR_MERGE`, pendiente de que el CI quede en verde.

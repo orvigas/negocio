@@ -4,7 +4,7 @@
 
 READY_FOR_MERGE
 
-PR 3 (conteos físicos y cierre), el último PR de T4. QA aprobado en la ronda 2. El usuario autorizó el commit y el PR a `main` ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`. El PR se abre en borrador y se marca como listo solo con este registro dentro. El usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta que el usuario confirme el merge; entonces pasa a `done/` (T5).
+PR 3 (conteos físicos y cierre), el último PR de T4. QA aprobado en la ronda 2. El usuario autorizó el commit y el PR a `main` ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`. Commit `74bd233` y PR #216 (https://github.com/orvigas/negocio/pull/216). El PR se abre en borrador y se marca como listo solo con este registro dentro. El usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta que el usuario confirme el merge; entonces pasa a `done/` (T5).
 
 **Seguimientos posteriores a T4:**
 - **DEF-001 (MINOR, PR 3):** el error del artículo inactivado entre la captura y la aplicación tiene dos problemas: el enlace del resumen a `#f-lines-N-item` no tiene destino, y el mensaje no indica la salida (reactivar el artículo o cancelar el conteo).
@@ -3487,3 +3487,4 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
 
   La limpieza se comprobó. Estado `QA_APPROVED`.
 - 2026-12-03, senior-fullstack (T4, PR 3): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR"). Commit en `feature/REQ-F-052-operacion-diaria-inventario-conteos`, que incluye las ediciones de `.claude/CLAUDE.md` §8 y de `.claude/agents/senior-fullstack.md` que aplicó la sesión principal con la autorización expresa del usuario. PR a `main` abierto en borrador, que se marca como listo con este registro dentro. Seguimientos posteriores a T4: DEF-001 y OBS-1 del PR 3, y OBS-1 del PR 2. Estado `READY_FOR_MERGE`.
+- 2026-12-03, senior-fullstack (T4, PR 3): se registra el PR #216 (https://github.com/orvigas/negocio/pull/216), con el commit `74bd233`. Este registro entra en el PR antes de marcarlo como listo; el CI se comprueba después con `gh pr checks`.

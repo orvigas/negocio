@@ -4,7 +4,7 @@
 
 READY_FOR_MERGE
 
-PR 2 (lotes, mermas y consumo interno): QA aprobado en la ronda 1 (ver "QA Report — PR 2"). Commit y Pull Request a `main` autorizados por el usuario ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes`. El PR se marca como listo solo con este registro dentro, y el usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta el merge del PR 3.
+PR 2 (lotes, mermas y consumo interno): QA aprobado en la ronda 1 (ver "QA Report — PR 2"). Commit y Pull Request a `main` autorizados por el usuario ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes`: commit `641ca53`, PR #215 (https://github.com/orvigas/negocio/pull/215). El PR se marca como listo solo con este registro dentro, y el usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta el merge del PR 3.
 
 **Seguimientos para el PR 3** (decisión del usuario sobre DEF-001: "Dejar como seguimiento (Recomendado)"):
 - **DEF-001 (TRIVIAL, PR 2):** el texto de ayuda de los formularios de merma y consumo interno menciona el CPP y los importes también a Cocina. Hay que darle a Cocina una ayuda sin costos.
@@ -2358,4 +2358,4 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
   - un defecto TRIVIAL (DEF-001, ayuda de merma y consumo que menciona el CPP a Cocina) y 7 observaciones.
 
   La limpieza se comprobó. Estado `QA_APPROVED`.
-- 2026-12-03, senior-fullstack (T4, PR 2): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR") y deja DEF-001 como seguimiento ("Dejar como seguimiento (Recomendado)"). DEF-001 y OBS-1 quedan como seguimientos del PR 3, y OBS-1 se añade a la nota de §6 de `docs/despliegue.md`. Commit en la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes` y PR a `main` en borrador, que se marca como listo con este registro dentro. Estado `READY_FOR_MERGE`.
+- 2026-12-03, senior-fullstack (T4, PR 2): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR") y deja DEF-001 como seguimiento ("Dejar como seguimiento (Recomendado)"). DEF-001 y OBS-1 quedan como seguimientos del PR 3, y OBS-1 se añade a la nota de §6 de `docs/despliegue.md`. Commit `641ca53` en la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes` y PR #215 (https://github.com/orvigas/negocio/pull/215) a `main`, abierto en borrador y marcado como listo con este registro dentro. Estado `READY_FOR_MERGE`.

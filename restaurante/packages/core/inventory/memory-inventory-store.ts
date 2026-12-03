@@ -296,6 +296,70 @@ export function createMemoryInventoryStore(): MemoryInventoryStore {
       async countDocuments() {
         return data.documents.length;
       },
+      // --- Reportes (REQ-F-053): solo lectura ---
+      async reportMovements(query) {
+        const categoryOf = (itemId: number) => data.items.find((item) => item.id === itemId)?.categoryId ?? null;
+        const all = data.movements
+          .filter(
+            (movement) =>
+              movement.recordedAt >= query.from &&
+              movement.recordedAt < query.to &&
+              (query.itemId === null || movement.itemId === query.itemId) &&
+              (query.categoryId === null || categoryOf(movement.itemId) === query.categoryId) &&
+              (query.type === null || movement.type === query.type) &&
+              (query.actorId === null || movement.actorId === query.actorId) &&
+              (query.documentId === null || movement.documentId === query.documentId),
+          )
+          .sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime() || a.id - b.id);
+        const start = (query.page - 1) * query.pageSize;
+        return { movements: structuredClone(all.slice(start, start + query.pageSize)), total: all.length };
+      },
+      async lastMovementsBefore(before, itemIds) {
+        const last = new Map<number, KardexMovement>();
+        for (const movement of data.movements) {
+          if (movement.recordedAt >= before || (itemIds !== null && !itemIds.includes(movement.itemId))) continue;
+          const known = last.get(movement.itemId);
+          if (!known || movement.id > known.id) last.set(movement.itemId, movement);
+        }
+        return structuredClone([...last.values()].sort((a, b) => a.itemId - b.itemId));
+      },
+      async listPurchases(query) {
+        const all = data.documents
+          .filter(
+            (document) =>
+              document.type === 'compra' &&
+              document.occurredOn >= query.from &&
+              document.occurredOn <= query.to &&
+              (query.supplierId === null || document.supplierId === query.supplierId) &&
+              (query.itemId === null || data.movements.some((movement) => movement.documentId === document.id && movement.itemId === query.itemId)),
+          )
+          .sort((a, b) => a.occurredOn.localeCompare(b.occurredOn) || a.id - b.id);
+        const start = (query.page - 1) * query.pageSize;
+        return { documents: all.slice(start, start + query.pageSize).map(withReversal), total: all.length };
+      },
+      async documentLineTotals(documentIds) {
+        const totals = new Map<number, bigint>(documentIds.map((id) => [id, 0n]));
+        for (const movement of data.movements) {
+          if (totals.has(movement.documentId) && movement.lineTotal !== null) totals.set(movement.documentId, (totals.get(movement.documentId) ?? 0n) + movement.lineTotal);
+        }
+        return totals;
+      },
+      async itemPurchases(itemId) {
+        return data.movements
+          .filter((movement) => movement.itemId === itemId && movement.type === 'compra')
+          .sort((a, b) => a.id - b.id)
+          .flatMap((movement) => {
+            const document = data.documents.find((other) => other.id === movement.documentId);
+            return document ? [{ movement: structuredClone(movement), document: withReversal(document) }] : [];
+          });
+      },
+      async documentAuthors() {
+        const authors = new Map<number, string>();
+        for (const document of [...data.documents].sort((a, b) => b.id - a.id)) {
+          if (document.actorId !== null && !authors.has(document.actorId)) authors.set(document.actorId, document.actorName);
+        }
+        return [...authors].map(([id, name]) => ({ id, name }));
+      },
       async getCount(id) {
         return structuredClone(data.counts.find((count) => count.id === id) ?? null);
       },

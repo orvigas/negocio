@@ -9,6 +9,7 @@ import { CATEGORIES_PATH, ITEMS_PATH } from '../views/inventory.ts';
 import { DOCUMENTS_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH } from '../views/inventory-kardex.ts';
 import { COUNTS_PATH } from '../views/inventory-counts.ts';
 import { RECIPES_PATH } from '../views/inventory-recipes.ts';
+import { REPORTS_PATH } from '../views/inventory-reports.ts';
 import type { ControllerKit, Ctx, Session } from './common.ts';
 
 /**
@@ -36,6 +37,7 @@ const BACK: Readonly<Partial<Record<HeaderSection, { backHref: string; backLabel
   'inventory-documents': { backHref: DOCUMENTS_PATH, backLabel: 'Volver a documentos' },
   'inventory-suppliers': { backHref: SUPPLIERS_PATH, backLabel: 'Volver a proveedores' },
   'inventory-counts': { backHref: COUNTS_PATH, backLabel: 'Volver a conteos' },
+  'inventory-reports': { backHref: REPORTS_PATH, backLabel: 'Volver a reportes' },
 });
 const backOf = (section: HeaderSection) => BACK[section] ?? { backHref: ITEMS_PATH, backLabel: 'Volver a artículos' };
 

@@ -6,6 +6,7 @@ import type { BotController } from './controllers/bot.ts';
 import type { DocumentController } from './controllers/inventory-documents.ts';
 import type { KardexController } from './controllers/inventory-kardex.ts';
 import type { CountController } from './controllers/inventory-counts.ts';
+import type { ReportController } from './controllers/inventory-reports.ts';
 import type { ProductionController } from './controllers/inventory-production.ts';
 import type { RecipeController } from './controllers/inventory-recipes.ts';
 import type { InventoryController } from './controllers/inventory.ts';
@@ -85,6 +86,7 @@ export function createRouter({
   documents,
   production,
   counts,
+  reports,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -98,6 +100,7 @@ export function createRouter({
   documents: DocumentController;
   production: ProductionController;
   counts: CountController;
+  reports: ReportController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -166,6 +169,12 @@ export function createRouter({
   router.post('/inventario/conteos/:id/revisar', counts.apply);
   router.get('/inventario/conteos/:id/cancelar', counts.cancelForm);
   router.post('/inventario/conteos/:id/cancelar', counts.cancel);
+  // REQ-F-053: reportes del inventario (solo lectura; administradores y gerentes).
+  router.get('/inventario/reportes', reports.index);
+  router.get('/inventario/reportes/kardex', reports.kardex);
+  router.get('/inventario/reportes/valorizacion', reports.valuation);
+  router.get('/inventario/reportes/compras', reports.purchases);
+  router.get('/inventario/reportes/precios', reports.prices);
   // REQ-F-051 (PR 3b): formularios con líneas (y la merma y el consumo interno de REQ-F-052); antes que /documentos/:id.
   router.get('/inventario/documentos/nuevo/:tipo', documents.newDocument);
   router.post('/inventario/documentos/nuevo/:tipo', documents.createDocument);

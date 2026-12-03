@@ -35,6 +35,39 @@ export function dayNumber(date: string): number | null {
   return time / 86_400_000;
 }
 
+/** `AAAA-MM-DD` desplazada `days` días (la fecha debe ser válida). */
+export function addDays(date: string, days: number): string {
+  const day = dayNumber(date);
+  if (day === null) throw new TypeError('Fecha inválida');
+  return new Date((day + days) * 86_400_000).toISOString().slice(0, 10);
+}
+
+const OFFSET_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+/** Desfase (ms) de `timeZone` respecto de UTC en el instante `time`. */
+function offsetAt(time: number, timeZone: string): number {
+  let found = OFFSET_FORMATTERS.get(timeZone);
+  if (!found) {
+    found = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    OFFSET_FORMATTERS.set(timeZone, found);
+  }
+  const parts = Object.fromEntries(found.formatToParts(new Date(time)).map((part) => [part.type, Number(part.value)]));
+  const local = Date.UTC(parts.year ?? 0, (parts.month ?? 1) - 1, parts.day ?? 1, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0);
+  return local - Math.floor(time / 1000) * 1000;
+}
+
+/**
+ * Instante en que empieza el día `date` (00:00 hora local) en `timeZone` (REQ-F-053, RN-T5-1). Con dos
+ * pasadas, también es correcto en un cambio de horario. «Al cierre del día X» = antes de `businessDayStart(X + 1)`.
+ */
+export function businessDayStart(date: string, timeZone: string): Date {
+  const day = dayNumber(date);
+  if (day === null) throw new TypeError('Fecha inválida');
+  const midnight = day * 86_400_000;
+  const first = midnight - offsetAt(midnight, timeZone);
+  return new Date(midnight - offsetAt(first, timeZone));
+}
+
 /** Valida la fecha del hecho contra `today` (`AAAA-MM-DD` del negocio). Devuelve la fecha o el mensaje. */
 export function readOccurredOn(raw: unknown, today: string): { value: string } | { error: string } {
   if (typeof raw !== 'string' || raw.trim() === '') return { error: 'Escribe la fecha (AAAA-MM-DD).' };

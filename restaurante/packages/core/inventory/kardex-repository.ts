@@ -545,6 +545,45 @@ async function returnableOf(reader: InventoryStoreReader, purchase: KardexMoveme
   return { remaining, activeReturns };
 }
 
+/**
+ * Existencias valorizadas al CPP (REQ-F-051, RF-7), sin filtros y por nombre: Existencias y la valorización
+ * actual de los reportes (REQ-F-053, DT-T5-6) salen de aquí, así sus totales coinciden por construcción.
+ * RN-T3-1; DT-T3-5: un inactivo solo aparece si su existencia no es 0.
+ */
+export async function valuedStock(reader: InventoryStoreReader): Promise<StockEntry[]> {
+  const [stock, categories] = await Promise.all([reader.allStock(), reader.listCategories()]);
+  const items = new Map((await reader.itemsByIds(stock.map((row) => row.itemId))).map((item) => [item.id, item]));
+  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+  const entries: StockEntry[] = [];
+  for (const row of stock) {
+    const item = items.get(row.itemId);
+    if (!item || !holdsStock(item) || (!item.active && row.quantity === 0n)) continue;
+    entries.push({
+      item,
+      categoryName: categoryNames.get(item.categoryId) ?? '',
+      quantity: row.quantity,
+      avgCost: row.avgCost,
+      lastCost: row.lastCost,
+      value: row.avgCost === null ? null : stockValue(row.quantity, row.avgCost),
+      negative: row.quantity < 0n,
+      noCost: row.avgCost === null,
+      reorderStatus: reorderStatus(row.quantity, item),
+    });
+  }
+  return entries.sort((a, b) => a.item.name.localeCompare(b.item.name, 'es') || a.item.id - b.item.id);
+}
+
+/** Totales de Existencias (DT-T3-8): suma de los valores ya redondeados; los sin costo se cuentan aparte. */
+export function stockTotals(entries: readonly Pick<StockEntry, 'quantity' | 'value'>[]): StockPage['totals'] {
+  const totals = { positiveValue: 0n, negativeValue: 0n, noCostCount: 0 };
+  for (const entry of entries) {
+    if (entry.value === null) totals.noCostCount += 1;
+    else if (entry.quantity > 0n) totals.positiveValue += entry.value;
+    else if (entry.quantity < 0n) totals.negativeValue += entry.value;
+  }
+  return totals;
+}
+
 function readPage(raw: unknown): number {
   if (raw === undefined || raw === null) return 1;
   const page = readId(raw);
@@ -1267,43 +1306,17 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       fail(errors);
       const page = readPage(filter.page);
       return store.read(async (reader) => {
-        const [stock, categories] = await Promise.all([reader.allStock(), reader.listCategories()]);
-        const items = new Map((await reader.itemsByIds(stock.map((row) => row.itemId))).map((item) => [item.id, item]));
-        const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
-        const entries: StockEntry[] = [];
-        for (const row of stock) {
-          const item = items.get(row.itemId);
-          // RN-T3-1; DT-T3-5: un inactivo solo aparece si su existencia no es 0.
-          if (!item || !holdsStock(item) || (!item.active && row.quantity === 0n)) continue;
-          if (q !== null && !searchKey(item.name).includes(q)) continue;
-          if (categoryId !== null && item.categoryId !== categoryId) continue;
-          if (type !== null && item.type !== (type as ItemType)) continue;
-          const negative = row.quantity < 0n;
-          const noCost = row.avgCost === null;
-          const reorder = reorderStatus(row.quantity, item);
-          if (status === 'negative' && !negative) continue;
-          if (status === 'no_cost' && !noCost) continue;
-          if (status === 'critical' && reorder !== 'critical') continue;
-          if (status === 'reorder' && reorder !== 'reorder') continue;
-          entries.push({
-            item,
-            categoryName: categoryNames.get(item.categoryId) ?? '',
-            quantity: row.quantity,
-            avgCost: row.avgCost,
-            lastCost: row.lastCost,
-            value: row.avgCost === null ? null : stockValue(row.quantity, row.avgCost),
-            negative,
-            noCost,
-            reorderStatus: reorder,
-          });
-        }
-        entries.sort((a, b) => a.item.name.localeCompare(b.item.name, 'es') || a.item.id - b.item.id);
-        const totals = { positiveValue: 0n, negativeValue: 0n, noCostCount: 0 };
-        for (const entry of entries) {
-          if (entry.value === null) totals.noCostCount += 1;
-          else if (entry.quantity > 0n) totals.positiveValue += entry.value;
-          else if (entry.quantity < 0n) totals.negativeValue += entry.value;
-        }
+        const entries = (await valuedStock(reader)).filter(({ item, negative, noCost, reorderStatus: reorder }) => {
+          if (q !== null && !searchKey(item.name).includes(q)) return false;
+          if (categoryId !== null && item.categoryId !== categoryId) return false;
+          if (type !== null && item.type !== (type as ItemType)) return false;
+          if (status === 'negative' && !negative) return false;
+          if (status === 'no_cost' && !noCost) return false;
+          if (status === 'critical' && reorder !== 'critical') return false;
+          if (status === 'reorder' && reorder !== 'reorder') return false;
+          return true;
+        });
+        const totals = stockTotals(entries);
         const start = (page - 1) * KARDEX_PAGE_SIZE;
         return { entries: entries.slice(start, start + KARDEX_PAGE_SIZE), totals, page: { number: page, size: KARDEX_PAGE_SIZE, total: entries.length } };
       });

@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  InventoryValidationError,
+  ItemNotFoundError,
+  createInventoryRepository,
+  createKardexRepository,
+  createMemoryInventoryStore,
+  createReportRepository,
+  createSupplierRepository,
+  formatDecimal,
+} from '@restaurante/core/inventory';
+
+/**
+ * Reportes del inventario (REQ-F-053, PR 1) sobre el store en memoria: Kardex filtrable con saldos y día local,
+ * valorización actual y al cierre de un día, compras por fecha del hecho y evolución de precios, y filtros
+ * inválidos. Las consultas de MySQL se prueban en `landing-pages/tests/integration/prisma-inventory-reports.test.ts`
+ * y el acceso por rol en `admin-inventory-kardex-api.test.ts`. Datos ficticios.
+ */
+
+const TZ = 'America/Mexico_City';
+const ANA = { id: 7, name: 'Ana Gerente' };
+const LUIS = { id: 8, name: 'Luis Admin' };
+const q3 = (value: bigint) => formatDecimal(value, 3);
+const c4 = (value: bigint | null) => (value === null ? null : formatDecimal(value, 4));
+const m2 = (value: bigint | null) => (value === null ? null : formatDecimal(value, 2));
+
+/** Instante UTC de una hora local de Ciudad de México (UTC-6, sin horario de verano). */
+const local = (day: string, time: string) => new Date(`${day}T${time}:00-06:00`);
+
+async function setup() {
+  const clock = { now: local('2026-11-20', '12:00') };
+  const now = () => clock.now;
+  const store = createMemoryInventoryStore();
+  const inventory = createInventoryRepository({ store, now });
+  const kardex = createKardexRepository({ store, timeZone: TZ, now });
+  const suppliers = createSupplierRepository({ store, now });
+  const reports = createReportRepository({ store, timeZone: TZ, now });
+  const abarrotes = await inventory.createCategory({ name: 'Abarrotes' }, ANA);
+  const lacteos = await inventory.createCategory({ name: 'Lácteos' }, ANA);
+  const masa = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Masa de maíz', baseUnit: 'kg' }, ANA);
+  const queso = await inventory.createItem({ type: 'insumo', categoryId: lacteos.id, name: 'Queso', baseUnit: 'kg' }, ANA);
+  const at = (day: string, time = '12:00') => {
+    clock.now = local(day, time);
+  };
+  const purchase = (itemId: number, occurredOn: string, quantity: string, amount: string, author = ANA, supplierId?: number) =>
+    kardex.createPurchase({ occurredOn, ...(supplierId === undefined ? {} : { supplierId }), lines: [{ itemId, quantity, unit: 'kg', amount }] }, author);
+  return { clock, at, store, inventory, kardex, suppliers, reports, abarrotes, lacteos, masa, queso, purchase };
+}
+
+async function fieldsOf(promise: Promise<unknown>): Promise<Record<string, string>> {
+  const error: unknown = await promise.then(
+    () => null,
+    (err: unknown) => err,
+  );
+  expect(error).toBeInstanceOf(InventoryValidationError);
+  return (error as InventoryValidationError).fields;
+}
+
+describe('Kardex filtrable (REQ-F-053, RF-T5-2)', () => {
+  it('CA-3: un movimiento de las 23:30 cae en ese día y uno de las 00:10 en el siguiente (hora del negocio)', async () => {
+    const { at, kardex, reports, masa, purchase } = await setup();
+    at('2026-11-30', '23:30');
+    await purchase(masa.id, '2026-11-30', '5', '125.00');
+    at('2026-12-01', '00:10');
+    await kardex.createWaste({ occurredOn: '2026-12-01', reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] }, ANA);
+    at('2026-12-03');
+
+    const nov30 = await reports.kardex({ from: '2026-11-30', to: '2026-11-30' });
+    expect(nov30.lines.map((line) => [line.type, q3(line.quantity)])).toEqual([['compra', '5.000']]);
+    const dec1 = await reports.kardex({ from: '2026-12-01', to: '2026-12-01' });
+    expect(dec1.lines.map((line) => [line.type, q3(line.quantity)])).toEqual([['merma', '-1.000']]);
+  });
+
+  it('CA-2: solo los movimientos del rango, saldo al inicio + Σ cantidades = saldo al final, y filtros por tipo, usuario, documento y categoría', async () => {
+    const { at, kardex, reports, masa, queso, lacteos, purchase } = await setup();
+    at('2026-11-20');
+    await purchase(masa.id, '2026-11-20', '10', '200.00');
+    at('2026-11-25');
+    const inside = await purchase(masa.id, '2026-11-25', '5', '125.00', LUIS);
+    await purchase(queso.id, '2026-11-25', '2', '180.00');
+    at('2026-11-27');
+    const waste = await kardex.createWaste({ occurredOn: '2026-11-27', reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '3', unit: 'kg' }] }, ANA);
+    at('2026-12-02');
+    await purchase(masa.id, '2026-12-02', '4', '80.00');
+    at('2026-12-03');
+
+    const report = await reports.kardex({ from: '2026-11-21', to: '2026-11-30', itemId: String(masa.id) });
+    expect(report.lines.map((line) => [line.documentId, q3(line.quantity), line.itemName])).toEqual([
+      [inside.document.id, '5.000', 'Masa de maíz'],
+      [waste.document.id, '-3.000', 'Masa de maíz'],
+    ]);
+    expect(report.balance && [q3(report.balance.opening), q3(report.balance.closing)]).toEqual(['10.000', '12.000']);
+    const sum = report.lines.reduce((total, line) => total + line.quantity, 0n);
+    expect(report.balance && report.balance.opening + sum).toBe(report.balance?.closing);
+
+    const all = { from: '2026-11-01', to: '2026-12-03' };
+    expect((await reports.kardex({ ...all, type: 'merma' })).lines.map((line) => line.documentId)).toEqual([waste.document.id]);
+    expect((await reports.kardex({ ...all, actorId: String(LUIS.id) })).lines.map((line) => line.documentId)).toEqual([inside.document.id]);
+    expect((await reports.kardex({ ...all, documentId: String(inside.document.id) })).lines.map((line) => line.documentId)).toEqual([inside.document.id]);
+    expect((await reports.kardex({ ...all, categoryId: String(lacteos.id) })).lines.map((line) => line.itemName)).toEqual(['Queso']);
+    // Sin artículo filtrado no hay saldos; por defecto, el mes en curso.
+    const month = await reports.kardex();
+    expect([month.range, month.balance, month.lines.length]).toEqual([{ from: '2026-12-01', to: '2026-12-03' }, null, 1]);
+  });
+
+  it('CA-12: fecha futura, desde > hasta, más de 366 días, fecha mal escrita e ids que no existen son errores en su campo', async () => {
+    const { at, reports } = await setup();
+    at('2026-12-03');
+    expect(await fieldsOf(reports.kardex({ from: '2026-12-01', to: '2026-12-04' }))).toHaveProperty('to');
+    expect(await fieldsOf(reports.kardex({ from: '2026-12-02', to: '2026-12-01' }))).toHaveProperty('from');
+    expect(await fieldsOf(reports.kardex({ from: '2025-12-01', to: '2026-12-03' }))).toHaveProperty('from');
+    expect(await fieldsOf(reports.kardex({ from: '2026-02-30' }))).toHaveProperty('from');
+    expect(Object.keys(await fieldsOf(reports.kardex({ itemId: '999', categoryId: '999', actorId: '999', documentId: '999' }))).sort()).toEqual(['actorId', 'categoryId', 'documentId', 'itemId']);
+    expect(Object.keys(await fieldsOf(reports.kardex({ type: 'regalo', page: '0' }))).sort()).toEqual(['page', 'type']);
+    expect(await fieldsOf(reports.valuation({ date: '2026-12-04' }))).toHaveProperty('date');
+    expect(await fieldsOf(reports.purchases({ itemId: 'x' }))).toHaveProperty('itemId');
+    expect(await fieldsOf(reports.purchases({ supplierId: '999' }))).toHaveProperty('supplierId');
+    await expect(reports.priceHistory(999)).rejects.toBeInstanceOf(ItemNotFoundError);
+    // 366 días exactos sí caben.
+    await expect(reports.kardex({ from: '2025-12-03', to: '2026-12-03' })).resolves.toMatchObject({ range: { from: '2025-12-03', to: '2026-12-03' } });
+  });
+});
+
+describe('valorización (REQ-F-053, RF-T5-3)', () => {
+  it('CA-4: la actual cuadra con Existencias; Σ subtotales por categoría y por tipo = total (negativos y sin costo aparte)', async () => {
+    const { at, inventory, kardex, reports, abarrotes, masa, queso, purchase } = await setup();
+    at('2026-12-01');
+    await purchase(masa.id, '2026-12-01', '3', '100.00');
+    await purchase(queso.id, '2026-12-01', '3', '10.00');
+    const sal = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Sal', baseUnit: 'kg' }, ANA);
+    await purchase(sal.id, '2026-12-01', '1', '12.00');
+    await kardex.createAdjustment({ occurredOn: '2026-12-01', reason: 'error_captura', lines: [{ itemId: sal.id, direction: 'salida', quantity: '3', unit: 'kg' }] }, ANA);
+    await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Azúcar', baseUnit: 'kg' }, ANA);
+
+    const [report, stock] = await Promise.all([reports.valuation(), kardex.listStock()]);
+    expect(report.date).toBeNull();
+    expect(report.entries.map((entry) => [entry.item.name, m2(entry.value)])).toEqual(stock.entries.map((entry) => [entry.item.name, m2(entry.value)]));
+    expect(report.totals).toEqual(stock.totals);
+    for (const groups of [report.byCategory, report.byType]) {
+      expect(groups.reduce((sum, group) => sum + group.positiveValue, 0n)).toBe(report.totals.positiveValue);
+      expect(groups.reduce((sum, group) => sum + group.negativeValue, 0n)).toBe(report.totals.negativeValue);
+      expect(groups.reduce((sum, group) => sum + group.noCostCount, 0)).toBe(report.totals.noCostCount);
+    }
+    expect(report.byCategory.map((group) => [group.name, group.count, m2(group.positiveValue), m2(group.negativeValue), group.noCostCount])).toEqual([
+      ['Abarrotes', 3, '100.00', '-24.00', 1],
+      ['Lácteos', 1, '10.00', '0.00', 0],
+    ]);
+    // «Hoy» explícito es la valorización actual.
+    expect((await reports.valuation({ date: '2026-12-01' })).date).toBeNull();
+  });
+
+  it('CA-5: al cierre de un día pasado usa existencia y CPP del último movimiento hasta ese cierre; lo registrado después no lo cambia', async () => {
+    const { at, kardex, reports, masa, queso, purchase } = await setup();
+    at('2026-11-20');
+    await purchase(masa.id, '2026-11-20', '10', '200.00');
+    at('2026-11-25', '23:59');
+    await purchase(masa.id, '2026-11-25', '5', '125.00');
+    at('2026-11-26', '00:01');
+    await purchase(queso.id, '2026-11-26', '1', '50.00');
+    await kardex.createWaste({ occurredOn: '2026-11-26', reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '6', unit: 'kg' }] }, ANA);
+    at('2026-12-03');
+
+    const before = await reports.valuation({ date: '2026-11-25' });
+    expect(before.date).toBe('2026-11-25');
+    // 15 kg a CPP (200 + 125) / 15 = 21.6667: 15 × 21.6667 = 325.0005 -> 325.00. El queso aún no existía.
+    expect(before.entries.map((entry) => [entry.item.name, q3(entry.quantity), c4(entry.avgCost), m2(entry.value)])).toEqual([['Masa de maíz', '15.000', '21.6667', '325.00']]);
+    expect(m2(before.totals.positiveValue)).toBe('325.00');
+
+    await purchase(masa.id, '2026-12-03', '1', '99.00');
+    expect(await reports.valuation({ date: '2026-11-25' })).toEqual(before);
+  });
+});
+
+describe('compras y evolución de precios (REQ-F-053, RF-T5-4)', () => {
+  it('CA-6: una compra con fecha del hecho en el rango y registrada después aparece; importe = Σ de sus líneas; proveedor y marca «Revertida»', async () => {
+    const { at, kardex, suppliers, reports, masa, queso } = await setup();
+    const sol = await suppliers.createSupplier({ name: 'Abarrotes Sol' }, ANA);
+    at('2026-12-02');
+    const late = await kardex.createPurchase(
+      {
+        occurredOn: '2026-11-28',
+        supplierId: sol.id,
+        reference: 'F-100',
+        lines: [
+          { itemId: masa.id, quantity: '3', unit: 'kg', amount: '10.01' },
+          { itemId: queso.id, quantity: '1', unit: 'kg', amount: '20.00' },
+        ],
+      },
+      ANA,
+    );
+    const reversed = await kardex.createPurchase({ occurredOn: '2026-11-29', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg', amount: '5.00' }] }, ANA);
+    await kardex.reverseDocument(reversed.document.id, { reason: 'Factura duplicada' }, ANA);
+    at('2026-12-03');
+
+    const november = await reports.purchases({ from: '2026-11-01', to: '2026-11-30' });
+    expect(november.rows.map((row) => [row.document.id, row.supplierName, m2(row.amount), row.reversed])).toEqual([
+      [late.document.id, 'Abarrotes Sol', '30.01', false],
+      [reversed.document.id, null, '5.00', true],
+    ]);
+    // Registrada en diciembre, pero su fecha del hecho es de noviembre.
+    expect((await reports.purchases()).rows).toEqual([]);
+    expect((await reports.purchases({ from: '2026-11-01', to: '2026-11-30', supplierId: String(sol.id) })).rows.map((row) => row.document.id)).toEqual([late.document.id]);
+    expect((await reports.purchases({ from: '2026-11-01', to: '2026-11-30', itemId: String(queso.id) })).rows.map((row) => row.document.id)).toEqual([late.document.id]);
+  });
+
+  it('CA-6: tres compras dan tres filas con su variación; la revertida aparece marcada y no cuenta para la variación', async () => {
+    const { at, kardex, reports, queso, purchase } = await setup();
+    at('2026-11-10');
+    await purchase(queso.id, '2026-11-10', '1', '100.00');
+    at('2026-11-20');
+    await purchase(queso.id, '2026-11-20', '2', '220.00');
+    at('2026-11-22');
+    const wrong = await purchase(queso.id, '2026-11-22', '1', '500.00');
+    await kardex.reverseDocument(wrong.document.id, { reason: 'Precio mal capturado' }, ANA);
+    at('2026-11-25');
+    await purchase(queso.id, '2026-11-25', '1', '99.00');
+    at('2026-12-03');
+
+    const history = await reports.priceHistory(queso.id, { from: '2026-11-15', to: '2026-11-30' });
+    expect(history.entries.map((entry) => [entry.occurredOn, c4(entry.unitCost), entry.reversed, entry.variation && [c4(entry.variation.amount), m2(entry.variation.percent)]])).toEqual([
+      // Frente a la del día 10 (fuera del rango): 110 − 100 = +10, +10 %.
+      ['2026-11-20', '110.0000', false, ['10.0000', '10.00']],
+      ['2026-11-22', '500.0000', true, null],
+      // Frente a la vigente anterior (110), no a la revertida: −11, −10 %.
+      ['2026-11-25', '99.0000', false, ['-11.0000', '-10.00']],
+    ]);
+  });
+});

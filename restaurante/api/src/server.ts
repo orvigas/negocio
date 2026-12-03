@@ -2,7 +2,7 @@ import { once } from 'node:events';
 
 import { createBotControl } from '@restaurante/core/bot-control';
 import { createPageRepository, createProductRepository } from '@restaurante/core/catalog';
-import { createCountRepository, createInventoryRepository, createKardexRepository, createRecipeRepository, createSupplierRepository } from '@restaurante/core/inventory';
+import { createCountRepository, createInventoryRepository, createKardexRepository, createRecipeRepository, createReportRepository, createSupplierRepository } from '@restaurante/core/inventory';
 import { errorProp } from '@restaurante/core/shared';
 import { createPrismaClient } from '@restaurante/db/client';
 import { createPrismaBotControlStore } from '@restaurante/db/prisma-bot-control-store';
@@ -118,6 +118,8 @@ const suppliers = createSupplierRepository({ store: inventoryStore });
 const kardex = createKardexRepository({ store: inventoryStore, timeZone: config.timezone });
 // Conteos físicos (REQ-F-052): mismo store; aplicar un conteo escribe su documento en el Kardex.
 const counts = createCountRepository({ store: inventoryStore, kardex });
+// Reportes del inventario (REQ-F-053): mismo store, solo lectura; días en BUSINESS_TIMEZONE.
+const reports = createReportRepository({ store: inventoryStore, timeZone: config.timezone });
 const admin = createAdminRoutes({
   users,
   products,
@@ -131,6 +133,7 @@ const admin = createAdminRoutes({
   suppliers,
   kardex,
   counts,
+  reports,
   timeZone: config.timezone,
   logger,
 });

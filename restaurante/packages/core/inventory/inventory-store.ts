@@ -93,6 +93,30 @@ export interface DocumentQuery {
   scope: readonly string[] | null;
 }
 
+/** Filtro del Kardex filtrable (REQ-F-053, RF-T5-2): movimientos registrados en [from, to). */
+export interface MovementReportQuery {
+  from: Date;
+  to: Date;
+  itemId: number | null;
+  categoryId: number | null;
+  type: string | null;
+  actorId: number | null;
+  documentId: number | null;
+  page: number;
+  pageSize: number;
+}
+
+/** Filtro de las compras (REQ-F-053, RF-T5-4): fecha del hecho en [from, to] (`AAAA-MM-DD`). */
+export interface PurchaseQuery {
+  from: string;
+  to: string;
+  supplierId: number | null;
+  /** Solo compras con una línea de este artículo. */
+  itemId: number | null;
+  page: number;
+  pageSize: number;
+}
+
 export interface CategoryWithUsage extends InventoryCategory {
   activeItemCount: number;
 }
@@ -158,6 +182,23 @@ export interface InventoryStoreReader {
   movementsAfter(itemId: number, seq: number, limit: number): Promise<KardexMovement[]>;
   /** `inventory:verify`: número de documentos. */
   countDocuments(): Promise<number>;
+
+  // --- Reportes (REQ-F-053, T5; solo lectura) ---
+  /** Página de movimientos que cumplen el filtro, en orden de registro (recorded_at, id), y el total. */
+  reportMovements(query: MovementReportQuery): Promise<{ movements: KardexMovement[]; total: number }>;
+  /**
+   * Último movimiento de cada artículo registrado antes de `before` (el de mayor id, que es también el de mayor
+   * seq), entre `itemIds` (null: todos). Valorización al cierre de un día y saldo inicial del Kardex filtrable.
+   */
+  lastMovementsBefore(before: Date, itemIds: readonly number[] | null): Promise<KardexMovement[]>;
+  /** Página de compras del filtro, por fecha del hecho y después por id, y el total. */
+  listPurchases(query: PurchaseQuery): Promise<{ documents: KardexDocument[]; total: number }>;
+  /** Suma de `line_total` de los movimientos de cada documento (RN-T5-3); un documento sin importes vale 0. */
+  documentLineTotals(documentIds: readonly number[]): Promise<Map<number, bigint>>;
+  /** Líneas de compra del artículo con su documento, en orden de registro. */
+  itemPurchases(itemId: number): Promise<{ movement: KardexMovement; document: KardexDocument }[]>;
+  /** Autores de documentos (usuarios, no el sistema), con el nombre de su documento más reciente. */
+  documentAuthors(): Promise<{ id: number; name: string }[]>;
 
   // --- Conteos físicos (REQ-F-052, RF-T4-4) ---
   getCount(id: number): Promise<InventoryCount | null>;

@@ -14,6 +14,10 @@ import {
   kardexOptionsKitchenResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  inventoryCountApplyResponseSchema,
+  inventoryCountDetailResponseSchema,
+  inventoryCountResponseSchema,
+  inventoryCountSheetResponseSchema,
   productionPreviewKitchenResponseSchema,
   productionPreviewResponseSchema,
   recipeDetailKitchenResponseSchema,
@@ -303,6 +307,14 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     { method: 'GET', path: `${I}/articulos/1/usado-en` },
     { method: 'POST', path: `${I}/articulos/1/recetas`, body: { baseVersionId: null, yieldQuantity: '1', lines: [] } },
     { method: 'POST', path: `${I}/articulos/1/recetas/cerrar`, body: { baseVersionId: 1 } },
+    // REQ-F-052 (CA-18): conteos físicos.
+    { method: 'GET', path: `${I}/conteos` },
+    { method: 'POST', path: `${I}/conteos`, body: { categoryId: null } },
+    { method: 'GET', path: `${I}/conteos/1` },
+    { method: 'GET', path: `${I}/conteos/1/captura` },
+    { method: 'POST', path: `${I}/conteos/1/captura`, body: { lines: [] } },
+    { method: 'POST', path: `${I}/conteos/1/aplicar`, body: { lines: [] } },
+    { method: 'POST', path: `${I}/conteos/1/cancelar`, body: {} },
   ];
 
   it('CA-18 y CA-20: Cocina recibe 403 FORBIDDEN_ROLE en el catálogo, las compras, los ajustes, la reversión y la edición de recetas, sin escribir nada', async () => {
@@ -315,6 +327,7 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     }
     expect(h.inventoryStore.state.items).toHaveLength(0);
     expect(h.inventoryStore.state.documents).toHaveLength(0);
+    expect(h.inventoryStore.state.counts).toHaveLength(0);
   });
 
   it('CA-19: Cocina consulta existencias, Por reordenar y recetas sin ningún costo; el gerente fija los umbrales y ve la lista ordenada (CA-11)', async () => {
@@ -428,5 +441,55 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     const after = kardexDocumentListKitchenResponseSchema.parse(await (await call(h.url, `${I}/documentos`, cora)).json());
     expect(after.documents.map((d) => d.type)).toEqual(['reversion', 'consumo_interno', 'merma', 'produccion']);
     expect(h.inventoryStore.state.documents.filter((d) => d.type === 'produccion')).toHaveLength(1);
+  });
+});
+
+describe('conteos físicos (REQ-F-052, RF-T4-4 y RN-T4-4)', () => {
+  it('CA-13, CA-15 y CA-17: abrir (uno a la vez, con el id del abierto), capturar con 422 por línea, aplicar con el documento Conteo y 409 al conteo cerrado', async () => {
+    const h = await startAdmin({ users: [MANAGER] });
+    const ana = await session(h.url, MANAGER);
+    const { categoryId, masa } = await catalog(h, ana);
+    expect((await post(h, ana, `${I}/documentos/compras`, purchaseBody(masa.id, '12', '240.00', 'kg'))).res.status).toBe(201);
+
+    const opened = await post(h, ana, `${I}/conteos`, { categoryId }, { 'Idempotency-Key': 'conteo-0000000000000001' });
+    expect(opened.res.status).toBe(201);
+    const count = inventoryCountResponseSchema.parse(opened.json).count;
+    expect(count).toMatchObject({ status: 'abierto', category: { id: categoryId, name: 'Abarrotes' }, documentId: null });
+    expect(opened.res.headers.get('location')).toBe(`${I}/conteos/${count.id}`);
+    const replay = await post(h, ana, `${I}/conteos`, { categoryId }, { 'Idempotency-Key': 'conteo-0000000000000001' });
+    expect([replay.res.status, inventoryCountResponseSchema.parse(replay.json).count.id]).toEqual([200, count.id]);
+    const second = await post(h, ana, `${I}/conteos`, { categoryId: null });
+    expect([second.res.status, second.json]).toEqual([409, { error: { code: 'COUNT_ALREADY_OPEN', message: expect.any(String) as string, countId: count.id } }]);
+
+    const sheet = inventoryCountSheetResponseSchema.parse(await (await call(h.url, `${I}/conteos/${count.id}/captura`, ana)).json());
+    expect(sheet.entries.map((entry) => [entry.item.name, entry.quantity, entry.line])).toEqual([['Masa ficticia', '12.000', null]]);
+    const bad = await post(h, ana, `${I}/conteos/${count.id}/captura`, { lines: [{ itemId: masa.id, quantity: '1,5', unit: 'kg' }] });
+    expect([bad.res.status, validationErrorSchema.parse(bad.json).error.fields]).toEqual([422, { 'lines.0.quantity': expect.any(String) as string }]);
+    const unknown = await post(h, ana, `${I}/conteos/${count.id}/captura`, { lines: [{ itemId: masa.id, quantity: '1', unit: 'kg', cost: '1' }] });
+    expect(validationErrorSchema.parse(unknown.json).error.fields).toEqual({ 'lines.0.cost': 'Campo desconocido.' });
+    expect((await post(h, ana, `${I}/conteos/${count.id}/captura`, { lines: [{ itemId: masa.id, quantity: '0.4', unit: 'bulto' }] })).res.status).toBe(200);
+
+    const detail = inventoryCountDetailResponseSchema.parse(await (await call(h.url, `${I}/conteos/${count.id}`, ana)).json());
+    expect(detail.lines.map((line) => [line.item.name, line.countedQuantity, line.theoreticalQuantity, line.difference])).toEqual([['Masa ficticia', '10.000', '12.000', '-2.000']]);
+    const noReason = await post(h, ana, `${I}/conteos/${count.id}/aplicar`, { lines: [] });
+    expect(validationErrorSchema.parse(noReason.json).error.fields).toEqual({ 'lines.0.reason': 'Elige el motivo de la diferencia.' });
+    // 500 líneas con notas de 400 caracteres con acento (unos 420 KB de JSON): el admin las acepta, así que la API
+    // no responde 413 (DEF-003): sin motivo, se valida (422) y no se aplica nada.
+    const large = await post(h, ana, `${I}/conteos/${count.id}/aplicar`, { lines: Array.from({ length: 500 }, (_, slot) => ({ itemId: slot + 1, reason: '', note: 'á'.repeat(400) })) });
+    expect(large.res.status).toBe(422);
+
+    const applied = await post(h, ana, `${I}/conteos/${count.id}/aplicar`, { lines: [{ itemId: masa.id, reason: 'merma_no_registrada', note: null }] });
+    expect(applied.res.status).toBe(201);
+    const result = inventoryCountApplyResponseSchema.parse(applied.json);
+    expect(result).toMatchObject({ count: { status: 'aplicado', closedBy: 'Gema Gerente' }, replayed: false });
+    const document = kardexDocumentDetailResponseSchema.parse(await (await call(h.url, `${I}/documentos/${result.documentId}`, ana)).json());
+    expect([document.document.type, document.countId, document.document.totalCost, document.lines.map((line) => line.quantity)]).toEqual(['conteo', count.id, '40.0000', ['-2.000']]);
+    const again = await post(h, ana, `${I}/conteos/${count.id}/aplicar`, { lines: [] });
+    expect([again.res.status, inventoryCountApplyResponseSchema.parse(again.json).documentId]).toEqual([200, result.documentId]);
+    const closed = await post(h, ana, `${I}/conteos/${count.id}/cancelar`, {});
+    expect([closed.res.status, (closed.json as { error: { code: string } }).error.code]).toEqual([409, 'COUNT_CLOSED']);
+    const reversal = await post(h, ana, `${I}/documentos/${result.documentId}/reversion`, { reason: 'No' }, { 'Idempotency-Key': 'reversion-de-conteo-000001' });
+    expect([reversal.res.status, (reversal.json as { error: { code: string } }).error.code]).toEqual([409, 'COUNT_NOT_REVERSIBLE']);
+    expect((await call(h.url, `${I}/conteos/999`, ana)).status).toBe(404);
   });
 });

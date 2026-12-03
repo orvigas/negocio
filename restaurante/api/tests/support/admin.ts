@@ -13,11 +13,13 @@ import { createMemoryPageStore, createPageRepository, createProductRepository, t
 import type { QuoteCatalogSource } from '@restaurante/core/cotizador';
 import {
   createInventoryRepository,
+  createCountRepository,
   createKardexRepository,
   createMemoryInventoryStore,
   createSupplierRepository,
   createRecipeRepository,
   type InventoryRepository,
+  type CountRepository,
   type KardexRepository,
   type SupplierRepository,
   type MemoryInventoryStore,
@@ -227,6 +229,7 @@ export interface AdminHarness {
   /** Proveedores y Kardex (REQ-F-051), sobre el mismo store. */
   suppliers: SupplierRepository;
   kardex: KardexRepository;
+  counts: CountRepository;
   inventoryStore: MemoryInventoryStore;
 }
 
@@ -292,6 +295,7 @@ export async function startAdmin({
   const recipes = createRecipeRepository({ store: inventoryStore, now });
   const suppliers = createSupplierRepository({ store: inventoryStore, now });
   const kardex = createKardexRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
+  const counts = createCountRepository({ store: inventoryStore, kardex, now });
   const admin = createAdminRoutes({
     users,
     products,
@@ -304,13 +308,14 @@ export async function startAdmin({
     recipes,
     suppliers,
     kardex,
+    counts,
     timeZone: 'America/Mexico_City',
     hashParams: TEST_HASH_PARAMS,
     now,
     logger,
   });
   const { url } = await listenLocal(createApiApp({ store, pages, admin, logger }));
-  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
+  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
 }
 
 export interface Session {

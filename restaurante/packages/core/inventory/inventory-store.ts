@@ -1,4 +1,5 @@
 import type { InventoryCategory } from './category-schema.ts';
+import type { CountLine, InventoryCount, NewInventoryCount } from './count-schema.ts';
 import type { InventoryItem, ItemType } from './item-schema.ts';
 import type { KardexDocument, KardexMovement, NewKardexDocument, NewKardexMovement, StockRow } from './kardex-schema.ts';
 import type { NewRecipeVersion, RecipeUsage, RecipeVersion } from './recipe-schema.ts';
@@ -157,6 +158,17 @@ export interface InventoryStoreReader {
   movementsAfter(itemId: number, seq: number, limit: number): Promise<KardexMovement[]>;
   /** `inventory:verify`: número de documentos. */
   countDocuments(): Promise<number>;
+
+  // --- Conteos físicos (REQ-F-052, RF-T4-4) ---
+  getCount(id: number): Promise<InventoryCount | null>;
+  /** El conteo abierto, o null (como mucho hay uno). */
+  openCount(): Promise<InventoryCount | null>;
+  /** Conteo que generó ese documento Conteo, o null. */
+  countByDocumentId(documentId: number): Promise<InventoryCount | null>;
+  /** Página de conteos, del más reciente al más antiguo, y el total. */
+  listCounts(page: number, pageSize: number): Promise<{ counts: InventoryCount[]; total: number }>;
+  /** Líneas capturadas del conteo (sin orden garantizado; core las ordena). */
+  countLines(countId: number): Promise<CountLine[]>;
 }
 
 export interface InventoryStoreTx extends InventoryStoreReader {
@@ -203,6 +215,14 @@ export interface InventoryStoreTx extends InventoryStoreReader {
   insertDocument(document: NewKardexDocument, movements: readonly NewKardexMovement[]): Promise<KardexDocument>;
   /** Guarda la existencia de esos artículos (la proyección del Kardex). */
   saveStock(rows: readonly StockRow[]): Promise<void>;
+  /** Bloquea el conteo hasta el fin de la transacción (antes que las existencias). false si no existe. */
+  lockCount(id: number): Promise<boolean>;
+  /** Inserta un conteo abierto. Si ya hay uno abierto (clave única `open_slot`), lanza CountAlreadyOpenError. */
+  insertCount(count: NewInventoryCount): Promise<InventoryCount>;
+  /** Reemplaza la cabecera del conteo (estado, cierre, documento y versión). Solo abierto: `open_slot` = 1. */
+  updateCount(count: InventoryCount): Promise<void>;
+  /** Crea o reemplaza esas líneas y borra las de `removedItemIds` (solo con el conteo abierto y bloqueado). */
+  saveCountLines(countId: number, lines: readonly CountLine[], removedItemIds: readonly number[]): Promise<void>;
 }
 
 export interface InventoryStore {

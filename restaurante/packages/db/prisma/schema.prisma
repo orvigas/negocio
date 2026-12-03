@@ -405,16 +405,17 @@ enum InventoryUnit {
 
 /// Categoría administrable del catálogo (RF-6). No se borra: se inactiva.
 model InventoryCategory {
-  id            Int             @id @default(autoincrement())
-  name          String          @db.VarChar(60)
+  id            Int              @id @default(autoincrement())
+  name          String           @db.VarChar(60)
   /// Nombre normalizado (NFC y minúsculas). Hasta 120: toLowerCase() puede alargar el texto.
-  nameKey       String          @map("name_key") @db.VarChar(120)
+  nameKey       String           @map("name_key") @db.VarChar(120)
   /// = nameKey si está activa; null si no. Único: nombre único entre las activas.
-  activeNameKey String?         @unique @map("active_name_key") @db.VarChar(120)
-  active        Boolean         @default(true)
-  createdAt     DateTime        @map("created_at")
-  updatedAt     DateTime        @map("updated_at")
+  activeNameKey String?          @unique @map("active_name_key") @db.VarChar(120)
+  active        Boolean          @default(true)
+  createdAt     DateTime         @map("created_at")
+  updatedAt     DateTime         @map("updated_at")
   items         InventoryItem[]
+  counts        InventoryCount[]
 
   @@map("inventory_category")
 }
@@ -463,6 +464,7 @@ model InventoryItem {
   stock          InventoryStock?
   movements      InventoryMovement[]
   productions    InventoryProduction[]
+  countLines     InventoryCountLine[]
 
   @@index([active, type])
   @@index([categoryId, active])
@@ -639,42 +641,43 @@ model InventoryStock {
 
 /// Documento del Kardex (cabecera, RN-T3-2): saldo inicial, compra, devolución, ajuste o reversión.
 model InventoryDocument {
-  id                 Int                 @id @default(autoincrement())
+  id                 Int                  @id @default(autoincrement())
   /// Tipo de la lista cerrada de core (DT-T3-1).
-  type               String              @db.VarChar(24)
+  type               String               @db.VarChar(24)
   /// Fecha del hecho en BUSINESS_TIMEZONE (RN-T3-3): informativa.
-  occurredOn         DateTime            @map("occurred_on") @db.Date
-  recordedAt         DateTime            @map("recorded_at")
-  supplierId         Int?                @map("supplier_id")
+  occurredOn         DateTime             @map("occurred_on") @db.Date
+  recordedAt         DateTime             @map("recorded_at")
+  supplierId         Int?                 @map("supplier_id")
   /// Folio de la factura o nota.
-  reference          String?             @db.VarChar(40)
+  reference          String?              @db.VarChar(40)
   /// Compras: criterio del costo (PV-6, PV-T3-11), de la lista de core.
-  costBasis          String?             @map("cost_basis") @db.VarChar(16)
+  costBasis          String?              @map("cost_basis") @db.VarChar(16)
   /// Ajustes: motivo de la lista cerrada de core (DT-15).
-  reason             String?             @db.VarChar(32)
+  reason             String?              @db.VarChar(32)
   /// Nota; en una reversión, el motivo obligatorio (PV-T3-8).
-  note               String?             @db.VarChar(400)
-  totalCost          Decimal             @map("total_cost") @db.Decimal(19, 4)
+  note               String?              @db.VarChar(400)
+  totalCost          Decimal              @map("total_cost") @db.Decimal(19, 4)
   /// Documento que revierte (único: una reversión por documento).
-  reversesDocumentId Int?                @unique @map("reverses_document_id")
+  reversesDocumentId Int?                 @unique @map("reverses_document_id")
   /// Devolución: la compra de la que sale (RF-6).
-  sourceDocumentId   Int?                @map("source_document_id")
+  sourceDocumentId   Int?                 @map("source_document_id")
   /// `<actorId>:<tipo>:<requestId>` (DT-14).
-  idempotencyKey     String?             @unique @map("idempotency_key") @db.VarChar(120)
+  idempotencyKey     String?              @unique @map("idempotency_key") @db.VarChar(120)
   /// sha256 del cuerpo canónico: distingue un reenvío de otra petición con la misma clave.
-  requestHash        String?             @map("request_hash") @db.Char(64)
-  actorId            Int?                @map("actor_id")
-  actorName          String              @map("actor_name") @db.VarChar(60)
+  requestHash        String?              @map("request_hash") @db.Char(64)
+  actorId            Int?                 @map("actor_id")
+  actorName          String               @map("actor_name") @db.VarChar(60)
   /// Producción (REQ-F-052, RN-T4-2): algún ingrediente no tenía costo; la entrada lleva solo el de los conocidos.
-  costIncomplete     Boolean             @default(false) @map("cost_incomplete")
-  supplier           InventorySupplier?  @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  reverses           InventoryDocument?  @relation("reversal", fields: [reversesDocumentId], references: [id], onDelete: Restrict)
-  reversedBy         InventoryDocument?  @relation("reversal")
-  source             InventoryDocument?  @relation("returns", fields: [sourceDocumentId], references: [id], onDelete: Restrict)
-  returns            InventoryDocument[] @relation("returns")
-  actor              User?               @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  costIncomplete     Boolean              @default(false) @map("cost_incomplete")
+  supplier           InventorySupplier?   @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  reverses           InventoryDocument?   @relation("reversal", fields: [reversesDocumentId], references: [id], onDelete: Restrict)
+  reversedBy         InventoryDocument?   @relation("reversal")
+  source             InventoryDocument?   @relation("returns", fields: [sourceDocumentId], references: [id], onDelete: Restrict)
+  returns            InventoryDocument[]  @relation("returns")
+  actor              User?                @relation(fields: [actorId], references: [id], onDelete: Restrict)
   movements          InventoryMovement[]
   production         InventoryProduction?
+  count              InventoryCount?
 
   @@index([type, id])
   @@index([supplierId, id])
@@ -707,7 +710,7 @@ model InventoryProduction {
 model InventoryMovement {
   id               Int                 @id @default(autoincrement())
   documentId       Int                 @map("document_id")
-  /// 1..50 dentro del documento.
+  /// 1..50 dentro del documento (hasta 500 en un Conteo, REQ-F-052 DT-T4-1).
   line             Int
   itemId           Int                 @map("item_id")
   /// 1, 2, 3… por artículo, sin huecos.
@@ -741,4 +744,55 @@ model InventoryMovement {
   @@unique([documentId, line])
   @@index([sourceMovementId])
   @@map("inventory_movement")
+}
+
+/// Conteo físico (REQ-F-052, RF-T4-4 y RN-T4-4). `open_slot` vale 1 mientras está abierto y NULL después: su
+/// clave única garantiza en la base que solo haya un conteo abierto (PV-T4-4).
+model InventoryCount {
+  id           Int                  @id @default(autoincrement())
+  /// Estado de la lista cerrada de core: abierto, aplicado o cancelado.
+  status       String               @db.VarChar(16)
+  openSlot     Int?                 @unique @map("open_slot") @db.TinyInt
+  /// null: todo el inventario.
+  categoryId   Int?                 @map("category_id")
+  openedAt     DateTime             @map("opened_at")
+  openedById   Int?                 @map("opened_by_id")
+  openedByName String               @map("opened_by_name") @db.VarChar(60)
+  closedAt     DateTime?            @map("closed_at")
+  closedById   Int?                 @map("closed_by_id")
+  closedByName String?              @map("closed_by_name") @db.VarChar(60)
+  /// Documento Conteo generado al aplicar (null sin diferencias o sin aplicar).
+  documentId   Int?                 @unique @map("document_id")
+  version      Int                  @default(1)
+  category     InventoryCategory?   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  document     InventoryDocument?   @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  lines        InventoryCountLine[]
+
+  @@index([categoryId])
+  @@map("inventory_count")
+}
+
+/// Línea capturada de un conteo (REQ-F-052, RN-T4-4): lo contado y la existencia teórica al capturar.
+model InventoryCountLine {
+  countId             Int            @map("count_id")
+  itemId              Int            @map("item_id")
+  /// En la unidad base del artículo.
+  countedQuantity     Decimal        @map("counted_quantity") @db.Decimal(13, 3)
+  /// Cantidad y unidad tal como se capturaron.
+  enteredQuantity     Decimal        @map("entered_quantity") @db.Decimal(13, 3)
+  enteredUnit         String         @map("entered_unit") @db.VarChar(30)
+  /// Existencia del artículo al capturar (el conteo no es ciego), con signo.
+  theoreticalQuantity Decimal        @map("theoretical_quantity") @db.Decimal(13, 3)
+  /// Motivo de la diferencia (lista cerrada de core), guardado al aplicar.
+  reason              String?        @db.VarChar(32)
+  note                String?        @db.VarChar(400)
+  capturedAt          DateTime       @map("captured_at")
+  capturedById        Int?           @map("captured_by_id")
+  capturedByName      String         @map("captured_by_name") @db.VarChar(60)
+  count               InventoryCount @relation(fields: [countId], references: [id], onDelete: Restrict)
+  item                InventoryItem  @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@id([countId, itemId])
+  @@index([itemId])
+  @@map("inventory_count_line")
 }

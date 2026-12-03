@@ -61,6 +61,24 @@ import {
   type InventoryItemUpdateRequest,
 } from './inventory.ts';
 import {
+  inventoryCountApplyResponseSchema,
+  inventoryCountCaptureResponseSchema,
+  inventoryCountDetailResponseSchema,
+  inventoryCountListResponseSchema,
+  inventoryCountPaths,
+  inventoryCountResponseSchema,
+  inventoryCountSheetResponseSchema,
+  type InventoryCountApplyRequest,
+  type InventoryCountApplyResponse,
+  type InventoryCountCaptureRequest,
+  type InventoryCountCaptureResponse,
+  type InventoryCountDetailResponse,
+  type InventoryCountListResponse,
+  type InventoryCountOpenRequest,
+  type InventoryCountResponse,
+  type InventoryCountSheetResponse,
+} from './inventory-counts.ts';
+import {
   inventoryRecipePaths,
   recipeCloseResponseSchema,
   recipeDetailKitchenResponseSchema,
@@ -198,6 +216,8 @@ const apiErrorBodySchema = z.object({
       missing: z.array(z.string()).optional(),
       /** 409 `RECIPE_VERSION_CHANGED` (REQ-F-052): la versión vigente. */
       currentVersionId: z.number().optional(),
+      /** 409 `COUNT_ALREADY_OPEN` (REQ-F-052, RN-T4-4): el conteo abierto (null si no se pudo leer). */
+      countId: z.number().nullable().optional(),
     })
     // `current` cambia de forma según el código: el de un artículo o producto (versión) o el de una receta.
     .transform(({ current, ...rest }) => {
@@ -320,6 +340,16 @@ export interface AdminApiClient {
   listReorder(auth: AdminCredentials, page?: string): Promise<AdminApiResult<ReorderResponse>>;
   reorderSummary(auth: AdminCredentials): Promise<AdminApiResult<ReorderSummaryResponse>>;
   getItemKardex(auth: AdminCredentials, itemId: number, page?: string): Promise<AdminApiResult<ItemKardexResponse>>;
+  /** Conteos físicos (REQ-F-052, RF-T4-4): solo administradores y gerentes. */
+  listInventoryCounts(auth: AdminCredentials, page?: string): Promise<AdminApiResult<InventoryCountListResponse>>;
+  /** 201 abierto ahora o 200 si es el reenvío idempotente de la misma apertura (misma `Idempotency-Key`). */
+  openInventoryCount(auth: AdminCredentials, input: InventoryCountOpenRequest, idempotencyKey?: string): Promise<AdminApiResult<InventoryCountResponse>>;
+  getInventoryCount(auth: AdminCredentials, id: number): Promise<AdminApiResult<InventoryCountDetailResponse>>;
+  inventoryCountSheet(auth: AdminCredentials, id: number, page?: string): Promise<AdminApiResult<InventoryCountSheetResponse>>;
+  captureInventoryCount(auth: AdminCredentials, id: number, input: InventoryCountCaptureRequest): Promise<AdminApiResult<InventoryCountCaptureResponse>>;
+  /** 201 aplicado ahora o 200 si ya estaba aplicado (`replayed: true`). */
+  applyInventoryCount(auth: AdminCredentials, id: number, input: InventoryCountApplyRequest): Promise<AdminApiResult<InventoryCountApplyResponse>>;
+  cancelInventoryCount(auth: AdminCredentials, id: number): Promise<AdminApiResult<InventoryCountResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -516,5 +546,13 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     listReorder: (auth, page) => request('GET', `${inventoryKardexPaths.reorder}${spanishQuery([['pagina', page]])}`, { auth, schema: reorderResponseSchema }),
     reorderSummary: (auth) => request('GET', inventoryKardexPaths.reorderSummary, { auth, schema: reorderSummaryResponseSchema }),
     getItemKardex: (auth, itemId, page) => request('GET', `${inventoryKardexPaths.itemKardex(itemId)}${spanishQuery([['pagina', page]])}`, { auth, schema: itemKardexResponseSchema }),
+    listInventoryCounts: (auth, page) => request('GET', `${inventoryCountPaths.counts}${spanishQuery([['pagina', page]])}`, { auth, schema: inventoryCountListResponseSchema }),
+    openInventoryCount: (auth, input, idempotencyKey) =>
+      request('POST', inventoryCountPaths.counts, { auth, body: input, headers: idempotencyKey ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {}, schema: inventoryCountResponseSchema, expect: [200, 201] }),
+    getInventoryCount: (auth, id) => request('GET', inventoryCountPaths.count(id), { auth, schema: inventoryCountDetailResponseSchema }),
+    inventoryCountSheet: (auth, id, page) => request('GET', `${inventoryCountPaths.capture(id)}${spanishQuery([['pagina', page]])}`, { auth, schema: inventoryCountSheetResponseSchema }),
+    captureInventoryCount: (auth, id, input) => request('POST', inventoryCountPaths.capture(id), { auth, body: input, schema: inventoryCountCaptureResponseSchema }),
+    applyInventoryCount: (auth, id, input) => request('POST', inventoryCountPaths.apply(id), { auth, body: input, schema: inventoryCountApplyResponseSchema, expect: [200, 201] }),
+    cancelInventoryCount: (auth, id) => request('POST', inventoryCountPaths.cancel(id), { auth, body: {}, schema: inventoryCountResponseSchema }),
   });
 }

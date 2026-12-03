@@ -449,6 +449,7 @@ export function createInventoryKardexRoutes({ access, kardex, timeZone, logger }
           lines: detail.lines.map((line) => ({ ...movementDto(line), itemName: line.itemName, baseUnit: line.baseUnit as InventoryItem['baseUnit'], returnable: line.returnable === null ? null : quantity(line.returnable) })),
           returns: detail.returns.map((document) => documentDto(document, supplierRef(detail.supplier))),
           production: productionDto(detail),
+          countId: detail.countId,
         });
       });
     },

@@ -224,6 +224,8 @@ export const kardexDocumentDetailResponseSchema = z.object({
   returns: z.array(kardexDocumentSchema),
   /** Solo en un documento Producción (REQ-F-052). */
   production: productionDetailSchema.nullable(),
+  /** Solo en un documento Conteo (REQ-F-052): el conteo que lo generó, con los motivos de cada diferencia. */
+  countId: id.nullable().optional(),
 });
 export type KardexDocumentDetailResponse = z.infer<typeof kardexDocumentDetailResponseSchema>;
 

@@ -15,6 +15,7 @@ import { createAccountController } from './controllers/account.ts';
 import { createAdminController } from './controllers/admin.ts';
 import { createBotController } from './controllers/bot.ts';
 import { createDocumentController } from './controllers/inventory-documents.ts';
+import { createCountController } from './controllers/inventory-counts.ts';
 import { createProductionController } from './controllers/inventory-production.ts';
 import { createKardexController } from './controllers/inventory-kardex.ts';
 import { createRecipeController } from './controllers/inventory-recipes.ts';
@@ -73,7 +74,7 @@ export function createInventoryApp({
 
   const views = createViews(createRenderer({ viewsDir }));
   const deps = { config, api, views, logger };
-  const router = createRouter({ admin: createAdminController(deps), users: createUsersController(deps), account: createAccountController(deps), bot: createBotController(deps), page: createPageController(deps), quote: createQuoteController(deps), inventory: createInventoryController(deps), recipes: createRecipeController(deps), kardex: createKardexController(deps), documents: createDocumentController(deps), production: createProductionController(deps) });
+  const router = createRouter({ admin: createAdminController(deps), users: createUsersController(deps), account: createAccountController(deps), bot: createBotController(deps), page: createPageController(deps), quote: createQuoteController(deps), inventory: createInventoryController(deps), recipes: createRecipeController(deps), kardex: createKardexController(deps), documents: createDocumentController(deps), production: createProductionController(deps), counts: createCountController(deps) });
 
   app.use(createRequestLogger(logger));
   app.use(createSecurityHeaders({ isProduction: config.isProduction, logger }));

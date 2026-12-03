@@ -1746,7 +1746,10 @@ cambiar.
   `inventario_catalogo` y `rol_gerente`). Desde REQ-F-052, el valor `cocina` en `user.role` y las
   columnas `min_quantity` y `reorder_point` de `inventory_item` (migraciones `rol_cocina` e
   `inventario_reorden`), y la tabla `inventory_production` (lotes) con la columna
-  `cost_incomplete` de `inventory_document` (migración `inventario_produccion`). Desde REQ-F-050, `inventory_recipe_version`,
+  `cost_incomplete` de `inventory_document` (migración `inventario_produccion`), y las tablas
+  `inventory_count` (conteos físicos; un solo abierto por la clave única de `open_slot`) e
+  `inventory_count_line` (lo contado y la existencia teórica al capturar; migración
+  `inventario_conteos`). Desde REQ-F-050, `inventory_recipe_version`,
   `inventory_recipe_line` e `inventory_lock`, la unidad `hr` al final del ENUM de
   `inventory_item.base_unit` y las columnas `reference_cost` e `inventoriable` (migración
   `inventario_recetas`). Desde REQ-F-051, las del Kardex: `inventory_supplier` (proveedores; se

@@ -7,7 +7,8 @@ import { INVENTORY_HISTORY_ACTIONS, INVENTORY_ITEM_KINDS, INVENTORY_ITEM_TYPES, 
  * Contrato del Kardex y de los proveedores del inventario (REQ-F-051, T3) en `/api/v1/admin/inventario`:
  * proveedores, documentos (saldo inicial, compra, ajuste, devolución a proveedor y reversión), detalle
  * y lista de documentos, existencias valorizadas y Kardex del artículo. Solo administradores y
- * gerentes (403 `FORBIDDEN_ROLE` al resto); las escrituras llevan el token CSRF.
+ * gerentes (403 `FORBIDDEN_ROLE` al resto); las escrituras llevan el token CSRF. Desde REQ-F-052, Cocina
+ * consulta Existencias (sin costos: `stockKitchenResponseSchema`) y la lista Por reordenar.
  *
  * - Las reglas viven en core (`packages/core/inventory`). Un 422 `VALIDATION_FAILED` trae `fields` por
  *   campo y línea (`occurredOn`, `supplierId`, `reason`, `note`, `lines`, `lines.N.item`,
@@ -47,8 +48,11 @@ export const INVENTORY_MOVEMENT_TYPES = Object.freeze([
 ] as const);
 export type InventoryMovementType = (typeof INVENTORY_MOVEMENT_TYPES)[number];
 
-/** Filtro `estado` de Existencias (query). */
-export const INVENTORY_STOCK_STATUSES = Object.freeze(['todos', 'negativos', 'sin_costo'] as const);
+/** Filtro `estado` de Existencias (query). `critico` y `por_reordenar`: REQ-F-052 (RF-T4-6). */
+export const INVENTORY_STOCK_STATUSES = Object.freeze(['todos', 'negativos', 'sin_costo', 'critico', 'por_reordenar'] as const);
+/** Estado de reposición (REQ-F-052, RN-T4-6), calculado al consultar. */
+export const INVENTORY_REORDER_STATUSES = Object.freeze(['critico', 'por_reordenar'] as const);
+export type InventoryReorderStatus = (typeof INVENTORY_REORDER_STATUSES)[number];
 export type InventoryStockStatus = (typeof INVENTORY_STOCK_STATUSES)[number];
 /** Tipos que llevan existencias (filtro `tipo` de Existencias; RN-T3-1). */
 export const INVENTORY_STOCK_ITEM_TYPES = Object.freeze(['insumo', 'intermedio', 'reventa'] as const);
@@ -71,6 +75,8 @@ export const inventoryKardexPaths = Object.freeze({
   returns: (purchaseId: number) => `${INVENTORY_PREFIX}/documentos/${purchaseId}/devoluciones`,
   reversal: (id: number) => `${INVENTORY_PREFIX}/documentos/${id}/reversion`,
   stock: `${INVENTORY_PREFIX}/existencias`,
+  reorder: `${INVENTORY_PREFIX}/reorden`,
+  reorderSummary: `${INVENTORY_PREFIX}/reorden/resumen`,
   itemKardex: (itemId: number) => `${INVENTORY_PREFIX}/articulos/${itemId}/kardex`,
 });
 
@@ -235,24 +241,67 @@ export interface KardexDocumentFilter {
 
 const stockItemSchema = z.object({ id, name: z.string(), kind: z.enum(INVENTORY_ITEM_KINDS), type: z.enum(INVENTORY_ITEM_TYPES), baseUnit: z.enum(INVENTORY_UNITS).nullable(), active: z.boolean() });
 
+const thresholdText = z.string().regex(/^\d+\.\d{3}$/);
+const reorderStatusSchema = z.enum(INVENTORY_REORDER_STATUSES).nullable();
+
+const stockEntrySchema = z.object({
+  item: stockItemSchema,
+  categoryName: z.string(),
+  quantity: quantityText,
+  avgCost: costText.nullable(),
+  lastCost: costText.nullable(),
+  /** existencia × CPP con 2 decimales; null sin costo. */
+  value: valueText.nullable(),
+  negative: z.boolean(),
+  noCost: z.boolean(),
+  /** Estado de reposición (REQ-F-052); null: ninguno. */
+  reorderStatus: reorderStatusSchema,
+  /** Umbrales del artículo (REQ-F-052); null: sin umbral. */
+  minQuantity: thresholdText.nullable(),
+  reorderPoint: thresholdText.nullable(),
+});
+
 export const stockResponseSchema = z.object({
-  entries: z.array(
-    z.object({
-      item: stockItemSchema,
-      categoryName: z.string(),
-      quantity: quantityText,
-      avgCost: costText.nullable(),
-      lastCost: costText.nullable(),
-      /** existencia × CPP con 2 decimales; null sin costo. */
-      value: valueText.nullable(),
-      negative: z.boolean(),
-      noCost: z.boolean(),
-    }),
-  ),
+  entries: z.array(stockEntrySchema),
   totals: z.object({ positiveValue: valueText, negativeValue: valueText, noCostCount: z.number().int().nonnegative() }),
   page,
 });
 export type StockResponse = z.infer<typeof stockResponseSchema>;
+export type StockEntry = z.infer<typeof stockEntrySchema>;
+
+/**
+ * Existencias para Cocina (REQ-F-052, RN-T4-8 y CA-19): sin costo, CPP, valor ni totales. Estricto: si la
+ * API dejara pasar un campo de costo, la respuesta no valida (la API responde 500 en lugar de entregarlo).
+ */
+export const stockKitchenResponseSchema = z.strictObject({
+  costsVisible: z.literal(false),
+  entries: z.array(stockEntrySchema.omit({ avgCost: true, lastCost: true, value: true, noCost: true }).strict()),
+  page,
+});
+export type StockKitchenResponse = z.infer<typeof stockKitchenResponseSchema>;
+export type StockKitchenEntry = StockKitchenResponse['entries'][number];
+
+/** Lista Por reordenar (REQ-F-052, RF-T4-6): Críticos primero, cada grupo por déficit. Sin costos (también Cocina). */
+export const reorderResponseSchema = z.strictObject({
+  entries: z.array(
+    z.strictObject({
+      item: stockItemSchema,
+      categoryName: z.string(),
+      quantity: quantityText,
+      status: z.enum(INVENTORY_REORDER_STATUSES),
+      minQuantity: thresholdText.nullable(),
+      reorderPoint: thresholdText.nullable(),
+      /** Lo que falta para llegar al punto de reorden (o al mínimo), en la unidad base. */
+      deficit: quantityText,
+    }),
+  ),
+  page,
+});
+export type ReorderResponse = z.infer<typeof reorderResponseSchema>;
+
+/** Aviso de la cabecera del inventario (REQ-F-052, RF-T4-6). */
+export const reorderSummaryResponseSchema = z.strictObject({ critical: z.number().int().nonnegative(), reorder: z.number().int().nonnegative() });
+export type ReorderSummaryResponse = z.infer<typeof reorderSummaryResponseSchema>;
 
 /** Query de Existencias (`q`, `categoria`, `tipo`, `estado`, `pagina`). */
 export interface StockFilter {

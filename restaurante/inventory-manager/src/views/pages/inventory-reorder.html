@@ -1,0 +1,16 @@
+<div class="inventory-page__head flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p class="font-label text-xs font-bold tracking-widest text-masa uppercase">Inventario</p>
+          <h1 class="font-headline text-3xl font-black tracking-tight uppercase">{{ title }}</h1>
+          <p class="mt-2 max-w-3xl text-masa">{{ intro }}</p>
+        </div>
+        <ul class="inventory-page__actions flex flex-wrap gap-2">{{{ actions }}}
+        </ul>
+      </div>
+      {{{ notices }}}
+      <section class="inventory-list mt-6" aria-labelledby="inventory-list-title">
+        <h2 id="inventory-list-title" class="font-headline text-xl font-extrabold tracking-tight uppercase">Artículos por reponer</h2>
+        <p class="inventory-list__summary mt-1 text-sm text-masa">{{ summary }}</p>
+        {{{ results }}}
+        {{{ pagination }}}
+      </section>

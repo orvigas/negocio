@@ -1,9 +1,9 @@
-import { INVENTORY_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
+import { INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import { BOT_PATH, createBotViews } from './bot.ts';
 import { createDocumentViews } from './inventory-documents.ts';
-import { DOCUMENTS_PATH, STOCK_PATH, SUPPLIERS_PATH, createKardexViews } from './inventory-kardex.ts';
+import { DOCUMENTS_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH, createKardexViews } from './inventory-kardex.ts';
 import { RECIPES_PATH, createRecipeViews } from './inventory-recipes.ts';
 import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.ts';
 import { createPageViews, pagePath } from './page.ts';
@@ -42,6 +42,11 @@ const TONE_CLASSES: Readonly<Record<Tone, string>> = Object.freeze({
 export interface PageContext {
   user: AdminUser;
   csrfToken: string;
+  /**
+   * Aviso de reposición de la cabecera del inventario (REQ-F-052, RF-T4-6): cuántos artículos están en
+   * Crítico y cuántos Por reordenar. Ausente si no se pidió o la API no respondió (la página sale sin él).
+   */
+  reorderAlert?: { critical: number; reorder: number };
 }
 
 export interface NoticeOptions {
@@ -69,10 +74,14 @@ export type HeaderSection =
   | 'inventory-categories'
   | 'inventory-recipes'
   | 'inventory-stock'
+  | 'inventory-reorder'
   | 'inventory-documents'
   | 'inventory-suppliers';
 
 const isInventorySection = (section: HeaderSection | undefined): boolean => section !== undefined && section.startsWith('inventory');
+
+/** Inicio del inventario según el rol (REQ-F-052): Cocina no ve Artículos y empieza en Existencias. */
+export const inventoryHome = (role: AdminUser['role']): string => (INVENTORY_MANAGER_ROLES.includes(role) ? ITEMS_PATH : STOCK_PATH);
 
 export interface PageOptions {
   title: string;
@@ -117,13 +126,14 @@ export function createViews(renderer: Renderer) {
       userName: context.user.name,
       csrfToken: context.csrfToken,
       accountCurrent: ariaCurrent(section === 'account'),
-      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? inventoryNav(section) : join([]),
+      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? join([inventoryNav(section, context), reorderAlert(context)]) : join([]),
       links: join([
         ...context.user.businesses.map((business) =>
           render('partials/nav-link', { href: productsPath(business), label: BUSINESS_NAMES[business], current: ariaCurrent(business === current) }),
         ),
-        // "Inventario" para administradores y gerentes (REQ-F-049, RF-9); la API sigue siendo la autoridad.
-        ...(INVENTORY_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: ITEMS_PATH, label: 'Inventario', current: ariaCurrent(isInventorySection(section)) })] : []),
+        // "Inventario" para administradores, gerentes (REQ-F-049, RF-9) y cocina (REQ-F-052: empieza en
+        // Existencias); la API sigue siendo la autoridad.
+        ...(INVENTORY_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: inventoryHome(context.user.role), label: 'Inventario', current: ariaCurrent(isInventorySection(section)) })] : []),
         // "Usuarios" y "Bot" solo para administradores (REQ-F-040 y REQ-F-043, RF-1).
         ...(context.user.role === 'admin'
           ? [
@@ -151,20 +161,33 @@ export function createViews(renderer: Renderer) {
     });
   }
 
-  /** Secciones del inventario (REQ-F-049): artículos, categorías, recetas (REQ-F-050), existencias, documentos y proveedores (REQ-F-051). */
-  function inventoryNav(section: HeaderSection | undefined): SafeHtml {
+  /**
+   * Secciones del inventario (REQ-F-049): artículos, categorías, recetas (REQ-F-050), existencias, documentos y
+   * proveedores (REQ-F-051), y Por reordenar (REQ-F-052). Cocina (REQ-F-052, DT-T4-2) solo ve Existencias,
+   * Por reordenar y Recetas.
+   */
+  function inventoryNav(section: HeaderSection | undefined, context: PageContext): SafeHtml {
     const link = (href: string, label: string, active: boolean) => render('partials/subnav-link', { href, label, current: active ? render('partials/aria-current', { value: 'true' }) : join([]) });
+    const manager = INVENTORY_MANAGER_ROLES.includes(context.user.role);
     return render('partials/business-nav', {
       businessName: 'Inventario',
       links: join([
-        link(ITEMS_PATH, 'Artículos', section === 'inventory'),
-        link(CATEGORIES_PATH, 'Categorías', section === 'inventory-categories'),
+        ...(manager ? [link(ITEMS_PATH, 'Artículos', section === 'inventory'), link(CATEGORIES_PATH, 'Categorías', section === 'inventory-categories')] : []),
         link(RECIPES_PATH, 'Recetas', section === 'inventory-recipes'),
         link(STOCK_PATH, 'Existencias', section === 'inventory-stock'),
-        link(DOCUMENTS_PATH, 'Documentos', section === 'inventory-documents'),
-        link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers'),
+        link(REORDER_PATH, 'Por reordenar', section === 'inventory-reorder'),
+        ...(manager ? [link(DOCUMENTS_PATH, 'Documentos', section === 'inventory-documents'), link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers')] : []),
       ]),
     });
+  }
+
+  /** Aviso de reposición (REQ-F-052, RF-T4-6 y CA-11): solo si hay artículos en Crítico o Por reordenar. */
+  function reorderAlert(context: PageContext): SafeHtml {
+    const alert = context.reorderAlert;
+    if (!alert || (alert.critical === 0 && alert.reorder === 0)) return join([]);
+    const critical = alert.critical === 1 ? '1 artículo en Crítico' : `${alert.critical} artículos en Crítico`;
+    const reorder = alert.reorder === 1 ? '1 por reordenar' : `${alert.reorder} por reordenar`;
+    return render('partials/reorder-alert', { href: REORDER_PATH, text: `Reposición: ${critical} y ${reorder}. Ver la lista Por reordenar.` });
   }
 
   /**

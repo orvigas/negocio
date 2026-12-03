@@ -18,6 +18,8 @@ export const ANA: DoubleUser = { username: 'ana', password: 'clave-de-ana-123', 
 export const ELI: DoubleUser = { username: 'eli', password: 'clave-de-eli-123', user: { id: 2, name: 'Eli Molotes', role: 'editor', businesses: ['molotes'] } };
 /** Gerente (REQ-F-049): sin negocios; solo el inventario. */
 export const GEMA: DoubleUser = { username: 'gema', password: 'clave-de-gema-123', user: { id: 3, name: 'Gema Gerente', role: 'gerente', businesses: [] } };
+/** Cocina/Producción (REQ-F-052): sin negocios; existencias, Por reordenar y recetas, sin costos. */
+export const CORA: DoubleUser = { username: 'cora', password: 'clave-de-cora-123', user: { id: 4, name: 'Cora Cocina', role: 'cocina', businesses: [] } };
 
 export interface Harness {
   url: string;

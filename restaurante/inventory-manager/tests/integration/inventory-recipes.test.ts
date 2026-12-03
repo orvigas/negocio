@@ -15,7 +15,7 @@ const AT = '2026-11-19T10:00:00-06:00';
 let next = 100;
 
 function addItem(h: Harness, name: string, type: InventoryItem['type'], extra: Partial<InventoryItem> = {}): InventoryItem {
-  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, ...extra };
+  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, ...extra };
   h.api.inventory.items.push(item);
   return item;
 }
@@ -78,7 +78,7 @@ describe('editor sin JavaScript (RF-3, RF-13)', () => {
     const detail = text(await (await browser.get(`${recipeOf(salsa.id)}?ok=saved`)).text());
     expect(detail).toContain('Versión nueva guardada: ya es la vigente.');
     expect(detail).toContain('Versión 1 vigente');
-    expect(detail).toContain('$50.00 / kg');
+    expect(detail).toContain('$50.0000 / kg');
     expect(detail).toContain('Referencia');
   });
 
@@ -196,7 +196,7 @@ describe('receta, conflicto y API caída (RF-2, RF-6, RF-9, CA-6 y CA-7)', () =>
     const list = text(await (await browser.get('/inventario/recetas')).text());
     expect(list).toContain('Recetas vigentes con su costo teórico por unidad');
     expect(list).toContain('Sin costo (falta 1)');
-    expect(list).toContain('$25.00 / kg');
+    expect(list).toContain('$25.0000 / kg');
     expect(text(await (await browser.get('/inventario/recetas?q=nada')).text())).toContain('No hay recetas vigentes que coincidan con los filtros.');
   });
 

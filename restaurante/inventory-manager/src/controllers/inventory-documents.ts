@@ -94,7 +94,7 @@ type Item = KardexOptionsResponse['items'][number];
 export function createDocumentController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): DocumentController {
   const kit = createControllerKit({ config, api, views, logger });
   const { send, seeOther, failureReason, isUnavailable, readClosedForm, fieldErrors, idOf, credentials } = kit;
-  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, kit, views });
+  const { notFound, inventorySession, apiFailure } = createInventoryAccess({ config, api, kit, views });
   const warning = (title: string, paragraphs: string[] = ['No se guardó nada. Lo que escribiste sigue en el formulario.']) => views.notice({ tone: 'warning', urgent: true, title, paragraphs });
 
   async function options(auth: Session): Promise<KardexOptionsResponse | null> {

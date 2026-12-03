@@ -93,6 +93,9 @@ export function createAdminRouter({
   router.post('/inventario/proveedores/:id/reactivar', suppliers.reactivate);
   router.get('/inventario/kardex/opciones', kardex.options);
   router.get('/inventario/existencias', kardex.stock);
+  // REQ-F-052: lista Por reordenar y resumen del aviso de la cabecera (también Cocina, sin costos).
+  router.get('/inventario/reorden', kardex.reorder);
+  router.get('/inventario/reorden/resumen', kardex.reorderSummary);
   router.get('/inventario/documentos', kardex.listDocuments);
   router.post('/inventario/documentos/saldo-inicial', kardex.initialBalance);
   router.post('/inventario/documentos/compras', kardex.purchase);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DoubleUser } from '../support/api-double.ts';
-import { ANA, ELI, GEMA, dom, formFields, startInventory, type Browser, type Harness } from '../support/browser.ts';
+import { ANA, CORA, ELI, GEMA, dom, formFields, startInventory, type Browser, type Harness } from '../support/browser.ts';
 
 /**
  * Pantallas del inventario (REQ-F-049, T1: RF-1 a RF-9 y RF-11; CA-1, CA-4, CA-7 a CA-11 y CA-13)
@@ -72,8 +72,54 @@ describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
     const list = await (await browser.get('/inventario/articulos')).text();
     expect(navLabels(list)).toEqual(['Inventario']);
     expect(dom(list).querySelector('.admin-header__nav a[aria-current="page"]')?.textContent).toBe('Inventario');
-    expect([...dom(list).querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Artículos', 'Categorías', 'Recetas', 'Existencias', 'Documentos', 'Proveedores']);
+    expect([...dom(list).querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Artículos', 'Categorías', 'Recetas', 'Existencias', 'Por reordenar', 'Documentos', 'Proveedores']);
     for (const path of ['/usuarios', '/bot', '/birria/cotizador', '/molotes/productos', '/birria/pagina']) expect((await browser.get(path)).status, path).toBe(403);
+  });
+
+  it('REQ-F-052 (CA-18 y CA-19): Cocina empieza en Existencias, solo ve Recetas, Existencias y Por reordenar, sin costos, y recibe 403 en lo demás', async () => {
+    const h = await startInventory({ users: [CORA] });
+    const browser = h.browser();
+    expect((await browser.login(CORA)).status).toBe(303);
+    h.api.inventory.kardex.stock = {
+      entries: [{ item: { id: 7, name: 'Sal ficticia', kind: 'simple', type: 'insumo', baseUnit: 'kg', active: true }, categoryName: 'Abarrotes ficticios', quantity: '1.000', avgCost: '20.0000', lastCost: '24.0000', value: '20.00', negative: false, noCost: false, reorderStatus: 'critico', minQuantity: '2.000', reorderPoint: '5.000' }],
+      totals: { positiveValue: '20.00', negativeValue: '0.00', noCostCount: 0 },
+      page: { number: 1, size: 50, total: 1 },
+    };
+    h.api.inventory.kardex.reorderSummary = { critical: 1, reorder: 2 };
+    const home = await browser.get('/');
+    expect(home.status).toBe(303);
+    expect(home.headers.get('location')).toBe('/inventario/existencias');
+    // DEF-001 (QA del PR 1): `/inventario` también lleva a Existencias.
+    const root = await browser.get('/inventario');
+    expect([root.status, root.headers.get('location')]).toEqual([303, '/inventario/existencias']);
+    // DEF-002: la introducción de Recetas no le habla de costos.
+    expect(text(await (await browser.get('/inventario/recetas')).text())).not.toMatch(/costo/i);
+    const html = await (await browser.get('/inventario/existencias')).text();
+    const page = dom(html);
+    expect(navLabels(html)).toEqual(['Inventario']);
+    expect(page.querySelector('.admin-header__nav a')?.getAttribute('href')).toBe('/inventario/existencias');
+    expect([...page.querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Recetas', 'Existencias', 'Por reordenar']);
+    expect([...page.querySelectorAll('table th[scope="col"], table thead th')].map((cell) => cell.textContent?.trim())).toEqual(['Artículo', 'Tipo', 'Existencia', 'Mínimo', 'Punto de reorden', 'Estado']);
+    expect(text(html)).toContain('Crítico');
+    expect(text(html)).not.toMatch(/CPP|\$|Valor|Sin costo/);
+    expect(page.querySelector('#f-categoria')).toBeNull();
+    expect(page.querySelector('table a[href^="/inventario/articulos/"]')).toBeNull();
+    // Aviso de reposición en la cabecera, con texto y enlace a la lista.
+    const alert = page.querySelector('.reorder-alert a');
+    expect(alert?.getAttribute('href')).toBe('/inventario/por-reordenar');
+    expect(alert?.textContent).toContain('1 artículo en Crítico y 2 por reordenar');
+    expect((await browser.get('/inventario/por-reordenar')).status).toBe(200);
+    for (const path of ['/inventario/articulos', '/inventario/categorias', '/inventario/documentos', '/inventario/proveedores', '/inventario/documentos/nuevo/ajuste', '/usuarios', '/molotes/productos']) {
+      expect((await browser.get(path)).status, path).toBe(403);
+    }
+  });
+
+  it('REQ-F-052: sin artículos por reponer no hay aviso; con alguno, el aviso cuenta los dos grupos', async () => {
+    const { h, browser } = await as(GEMA);
+    expect(dom(await (await browser.get('/inventario/existencias')).text()).querySelector('.reorder-alert')).toBeNull();
+    h.api.inventory.kardex.reorderSummary = { critical: 0, reorder: 1 };
+    const page = dom(await (await browser.get('/inventario/articulos')).text());
+    expect(page.querySelector('.reorder-alert a')?.textContent).toContain('0 artículos en Crítico y 1 por reordenar');
   });
 });
 
@@ -177,6 +223,29 @@ describe('edición con conflicto (RF-8, CA-9)', () => {
     expect(overwrite.status).toBe(303);
     expect(h.api.inventory.items.find((item) => item.id === id)?.name).toBe('Cebolla blanca');
     expect(text(await (await browser.get(`/inventario/articulos/${id}`)).text())).toContain('Edición guardada sobre otra versión');
+  });
+
+  it('REQ-F-052 (RF-T4-5): el mínimo y el punto de reorden se editan en la ficha de un artículo con existencias; el error vuelve a su campo', async () => {
+    const { h, browser } = await as(GEMA);
+    await category(browser, 'Abarrotes');
+    expect(dom(await (await browser.get('/inventario/articulos/nuevo')).text()).querySelector('#f-minQuantity')).toBeNull();
+    const created = await createItem(browser, { name: 'Sal ficticia', type: 'insumo', baseUnit: 'kg' });
+    const id = Number(/\/(\d+)\?/.exec(created.headers.get('location') ?? '')?.[1]);
+    const html = await (await browser.get(`/inventario/articulos/${id}/editar`)).text();
+    expect(dom(html).querySelector('label[for="f-reorderPoint"]')?.textContent).toContain('Punto de reorden');
+    const rejected = await browser.post(`/inventario/articulos/${id}`, { ...formFields(html, '#inventory-item-form'), action: 'update', minQuantity: '5', reorderPoint: '2' });
+    expect(rejected.status).toBe(422);
+    const page = dom(await rejected.text());
+    expect(page.querySelector('#f-reorderPoint-error')?.textContent).toContain('mayor o igual que el mínimo');
+    expect(page.querySelector('#f-reorderPoint')?.getAttribute('aria-invalid')).toBe('true');
+    expect(page.querySelector<HTMLInputElement>('#f-minQuantity')?.value).toBe('5');
+    const saved = await browser.post(`/inventario/articulos/${id}`, { ...formFields(html, '#inventory-item-form'), action: 'update', minQuantity: '2', reorderPoint: '5.5' });
+    expect(saved.status).toBe(303);
+    const update = [...h.api.requests].reverse().find((request) => request.method === 'PUT');
+    expect(update?.body).toMatchObject({ minQuantity: '2', reorderPoint: '5.5' });
+    const ficha = text(await (await browser.get(`/inventario/articulos/${id}`)).text());
+    expect(ficha).toContain('Mínimo 2 kg');
+    expect(ficha).toContain('Punto de reorden 5.5 kg');
   });
 });
 

@@ -131,6 +131,23 @@ export const recipeDetailResponseSchema = z.object({
 });
 export type RecipeDetailResponse = z.infer<typeof recipeDetailResponseSchema>;
 
+/**
+ * Receta del artículo para Cocina (REQ-F-052, RN-T4-8 y CA-19): sin costo de líneas, total, costo por unidad
+ * ni faltantes. Estricta: un campo de costo que se colara haría fallar la respuesta en la API.
+ */
+export const recipeDetailKitchenResponseSchema = z.strictObject({
+  costsVisible: z.literal(false),
+  item: recipeItemRefSchema,
+  current: z
+    .strictObject({
+      version: recipeVersionSummarySchema.extend({ note: z.string().nullable(), lines: z.array(recipeLineSchema.strict()) }).strict(),
+      inactiveIngredientIds: z.array(id),
+    })
+    .nullable(),
+  versions: z.array(recipeVersionSummarySchema),
+});
+export type RecipeDetailKitchenResponse = z.infer<typeof recipeDetailKitchenResponseSchema>;
+
 /** Fila de la lista de recetas (RF-1). */
 export const recipeListEntrySchema = z.object({
   item: recipeItemRefSchema,
@@ -152,6 +169,15 @@ export const recipeListResponseSchema = z.object({
   page: z.object({ number: id, size: id, total: z.number().int().nonnegative() }),
 });
 export type RecipeListResponse = z.infer<typeof recipeListResponseSchema>;
+
+/** Lista de recetas para Cocina (REQ-F-052, CA-19): sin costo por unidad ni ingredientes sin costo. Estricta. */
+export const recipeListKitchenResponseSchema = z.strictObject({
+  costsVisible: z.literal(false),
+  recipes: z.array(recipeListEntrySchema.omit({ unitCost: true, missingCount: true }).strict()),
+  page: z.object({ number: id, size: id, total: z.number().int().nonnegative() }),
+});
+export type RecipeListKitchenResponse = z.infer<typeof recipeListKitchenResponseSchema>;
+export type RecipeListKitchenEntry = RecipeListKitchenResponse['recipes'][number];
 
 /** 200 de `GET /inventario/recetas/versiones/:id`. */
 export const recipeVersionResponseSchema = z.object({ item: recipeItemRefSchema, version: recipeVersionSchema });

@@ -8,6 +8,9 @@ import {
   kardexDocumentWriteResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  reorderResponseSchema,
+  reorderSummaryResponseSchema,
+  stockKitchenResponseSchema,
   stockResponseSchema,
   type KardexDocument as KardexDocumentDto,
   type KardexMovement as KardexMovementDto,
@@ -37,8 +40,10 @@ import {
   type KardexMovement,
   type KardexRepository,
   type Supplier,
+  type ReorderStatus,
   type WriteOptions,
 } from '@restaurante/core/inventory';
+import { hasInventoryPermission } from '@restaurante/core/identity';
 import { toZonedIsoString, type Logger } from '@restaurante/core/shared';
 
 import { ApiHttpError } from '../errors.ts';
@@ -78,6 +83,8 @@ export interface InventoryKardexRoutes {
   listDocuments: Handler;
   getDocument: Handler;
   stock: Handler;
+  reorder: Handler;
+  reorderSummary: Handler;
   itemKardex: Handler;
 }
 
@@ -94,8 +101,13 @@ const BODIES = Object.freeze({
 const DOCUMENT_FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({ type: 'tipo', supplierId: 'proveedor', page: 'pagina' });
 const STOCK_FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({ q: 'q', categoryId: 'categoria', type: 'tipo', status: 'estado', page: 'pagina' });
 const KARDEX_FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({ page: 'pagina' });
-/** Estado de Existencias: valores de la query -> core. */
-const STOCK_STATUS: Readonly<Record<string, string>> = Object.freeze({ todos: 'all', negativos: 'negative', sin_costo: 'no_cost' });
+/** Estado de Existencias: valores de la query -> core. `sin_costo` no existe para quien no ve costos (REQ-F-052). */
+const STOCK_STATUS: Readonly<Record<string, string>> = Object.freeze({ todos: 'all', negativos: 'negative', sin_costo: 'no_cost', critico: 'critical', por_reordenar: 'reorder' });
+const KITCHEN_STOCK_STATUS: Readonly<Record<string, string>> = Object.freeze({ todos: 'all', negativos: 'negative', critico: 'critical', por_reordenar: 'reorder' });
+/** Estado de reposición: core -> contrato (REQ-F-052). */
+const REORDER_STATUS = Object.freeze({ critical: 'critico', reorder: 'por_reordenar' } as const satisfies Record<ReorderStatus, string>);
+const reorderStatusDto = (status: ReorderStatus | null) => (status === null ? null : REORDER_STATUS[status]);
+const threshold = (value: bigint | null): string | null => (value === null ? null : formatDecimal(value));
 
 const authorOf = ({ user }: AdminAuth): InventoryAuthor => ({ id: user.id, name: user.displayName });
 const queryValue = (value: string | string[] | undefined): unknown => (value === undefined || value === '' ? undefined : value);
@@ -297,29 +309,53 @@ export function createInventoryKardexRoutes({ access, kardex, timeZone, logger }
       });
     },
 
+    /**
+     * Existencias (REQ-F-051, RF-7). REQ-F-052: también Cocina (`read`), con la respuesta sin costos (RN-T4-8 y
+     * CA-19); cada entrada lleva su estado de reposición y sus umbrales.
+     */
     async stock(ctx) {
-      await access.inventory(ctx, { write: false });
+      const auth = await access.inventory(ctx, { write: false, permission: 'read' });
+      const costs = hasInventoryPermission(auth.user, 'costs');
       const { q, categoria, tipo, estado, pagina } = ctx.query;
       const status = queryValue(estado);
+      const statuses = costs ? STOCK_STATUS : KITCHEN_STOCK_STATUS;
       await run(
         ctx,
         async () => {
-          const result = await kardex.listStock({
-            q: queryValue(q),
-            categoryId: queryValue(categoria),
-            type: queryValue(tipo),
-            status: typeof status === 'string' ? (STOCK_STATUS[status] ?? `?${status}`) : status,
-            page: queryValue(pagina),
+          const result = await kardex
+            .listStock({
+              q: queryValue(q),
+              categoryId: queryValue(categoria),
+              type: queryValue(tipo),
+              status: typeof status === 'string' ? (statuses[status] ?? `?${status}`) : status,
+              page: queryValue(pagina),
+            })
+            .catch((err: unknown) => {
+              // DEF-002 (QA del PR 1 de REQ-F-052): a Cocina no se le ofrece «sin costo» entre las opciones.
+              if (!costs && err instanceof InventoryValidationError && err.fields.status !== undefined) {
+                throw new InventoryValidationError({ ...err.fields, status: 'Elige todos, negativos, crítico o por reordenar.' });
+              }
+              throw err;
+            });
+          const base = (entry: (typeof result.entries)[number]) => ({
+            item: stockItem(entry.item),
+            categoryName: entry.categoryName,
+            quantity: quantity(entry.quantity),
+            negative: entry.negative,
+            reorderStatus: reorderStatusDto(entry.reorderStatus),
+            minQuantity: threshold(entry.item.minQuantity),
+            reorderPoint: threshold(entry.item.reorderPoint),
           });
+          if (!costs) {
+            send(ctx, stockKitchenResponseSchema, { costsVisible: false, entries: result.entries.map(base), page: result.page });
+            return;
+          }
           send(ctx, stockResponseSchema, {
             entries: result.entries.map((entry) => ({
-              item: stockItem(entry.item),
-              categoryName: entry.categoryName,
-              quantity: quantity(entry.quantity),
+              ...base(entry),
               avgCost: cost(entry.avgCost),
               lastCost: cost(entry.lastCost),
               value: entry.value === null ? null : formatDecimal(entry.value, AMOUNT_SCALE),
-              negative: entry.negative,
               noCost: entry.noCost,
             })),
             totals: { positiveValue: formatDecimal(result.totals.positiveValue, AMOUNT_SCALE), negativeValue: formatDecimal(result.totals.negativeValue, AMOUNT_SCALE), noCostCount: result.totals.noCostCount },
@@ -328,6 +364,36 @@ export function createInventoryKardexRoutes({ access, kardex, timeZone, logger }
         },
         STOCK_FILTER_FIELDS,
       );
+    },
+
+    /** Lista Por reordenar (REQ-F-052, RF-T4-6): sin costos, para todos los roles del inventario. */
+    async reorder(ctx) {
+      await access.inventory(ctx, { write: false, permission: 'read' });
+      await run(
+        ctx,
+        async () => {
+          const result = await kardex.listReorder(queryValue(ctx.query.pagina));
+          send(ctx, reorderResponseSchema, {
+            entries: result.entries.map((entry) => ({
+              item: stockItem(entry.item),
+              categoryName: entry.categoryName,
+              quantity: quantity(entry.quantity),
+              status: REORDER_STATUS[entry.status],
+              minQuantity: threshold(entry.item.minQuantity),
+              reorderPoint: threshold(entry.item.reorderPoint),
+              deficit: quantity(entry.deficit),
+            })),
+            page: result.page,
+          });
+        },
+        KARDEX_FILTER_FIELDS,
+      );
+    },
+
+    /** Aviso de la cabecera (REQ-F-052, RF-T4-6): cuántos en Crítico y cuántos Por reordenar. */
+    async reorderSummary(ctx) {
+      await access.inventory(ctx, { write: false, permission: 'read' });
+      await run(ctx, async () => send(ctx, reorderSummaryResponseSchema, await kardex.reorderSummary()));
     },
 
     async itemKardex(ctx) {

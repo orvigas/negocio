@@ -59,6 +59,10 @@ export interface InventoryItem {
   referenceCost: bigint | null;
   /** false: sin existencias; se costea por su referencia (REQ-F-050, C-3). */
   inventoriable: boolean;
+  /** Mínimo en la unidad base, escala 3 (REQ-F-052, RN-T4-6); null: sin mínimo. */
+  minQuantity: bigint | null;
+  /** Punto de reorden en la unidad base, escala 3 (REQ-F-052, RN-T4-6); null: sin punto de reorden. */
+  reorderPoint: bigint | null;
 }
 
 /** Campos editables ya validados y normalizados. */
@@ -82,6 +86,10 @@ export interface ItemFieldsInput {
   referenceCost?: unknown;
   /** Ausente en una edición: no cambia; en un alta, sí. */
   inventoriable?: unknown;
+  /** Texto decimal (≥ 0, 3 decimales) o null/'' para quitarlo (REQ-F-052). Ausente: no cambia (en un alta, sin umbral). */
+  minQuantity?: unknown;
+  /** Texto decimal (≥ 0, 3 decimales, ≥ mínimo) o null/'' para quitarlo (REQ-F-052). Ausente: no cambia. */
+  reorderPoint?: unknown;
 }
 
 export type ItemFieldsResult = { ok: true; value: ItemFields } | { ok: false; errors: FieldErrors };

@@ -81,7 +81,7 @@ type CategoryRow = Prisma.InventoryCategoryGetPayload<object>;
 type SupplierRow = Prisma.InventorySupplierGetPayload<object>;
 type Tx = Prisma.TransactionClient;
 
-/** DECIMAL(13,3) -> bigint escalado, sin coma flotante. */
+/** DECIMAL(13,3) -> bigint escalado, sin coma flotante (factores, cantidades y umbrales). */
 function factorOf(value: Prisma.Decimal): bigint {
   const parsed = parseDecimal(value.toFixed(3));
   if (!parsed.ok) throw new Error('Factor de empaque inválido en la base de datos');
@@ -147,6 +147,8 @@ function toItem(row: ItemRow): InventoryItem {
     updatedByName: row.updatedByName,
     referenceCost: costOf(row.referenceCost),
     inventoriable: row.inventoriable,
+    minQuantity: row.minQuantity === null ? null : factorOf(row.minQuantity),
+    reorderPoint: row.reorderPoint === null ? null : factorOf(row.reorderPoint),
   };
 }
 
@@ -206,6 +208,8 @@ const itemColumns = (item: NewItem) => ({
   updatedByName: item.updatedByName,
   referenceCost: item.referenceCost === null ? null : formatDecimal(item.referenceCost, COST_SCALE),
   inventoriable: item.inventoriable,
+  minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
+  reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
 });
 
 const unitRows = (itemId: number, units: readonly PackagingUnit[]) =>

@@ -334,7 +334,7 @@ export async function startApiDouble(initialUsers: DoubleUser[], products: Admin
 
   /** Rol del formulario (REQ-F-049: gerente, sin negocios; los negocios solo son del editor). */
   function roleOf(value: unknown): ManagedUser['role'] {
-    return value === 'admin' || value === 'gerente' ? value : 'editor';
+    return value === 'admin' || value === 'gerente' || value === 'cocina' ? value : 'editor';
   }
 
   type Fail = (status: number, code: string, message: string, more?: Record<string, unknown>) => void;
@@ -363,7 +363,7 @@ export async function startApiDouble(initialUsers: DoubleUser[], products: Admin
     const entry = users.find((candidate) => candidate.user.id === target.id);
     if (!entry) return;
     entry.username = target.username;
-    entry.user = { id: target.id, name: target.displayName, role: target.role, businesses: target.role === 'admin' ? ['molotes', 'birria'] : target.role === 'gerente' ? [] : [...target.businesses] };
+    entry.user = { id: target.id, name: target.displayName, role: target.role, businesses: target.role === 'admin' ? ['molotes', 'birria'] : target.role === 'editor' ? [...target.businesses] : [] };
   }
 
   function respond(status: number, body: unknown): void {

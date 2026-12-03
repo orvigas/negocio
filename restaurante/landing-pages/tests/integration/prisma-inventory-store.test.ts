@@ -89,8 +89,8 @@ describe('claves únicas ante altas simultáneas', () => {
 });
 
 describe('decimales y concurrencia', () => {
-  it('los factores se guardan y se leen exactos (DECIMAL(13,3)), sin coma flotante', async () => {
-    const { prisma, inventory, insumo } = await setup();
+  it('los factores y los umbrales se guardan y se leen exactos (DECIMAL(13,3)), sin coma flotante', async () => {
+    const { prisma, inventory, insumo, ana } = await setup();
     const units = [
       { name: 'lata', factor: '0.355' },
       { name: 'tarima', factor: '1000000' },
@@ -113,6 +113,13 @@ describe('decimales y concurrencia', () => {
     ]);
     // 3 latas de 0.355 L = 1.065 L exactos (en coma flotante, 3 × 0.355 = 1.0649999…).
     expect(formatDecimal((await inventory.convert(item.id, '3', 'lata')).quantity)).toBe('1.065');
+    // REQ-F-052: el mínimo y el punto de reorden, de ida y vuelta (null = sin umbral).
+    await inventory.updateItem(item.id, { version: 1, categoryId: item.categoryId, name: item.name, baseUnit: 'L', units, minQuantity: '0.355', reorderPoint: '1000000' }, ana);
+    const thresholds = await prisma.$queryRaw<{ min: string | null; reorder: string | null }[]>`SELECT CAST(min_quantity AS CHAR) AS min, CAST(reorder_point AS CHAR) AS reorder FROM inventory_item WHERE id = ${item.id}`;
+    expect(thresholds).toEqual([{ min: '0.355', reorder: '1000000.000' }]);
+    expect((await inventory.getItem(item.id)).item).toMatchObject({ minQuantity: 355n, reorderPoint: 1_000_000_000n });
+    await inventory.updateItem(item.id, { version: 2, categoryId: item.categoryId, name: item.name, baseUnit: 'L', units, minQuantity: '' }, ana);
+    expect((await inventory.getItem(item.id)).item).toMatchObject({ minQuantity: null, reorderPoint: 1_000_000_000n });
   });
 
   it('dos ediciones a la vez con la misma versión: una se guarda y la otra recibe el conflicto con los datos vigentes', async () => {

@@ -1,7 +1,7 @@
 <div class="inventory-page__head">
         <p class="font-label text-xs font-bold tracking-widest text-masa uppercase">Inventario</p>
         <h1 class="font-headline text-3xl font-black tracking-tight uppercase">Recetas</h1>
-        <p class="mt-2 max-w-3xl text-masa">Recetas vigentes de los artículos Intermedios y Compuestos, con su costo teórico por unidad (con IVA). Para crear una receta, abre la ficha del artículo y elige «Receta».</p>
+        <p class="mt-2 max-w-3xl text-masa">{{ intro }}</p>
       </div>
       {{{ notices }}}
       <form class="inventory-filters mt-6 rounded-2xl border border-rim bg-surface p-4 md:p-6" method="get" action="/inventario/recetas" role="search" aria-label="Filtrar recetas">

@@ -21,11 +21,13 @@ datasource db {
   provider = "mysql"
 }
 
-/// Rol de un usuario de /admin (D-2). `gerente` (REQ-F-049): solo el inventario; va al final del ENUM.
+/// Rol de un usuario de /admin (D-2). `gerente` (REQ-F-049): solo el inventario; `cocina` (REQ-F-052):
+/// solo lectura sin costos y la operación de cocina del inventario. Cada valor nuevo va al final del ENUM.
 enum Role {
   admin
   editor
   gerente
+  cocina
 }
 
 /// Negocios (mismos ids que src/config/businesses.ts).
@@ -446,6 +448,10 @@ model InventoryItem {
   referenceCost  Decimal?                 @map("reference_cost") @db.Decimal(15, 4)
   /// false: no lleva existencias; se costea siempre por su referencia (REQ-F-050, C-3 y RN-T2-5).
   inventoriable  Boolean                  @default(true)
+  /// Mínimo en la unidad base (REQ-F-052, RN-T4-6); null: sin mínimo. Solo en artículos con existencias.
+  minQuantity    Decimal?                 @map("min_quantity") @db.Decimal(13, 3)
+  /// Punto de reorden en la unidad base (REQ-F-052, RN-T4-6); null: sin punto de reorden. ≥ mínimo.
+  reorderPoint   Decimal?                 @map("reorder_point") @db.Decimal(13, 3)
   parent         InventoryItem?           @relation("variants", fields: [parentId], references: [id], onDelete: Restrict)
   variants       InventoryItem[]          @relation("variants")
   category       InventoryCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)

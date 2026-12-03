@@ -66,6 +66,9 @@ import { createResponder, validationFailed } from './responses.ts';
  * Orden: sesión (401) -> rol administrador o gerente (403) -> CSRF en escrituras (403) -> id (404) ->
  * cuerpo (413/415/400/422) -> reglas (422, 409). Los logs solo llevan ids, acciones y códigos.
  *
+ * REQ-F-052: la edición admite `minQuantity` y `reorderPoint` (umbrales de reposición), y el artículo los
+ * devuelve. Todas estas rutas son de administradores y gerentes: Cocina recibe 403.
+ *
  * REQ-F-050: el artículo lleva `referenceCost` e `inventoriable`; inactivar uno usado en recetas
  * vigentes responde 409 `ITEM_IN_ACTIVE_RECIPES` con la lista hasta confirmar con `recipes: 'keep'`;
  * una espera agotada del candado del inventario responde 503 `INVENTORY_BUSY`.
@@ -91,7 +94,9 @@ export const INVENTORY_BODY_LIMIT = 16 * 1024;
 const UNIT_MAX = 40;
 const COST_FIELDS = ['referenceCost', 'inventoriable'] as const;
 const ITEM_CREATE_FIELDS: readonly string[] = Object.freeze(['kind', 'type', 'categoryId', 'parentId', 'name', 'description', 'sku', 'baseUnit', 'units', ...COST_FIELDS]);
-const ITEM_UPDATE_FIELDS: readonly string[] = Object.freeze(['version', 'overwrite', 'type', 'categoryId', 'name', 'description', 'sku', 'baseUnit', 'units', ...COST_FIELDS]);
+/** REQ-F-052 (RF-T4-5): el mínimo y el punto de reorden se editan con el artículo (no en el alta). */
+const THRESHOLD_FIELDS = ['minQuantity', 'reorderPoint'] as const;
+const ITEM_UPDATE_FIELDS: readonly string[] = Object.freeze(['version', 'overwrite', 'type', 'categoryId', 'name', 'description', 'sku', 'baseUnit', 'units', ...COST_FIELDS, ...THRESHOLD_FIELDS]);
 const DEACTIVATE_FIELDS: readonly string[] = Object.freeze(['version', 'variants', 'recipes']);
 const REACTIVATE_FIELDS: readonly string[] = Object.freeze(['version']);
 const CATEGORY_FIELDS: readonly string[] = Object.freeze(['name']);
@@ -144,6 +149,8 @@ export function createInventoryRoutes({
     updatedBy: item.updatedByName,
     referenceCost: item.referenceCost === null ? null : formatDecimal(item.referenceCost, COST_SCALE),
     inventoriable: item.inventoriable,
+    minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
+    reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
   });
 
   const summaryDto = (item: ItemSummary): InventoryItemSummary => ({

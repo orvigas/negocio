@@ -132,6 +132,8 @@ export function createRouter({
   router.get('/inventario/recetas/versiones/:id', recipes.version);
   // REQ-F-051: existencias, proveedores, documentos y reversión. Ninguna pantalla edita ni borra documentos.
   router.get('/inventario/existencias', kardex.stock);
+  // REQ-F-052: lista Por reordenar (también Cocina).
+  router.get('/inventario/por-reordenar', kardex.reorder);
   router.get('/inventario/proveedores', kardex.suppliers);
   router.post('/inventario/proveedores', kardex.createSupplier);
   router.get('/inventario/proveedores/nuevo', kardex.newSupplier);

@@ -1,4 +1,5 @@
 import {
+  INVENTORY_MANAGER_ROLES,
   INVENTORY_STOCK_ITEM_TYPES,
   type InventoryHistoryEntry,
   type InventoryItemType,
@@ -8,6 +9,9 @@ import {
   type KardexDocumentDetailResponse,
   type KardexDocumentListResponse,
   type KardexReversalPreviewResponse,
+  type InventoryReorderStatus,
+  type ReorderResponse,
+  type StockKitchenResponse,
   type StockResponse,
   type SupplierListResponse,
 } from '@restaurante/contracts';
@@ -15,7 +19,9 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { TYPE_LABELS, itemPath, trimDecimal } from './inventory.ts';
-import { money } from './inventory-recipes.ts';
+import { money, unitCost } from './inventory-recipes.ts';
+
+export { unitCost };
 
 /**
  * Pantallas del Kardex en el admin (REQ-F-051, T3; PR 3a): existencias valorizadas (RF-7), Kardex del
@@ -49,7 +55,14 @@ const STOCK_STATUS_LABELS: readonly [string, string][] = [
   ['todos', 'Todos'],
   ['negativos', 'Negativos'],
   ['sin_costo', 'Sin costo'],
+  ['critico', 'Crítico'],
+  ['por_reordenar', 'Por reordenar'],
 ];
+/** Cocina no ve costos (REQ-F-052, RN-T4-8): sin el filtro «Sin costo». */
+const KITCHEN_STOCK_STATUS_LABELS = STOCK_STATUS_LABELS.filter(([value]) => value !== 'sin_costo');
+/** Estado de reposición (REQ-F-052, RN-T4-6), siempre con texto (RF-T4-6). */
+export const REORDER_LABELS: Readonly<Record<InventoryReorderStatus, string>> = Object.freeze({ critico: 'Crítico', por_reordenar: 'Por reordenar' });
+export const REORDER_PATH = '/inventario/por-reordenar';
 const SUPPLIER_STATUS_LABELS: readonly [string, string][] = [
   ['active', 'Activos'],
   ['inactive', 'Inactivos'],
@@ -72,14 +85,6 @@ export function quantityWithUnit(quantity: string, unit: string | null): string 
   return `${quantity.startsWith('-') ? '−' : ''}${trimmed}${unit ? ` ${unit}` : ''}`;
 }
 
-/**
- * Costo unitario con sus 4 decimales («21.3333» -> «$21.3333»): RN-T3-10 y PV-13, decisión A del usuario
- * en REQUIREMENT_AMBIGUITY-1 del QA del PR 3a. Los importes y valores siguen con 2 (`money`, `signedMoney`).
- */
-export function unitCost(text: string): string {
-  const [integer = '0', fraction = ''] = text.split('.');
-  return `$${BigInt(integer).toLocaleString('es-MX')}.${fraction.padEnd(4, '0').slice(0, 4)}`;
-}
 
 const costText = (cost: string | null, baseUnit: string | null): string => (cost === null ? 'Sin costo' : `${unitCost(cost)}${baseUnit ? ` / ${baseUnit}` : ''}`);
 const dayText = (day: string): string => {
@@ -124,8 +129,15 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
   const row = (cells: SafeHtml[]) => render('partials/recipe-row', { cells: join(cells) });
   const head = (labels: readonly (string | [string, string])[]) => join(labels.map((entry) => (typeof entry === 'string' ? render('partials/recipe-th', { label: entry, align: '' }) : render('partials/recipe-th', { label: entry[0], align: entry[1] }))));
   const table = (captionId: string, caption: string, labels: readonly (string | [string, string])[], rows: SafeHtml[]) => render('partials/recipe-table', { captionId, caption, head: head(labels), rows: join(rows) });
-  const state = (text: string, modifier: 'negative' | 'no-cost' | 'reversed' | 'inactive') =>
-    render('partials/kardex-state', { text, modifier, icon: modifier === 'negative' || modifier === 'reversed' ? '⚠' : '•', toneClass: modifier === 'negative' ? 'text-error' : 'text-maiz' });
+  const state = (text: string, modifier: 'negative' | 'no-cost' | 'reversed' | 'inactive' | 'critical' | 'reorder') =>
+    render('partials/kardex-state', {
+      text,
+      modifier,
+      icon: modifier === 'negative' || modifier === 'reversed' || modifier === 'critical' ? '⚠' : '•',
+      toneClass: modifier === 'negative' || modifier === 'critical' ? 'text-error' : 'text-maiz',
+    });
+  const reorderState = (status: InventoryReorderStatus | null): SafeHtml[] => (status === null ? [] : [state(REORDER_LABELS[status], status === 'critico' ? 'critical' : 'reorder')]);
+  const thresholdText = (value: string | null, unit: string | null): string => (value === null ? '—' : quantityWithUnit(value, unit));
   const inventoryPage = (title: string, context: PageContext | null, sectionName: PageOptions['section'], body: SafeHtml) => page({ title, ...(context ? { context } : {}), section: sectionName, body });
 
   function describe(name: string, help: string | null, error: string | undefined) {
@@ -234,18 +246,55 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
       return section('kardex', 'Kardex', join([render('partials/inventory-paragraph', { text: summary }), results, pagination]));
     },
 
-    inventoryStock({ context, filter, categories, data, errors = {}, notices = [] }: { context: PageContext; filter: StockFilterValues; categories: readonly { id: number; name: string; active: boolean }[]; data: StockResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+    /**
+     * Existencias (RF-7). REQ-F-052: estado de reposición con texto en cada fila; para Cocina
+     * (`costsVisible: false`), sin columnas de costo, sin totales, sin enlaces a la ficha (no tiene acceso) y
+     * sin el filtro de categoría (no consulta el catálogo), con el mínimo y el punto de reorden.
+     */
+    inventoryStock({ context, filter, categories, data, errors = {}, notices = [] }: { context: PageContext; filter: StockFilterValues; categories: readonly { id: number; name: string; active: boolean }[] | null; data: StockResponse | StockKitchenResponse | null; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+      const kitchen = !INVENTORY_MANAGER_ROLES.includes(context.user.role);
       const filters = join([
         input('q', 'Buscar por nombre', filter.q, errors.q, { extra: [['type', 'search'], ['maxlength', 80], ['autocomplete', 'off']] }),
-        select('categoria', 'Categoría', [option('', 'Todas', filter.categoria), ...categories.map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, filter.categoria))], errors.categoria),
+        ...(categories === null
+          ? []
+          : [select('categoria', 'Categoría', [option('', 'Todas', filter.categoria), ...categories.map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, filter.categoria))], errors.categoria)]),
         select('tipo', 'Tipo', [option('', 'Todos', filter.tipo), ...INVENTORY_STOCK_ITEM_TYPES.map((type) => option(type, TYPE_LABELS[type as InventoryItemType], filter.tipo))], errors.tipo),
-        select('estado', 'Estado', STOCK_STATUS_LABELS.map(([value, label]) => option(value, label, filter.estado || 'todos')), errors.estado),
+        select('estado', 'Estado', (kitchen ? KITCHEN_STOCK_STATUS_LABELS : STOCK_STATUS_LABELS).map(([value, label]) => option(value, label, filter.estado || 'todos')), errors.estado),
       ]);
       let summary = '';
       let results: SafeHtml = none();
       let pagination: SafeHtml = none();
       let totals: SafeHtml = none();
-      if (data) {
+      const states = (entry: { negative: boolean; reorderStatus: InventoryReorderStatus | null; item: { active: boolean } }, noCost: boolean): SafeHtml => {
+        const marks = [
+          ...(entry.negative ? [state('Negativo', 'negative')] : []),
+          ...reorderState(entry.reorderStatus),
+          ...(noCost ? [state('Sin costo', 'no-cost')] : []),
+          ...(entry.item.active ? [] : [state('Inactivo', 'inactive')]),
+        ];
+        return cellHtml(join(marks.length > 0 ? marks : [render('partials/inventory-paragraph', { text: '—' })]));
+      };
+      if (data && 'costsVisible' in data) {
+        const rows =
+          data.entries.length > 0
+            ? table(
+                'stock-caption',
+                'Existencias',
+                ['Artículo', 'Tipo', ['Existencia', 'text-right'], ['Mínimo', 'text-right'], ['Punto de reorden', 'text-right'], 'Estado'],
+                data.entries.map((entry) =>
+                  row([
+                    headCell(render('partials/recipe-ingredient', { name: entry.item.name, flag: none() })),
+                    cell(TYPE_LABELS[entry.item.type]),
+                    cell(quantityWithUnit(entry.quantity, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cell(thresholdText(entry.minQuantity, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cell(thresholdText(entry.reorderPoint, entry.item.baseUnit), 'text-right tabular-nums'),
+                    states(entry, false),
+                  ]),
+                ),
+              )
+            : null;
+        ({ summary, results, pagination } = listing(data.page, ['artículo', 'artículos'], 'No hay artículos con existencias que coincidan con los filtros.', rows, (number) => queryHref(STOCK_PATH, { ...filter }, number)));
+      } else if (data) {
         const rows =
           data.entries.length > 0
             ? table(
@@ -261,14 +310,7 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
                     cell(costText(entry.avgCost, entry.item.baseUnit), 'text-right tabular-nums'),
                     cell(entry.lastCost === null ? '—' : costText(entry.lastCost, entry.item.baseUnit), 'text-right tabular-nums'),
                     entry.value === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(signedMoney(entry.value), 'text-right tabular-nums'),
-                    cellHtml(
-                      join([
-                        ...(entry.negative ? [state('Negativo', 'negative')] : []),
-                        ...(entry.noCost ? [state('Sin costo', 'no-cost')] : []),
-                        ...(entry.item.active ? [] : [state('Inactivo', 'inactive')]),
-                        ...(!entry.negative && !entry.noCost && entry.item.active ? [render('partials/inventory-paragraph', { text: '—' })] : []),
-                      ]),
-                    ),
+                    states(entry, entry.noCost),
                   ]),
                 ),
               )
@@ -284,13 +326,57 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
       }
       return inventoryPage('Existencias', context, 'inventory-stock', render('pages/inventory-list', {
         title: 'Existencias',
-        intro: 'Existencia de cada Insumo, Intermedio y Reventa inventariable, con su costo promedio (CPP), su último costo y su valor (existencia × CPP, con IVA). Los totales suman los valores redondeados de todos los resultados, no solo los de esta página.',
-        actions: join([actionLink(DOCUMENTS_PATH, 'Documentos')]),
+        intro: kitchen
+          ? 'Existencia de cada Insumo, Intermedio y Reventa inventariable, con su mínimo, su punto de reorden y su estado: «Crítico» si está en el mínimo, por debajo o en negativo; «Por reordenar» si llegó al punto de reorden.'
+          : 'Existencia de cada Insumo, Intermedio y Reventa inventariable, con su costo promedio (CPP), su último costo y su valor (existencia × CPP, con IVA). El estado señala los negativos, los artículos en «Crítico» (en el mínimo o por debajo) y «Por reordenar» (en el punto de reorden o por debajo). Los totales suman los valores redondeados de todos los resultados, no solo los de esta página.',
+        actions: join([actionLink(REORDER_PATH, 'Por reordenar'), ...(kitchen ? [] : [actionLink(DOCUMENTS_PATH, 'Documentos')])]),
         notices: join([...notices, ...filterNotice(errors)]),
         action: STOCK_PATH,
         filterLabel: 'Filtrar existencias',
         filters,
         extra: totals,
+        summary,
+        results,
+        pagination,
+      }));
+    },
+
+    /**
+     * Lista Por reordenar (REQ-F-052, RF-T4-6 y CA-11): Críticos primero y después Por reordenar, cada grupo
+     * por déficit de mayor a menor. Sin costos: la ven todos los roles del inventario.
+     */
+    inventoryReorder({ context, data, errors = {} }: { context: PageContext; data: ReorderResponse | null; errors?: Record<string, string> }): SafeHtml {
+      const kitchen = !INVENTORY_MANAGER_ROLES.includes(context.user.role);
+      let summary = '';
+      let results: SafeHtml = none();
+      let pagination: SafeHtml = none();
+      if (data) {
+        const rows =
+          data.entries.length > 0
+            ? table(
+                'reorder-caption',
+                'Artículos por reponer: primero los críticos, después los que están por reordenar, cada grupo del mayor al menor faltante',
+                ['Artículo', 'Categoría', ['Existencia', 'text-right'], ['Mínimo', 'text-right'], ['Punto de reorden', 'text-right'], ['Faltante', 'text-right'], 'Estado'],
+                data.entries.map((entry) =>
+                  row([
+                    headCell(kitchen ? render('partials/recipe-ingredient', { name: entry.item.name, flag: none() }) : link(itemPath(entry.item.id), entry.item.name)),
+                    cell(entry.categoryName),
+                    cell(quantityWithUnit(entry.quantity, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cell(thresholdText(entry.minQuantity, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cell(thresholdText(entry.reorderPoint, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cell(quantityWithUnit(entry.deficit, entry.item.baseUnit), 'text-right tabular-nums'),
+                    cellHtml(join([...reorderState(entry.status), ...(entry.item.active ? [] : [state('Inactivo', 'inactive')])])),
+                  ]),
+                ),
+              )
+            : null;
+        ({ summary, results, pagination } = listing(data.page, ['artículo', 'artículos'], 'No hay artículos en Crítico ni por reordenar.', rows, (number) => `${REORDER_PATH}?pagina=${number}`));
+      }
+      return inventoryPage('Por reordenar', context, 'inventory-reorder', render('pages/inventory-reorder', {
+        title: 'Por reordenar',
+        intro: 'Artículos que hay que reponer. «Crítico»: la existencia está en el mínimo, por debajo o en negativo. «Por reordenar»: llegó al punto de reorden. El faltante es lo que falta para volver al punto de reorden (o al mínimo, si no tiene punto de reorden). El estado se calcula al consultar.',
+        actions: join([actionLink(STOCK_PATH, 'Existencias')]),
+        notices: join(Object.keys(errors).length > 0 ? [notice({ tone: 'error', title: 'Revisa la página pedida.', paragraphs: Object.values(errors) })] : []),
         summary,
         results,
         pagination,

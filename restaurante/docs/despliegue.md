@@ -779,6 +779,45 @@ previo** (decisión DT-2 de REQ-F-049):
 El inventario (tablas `inventory_*`) se queda en la base: la versión anterior no lo lee ni lo
 toca.
 
+### Volver a una versión anterior a REQ-F-052 con usuarios de Cocina
+
+REQ-F-052 (operación diaria del inventario) añade el rol **Cocina/Producción** (migración
+`rol_cocina`) y el mínimo y el punto de reorden de cada artículo (migración `inventario_reorden`,
+dos columnas nuevas que admiten nulos). Una `api` anterior no conoce el rol `cocina`, y le pasa lo
+mismo que con los gerentes en el caso anterior: responde 503 al leer a uno de esos usuarios. Las
+columnas nuevas no le afectan, porque nunca las lee. **Solo una vuelta atrás a mano a una `api`
+anterior a REQ-F-052, con usuarios de Cocina ya creados, necesita este paso previo:**
+
+1. Anota quiénes tienen el rol Cocina, para devolvérselo al volver a avanzar:
+
+   ```sh
+   cd /opt/restaurante
+   C="sudo docker compose -f deploy/compose.prod.yaml --env-file .env --env-file state/release.env"
+   $C exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" restaurante' <<'SQL' | tee "cocina-$(date -u +%Y%m%dT%H%M%SZ).txt"
+   SELECT id, username FROM user WHERE role = 'cocina';
+   SQL
+   ```
+
+2. Degrádalos a editor sin negocios, con lo que se quedan sin acceso a nada, y cierra sus
+   sesiones:
+
+   ```sh
+   $C exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" restaurante' <<'SQL'
+   DELETE ub FROM user_business ub JOIN user u ON u.id = ub.user_id WHERE u.role = 'cocina';
+   UPDATE user SET role = 'editor', session_version = session_version + 1 WHERE role = 'cocina';
+   SELECT COUNT(*) AS cocina_restantes FROM user WHERE role = 'cocina';
+   SQL
+   ```
+
+   Debe quedar `cocina_restantes` en 0.
+
+3. Sigue los pasos de [arriba](#6-volver-a-una-versión-anterior-a-mano) con
+   `DATABASE_ALLOW_NEWER_SCHEMA=true` para la `api`, porque la base ya tiene las migraciones de
+   REQ-F-052.
+4. Cuando vuelvas a desplegar REQ-F-052 (o una versión posterior), un administrador devuelve el rol
+   Cocina/Producción a cada usuario anotado desde "Usuarios" del admin. El mínimo y el punto de
+   reorden siguen guardados en la base, así que no hay que capturarlos otra vez.
+
 ### Vuelta atrás tras el corte de la página (REQ-F-044)
 
 Histórico: solo aplica a las versiones anteriores a REQ-F-045, que se arrancan con el compose de su

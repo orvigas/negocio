@@ -1,18 +1,19 @@
 import { randomBytes } from 'node:crypto';
 
-import { INVENTORY_ROLES, type AdminApiError, type AdminApiResult } from '@restaurante/contracts';
+import { INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, type AdminApiClient, type AdminApiError, type AdminApiResult } from '@restaurante/contracts';
 
 import type { InventoryConfig } from '../config.ts';
 import { clearSessionId } from '../session.ts';
 import type { HeaderSection, PageContext, Views } from '../views/index.ts';
 import { CATEGORIES_PATH, ITEMS_PATH } from '../views/inventory.ts';
-import { DOCUMENTS_PATH, STOCK_PATH, SUPPLIERS_PATH } from '../views/inventory-kardex.ts';
+import { DOCUMENTS_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH } from '../views/inventory-kardex.ts';
 import { RECIPES_PATH } from '../views/inventory-recipes.ts';
 import type { ControllerKit, Ctx, Session } from './common.ts';
 
 /**
  * Piezas comunes de las pantallas del inventario (REQ-F-049 y REQ-F-050): sesión con rol administrador
- * o gerente, respuestas de la API que no son de dominio (401, 403, 404 y 503) y textos compartidos.
+ * o gerente (Cocina, REQ-F-052, solo en las pantallas de consulta abiertas a su rol), aviso de reposición
+ * de la cabecera, respuestas de la API que no son de dominio (401, 403, 404 y 503) y textos compartidos.
  */
 
 export const FORBIDDEN = 'No tienes permiso para gestionar el inventario.';
@@ -30,6 +31,7 @@ const BACK: Readonly<Partial<Record<HeaderSection, { backHref: string; backLabel
   'inventory-categories': { backHref: CATEGORIES_PATH, backLabel: 'Volver a categorías' },
   'inventory-recipes': { backHref: RECIPES_PATH, backLabel: 'Volver a recetas' },
   'inventory-stock': { backHref: STOCK_PATH, backLabel: 'Volver a existencias' },
+  'inventory-reorder': { backHref: REORDER_PATH, backLabel: 'Volver a Por reordenar' },
   'inventory-documents': { backHref: DOCUMENTS_PATH, backLabel: 'Volver a documentos' },
   'inventory-suppliers': { backHref: SUPPLIERS_PATH, backLabel: 'Volver a proveedores' },
 });
@@ -38,23 +40,38 @@ const backOf = (section: HeaderSection) => BACK[section] ?? { backHref: ITEMS_PA
 /** Vuelta tras el acceso: la pantalla actual con su query en un GET; en un POST, la del formulario. */
 const backTo = (ctx: Ctx, returnTo: string): string => (ctx.method === 'GET' ? (ctx.querystring === '' ? ctx.path : `${ctx.path}?${ctx.querystring}`) : returnTo);
 
-export function createInventoryAccess({ config, kit, views }: { config: InventoryConfig; kit: ControllerKit; views: Views }) {
+export function createInventoryAccess({ config, api, kit, views }: { config: InventoryConfig; api: AdminApiClient; kit: ControllerKit; views: Views }) {
   const notFound = (ctx: Ctx, context?: PageContext, section: HeaderSection = 'inventory') => kit.notFound(ctx, { context, section, ...backOf(section) });
+
+  /**
+   * Aviso de reposición de la cabecera (REQ-F-052, RF-T4-6): solo al pintar una pantalla (GET). Si la API
+   * no responde, la página sale sin el aviso; nunca falla por él.
+   */
+  async function withReorderAlert(ctx: Ctx, auth: Session): Promise<Session> {
+    if (ctx.method !== 'GET') return auth;
+    const summary = await api.reorderSummary(kit.credentials(auth));
+    return summary.ok ? { ...auth, reorderAlert: summary.data } : auth;
+  }
+
+  async function sessionFor(ctx: Ctx, returnTo: string, roles: readonly string[], onUnavailable?: () => boolean): Promise<Session | null> {
+    const auth = await kit.session(ctx, backTo(ctx, returnTo), onUnavailable);
+    if (!auth) return null;
+    if (!roles.includes(auth.user.role)) {
+      kit.forbidden(ctx, auth, FORBIDDEN);
+      return null;
+    }
+    return withReorderAlert(ctx, auth);
+  }
 
   /**
    * Sesión y rol administrador o gerente (RF-9 de REQ-F-049). null si ya respondió. Sin sesión, una
    * pantalla (GET) vuelve a sí misma con su query tras el acceso (OBS-12 a de REQ-F-050); un envío
-   * (POST) vuelve a `returnTo`, la pantalla del formulario.
+   * (POST) vuelve a `returnTo`, la pantalla del formulario. Cocina recibe 403 (REQ-F-052, CA-18).
    */
-  async function inventorySession(ctx: Ctx, returnTo: string, onUnavailable?: () => boolean): Promise<Session | null> {
-    const auth = await kit.session(ctx, backTo(ctx, returnTo), onUnavailable);
-    if (!auth) return null;
-    if (!INVENTORY_ROLES.includes(auth.user.role)) {
-      kit.forbidden(ctx, auth, FORBIDDEN);
-      return null;
-    }
-    return auth;
-  }
+  const inventorySession = (ctx: Ctx, returnTo: string, onUnavailable?: () => boolean): Promise<Session | null> => sessionFor(ctx, returnTo, INVENTORY_MANAGER_ROLES, onUnavailable);
+
+  /** Pantallas de consulta abiertas también a Cocina (REQ-F-052, DT-T4-2): existencias, Por reordenar y recetas. */
+  const readSession = (ctx: Ctx, returnTo: string): Promise<Session | null> => sessionFor(ctx, returnTo, INVENTORY_ROLES);
 
   /** Respuestas de la API que no son de dominio: 401 -> acceso, 403, 404 y el resto -> 503. */
   function apiFailure(ctx: Ctx, result: AdminApiResult<unknown>, auth: Session, returnTo: string, section: HeaderSection = 'inventory'): void {
@@ -72,5 +89,5 @@ export function createInventoryAccess({ config, kit, views }: { config: Inventor
     return kit.unavailable(ctx, kit.failureReason(result), auth, undefined, section);
   }
 
-  return Object.freeze({ notFound, inventorySession, apiFailure });
+  return Object.freeze({ notFound, inventorySession, readSession, apiFailure });
 }

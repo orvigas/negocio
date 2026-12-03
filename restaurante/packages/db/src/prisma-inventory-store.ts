@@ -32,6 +32,7 @@ import type { Database } from './client.ts';
 import { databaseErrorDetails, isTransactionConflict, isUniqueViolation, toUnavailable } from './errors.ts';
 import { countReaderOn, countTxOn } from './prisma-count.ts';
 import { kardexReaderOn, kardexTxOn } from './prisma-kardex.ts';
+import { reportReaderOn } from './prisma-inventory-reports.ts';
 import { Prisma } from './generated/prisma/client.ts';
 
 /**
@@ -265,6 +266,7 @@ function readerOn(client: Tx): InventoryStoreReader {
   return {
     ...kardexReaderOn(client),
     ...countReaderOn(client),
+    ...reportReaderOn(client),
     getItem,
 
     async listVariants(parentId) {

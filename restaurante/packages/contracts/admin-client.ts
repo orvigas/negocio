@@ -103,6 +103,21 @@ import {
   type RecipeVersionResponse,
 } from './inventory-recipes.ts';
 import {
+  inventoryReportPaths,
+  kardexReportResponseSchema,
+  priceHistoryResponseSchema,
+  purchaseReportResponseSchema,
+  reportOptionsResponseSchema,
+  valuationReportResponseSchema,
+  type KardexReportFilter,
+  type KardexReportResponse,
+  type PriceHistoryResponse,
+  type PurchaseReportFilter,
+  type PurchaseReportResponse,
+  type ReportOptionsResponse,
+  type ValuationReportResponse,
+} from './inventory-reports.ts';
+import {
   inventoryKardexPaths,
   itemKardexResponseSchema,
   kardexDocumentDetailKitchenResponseSchema,
@@ -350,6 +365,12 @@ export interface AdminApiClient {
   /** 201 aplicado ahora o 200 si ya estaba aplicado (`replayed: true`). */
   applyInventoryCount(auth: AdminCredentials, id: number, input: InventoryCountApplyRequest): Promise<AdminApiResult<InventoryCountApplyResponse>>;
   cancelInventoryCount(auth: AdminCredentials, id: number): Promise<AdminApiResult<InventoryCountResponse>>;
+  /** Reportes del inventario (REQ-F-053): solo administradores y gerentes; solo lectura. */
+  reportOptions(auth: AdminCredentials): Promise<AdminApiResult<ReportOptionsResponse>>;
+  kardexReport(auth: AdminCredentials, filter?: KardexReportFilter): Promise<AdminApiResult<KardexReportResponse>>;
+  valuationReport(auth: AdminCredentials, filter?: { date?: string; page?: string }): Promise<AdminApiResult<ValuationReportResponse>>;
+  purchaseReport(auth: AdminCredentials, filter?: PurchaseReportFilter): Promise<AdminApiResult<PurchaseReportResponse>>;
+  priceHistory(auth: AdminCredentials, itemId: number, filter?: { from?: string; to?: string }): Promise<AdminApiResult<PriceHistoryResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -554,5 +575,16 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     captureInventoryCount: (auth, id, input) => request('POST', inventoryCountPaths.capture(id), { auth, body: input, schema: inventoryCountCaptureResponseSchema }),
     applyInventoryCount: (auth, id, input) => request('POST', inventoryCountPaths.apply(id), { auth, body: input, schema: inventoryCountApplyResponseSchema, expect: [200, 201] }),
     cancelInventoryCount: (auth, id) => request('POST', inventoryCountPaths.cancel(id), { auth, body: {}, schema: inventoryCountResponseSchema }),
+    reportOptions: (auth) => request('GET', inventoryReportPaths.options, { auth, schema: reportOptionsResponseSchema }),
+    kardexReport: (auth, { from, to, itemId, categoryId, type, actorId, documentId, page } = {}) =>
+      request(
+        'GET',
+        `${inventoryReportPaths.kardex}${spanishQuery([['desde', from], ['hasta', to], ['articulo', itemId], ['categoria', categoryId], ['tipo', type], ['usuario', actorId], ['documento', documentId], ['pagina', page]])}`,
+        { auth, schema: kardexReportResponseSchema },
+      ),
+    valuationReport: (auth, { date, page } = {}) => request('GET', `${inventoryReportPaths.valuation}${spanishQuery([['fecha', date], ['pagina', page]])}`, { auth, schema: valuationReportResponseSchema }),
+    purchaseReport: (auth, { from, to, supplierId, itemId, page } = {}) =>
+      request('GET', `${inventoryReportPaths.purchases}${spanishQuery([['desde', from], ['hasta', to], ['proveedor', supplierId], ['articulo', itemId], ['pagina', page]])}`, { auth, schema: purchaseReportResponseSchema }),
+    priceHistory: (auth, itemId, { from, to } = {}) => request('GET', `${inventoryReportPaths.prices(itemId)}${spanishQuery([['desde', from], ['hasta', to]])}`, { auth, schema: priceHistoryResponseSchema }),
   });
 }

@@ -24,6 +24,8 @@ export * from './recipe-graph.ts';
 export * from './recipe-repository.ts';
 export * from './recipe-schema.ts';
 export * from './reorder.ts';
+export * from './report-repository.ts';
+export * from './report-schema.ts';
 export * from './supplier-repository.ts';
 export * from './supplier-schema.ts';
 export { searchKey } from './text.ts';

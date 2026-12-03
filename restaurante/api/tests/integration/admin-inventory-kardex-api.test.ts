@@ -14,6 +14,11 @@ import {
   kardexOptionsKitchenResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  kardexReportResponseSchema,
+  priceHistoryResponseSchema,
+  purchaseReportResponseSchema,
+  reportOptionsResponseSchema,
+  valuationReportResponseSchema,
   inventoryCountApplyResponseSchema,
   inventoryCountDetailResponseSchema,
   inventoryCountResponseSchema,
@@ -491,5 +496,59 @@ describe('conteos físicos (REQ-F-052, RF-T4-4 y RN-T4-4)', () => {
     const reversal = await post(h, ana, `${I}/documentos/${result.documentId}/reversion`, { reason: 'No' }, { 'Idempotency-Key': 'reversion-de-conteo-000001' });
     expect([reversal.res.status, (reversal.json as { error: { code: string } }).error.code]).toEqual([409, 'COUNT_NOT_REVERSIBLE']);
     expect((await call(h.url, `${I}/conteos/999`, ana)).status).toBe(404);
+  });
+});
+
+describe('reportes del inventario (REQ-F-053, PR 1)', () => {
+  const REPORTS = [`${I}/reportes/opciones`, `${I}/reportes/kardex`, `${I}/reportes/valorizacion`, `${I}/reportes/compras`, `${I}/reportes/precios/1`];
+
+  it('CA-1: Cocina y el editor reciben 403 FORBIDDEN_ROLE sin datos; sin sesión, 401', async () => {
+    const h = await startAdmin({ users: [MOLOTES_EDITOR, KITCHEN] });
+    for (const user of [MOLOTES_EDITOR, KITCHEN]) {
+      const auth = await session(h.url, user);
+      for (const path of REPORTS) {
+        const res = await call(h.url, path, auth);
+        const body = (await res.json()) as Record<string, unknown>;
+        expect([res.status, (body.error as { code: string }).code, Object.keys(body)], `${user.role} ${path}`).toEqual([403, 'FORBIDDEN_ROLE', ['error']]);
+      }
+    }
+    for (const path of REPORTS) expect((await call(h.url, path, null)).status, path).toBe(401);
+  });
+
+  it('CA-1 y CA-12: el gerente y el administrador consultan con filtros en español; los errores van en el parámetro de la query; no se escribe nada (CA-14)', async () => {
+    const h = await startAdmin({ users: [ADMIN, MANAGER] });
+    const ana = await session(h.url, MANAGER);
+    const { masa } = await catalog(h, ana);
+    await post(h, ana, `${I}/documentos/compras`, purchaseBody(masa.id), { 'Idempotency-Key': KEY });
+    const documents = h.inventoryStore.state.documents.length;
+    const movements = h.inventoryStore.state.movements.length;
+    for (const user of [ADMIN, MANAGER]) {
+      const auth = await session(h.url, user);
+      const get = async (path: string) => {
+        const res = await call(h.url, path, auth);
+        expect(res.status, path).toBe(200);
+        return (await res.json()) as unknown;
+      };
+      expect(reportOptionsResponseSchema.parse(await get(`${I}/reportes/opciones`)).items.map((item) => item.name)).toEqual(['Masa ficticia']);
+      const kardex = kardexReportResponseSchema.parse(await get(`${I}/reportes/kardex?desde=${TODAY}&hasta=${TODAY}&articulo=${masa.id}&tipo=compra`));
+      expect([kardex.lines.map((line) => [line.quantity, line.itemName]), kardex.balance?.opening, kardex.balance?.closing]).toEqual([[['50.000', 'Masa ficticia']], '0.000', '50.000']);
+      const valuation = valuationReportResponseSchema.parse(await get(`${I}/reportes/valorizacion`));
+      expect([valuation.date, valuation.totals.positiveValue]).toEqual([null, '1000.00']);
+      const purchases = purchaseReportResponseSchema.parse(await get(`${I}/reportes/compras?desde=${TODAY}&hasta=${TODAY}`));
+      expect(purchases.rows.map((row) => [row.amount, row.reversed])).toEqual([['1000.00', false]]);
+      const prices = priceHistoryResponseSchema.parse(await get(`${I}/reportes/precios/${masa.id}?desde=${TODAY}&hasta=${TODAY}`));
+      expect(prices.entries.map((entry) => [entry.unitCost, entry.variation])).toEqual([['20.0000', null]]);
+    }
+
+    const invalid = await call(h.url, `${I}/reportes/kardex?desde=2026-02-30&articulo=abc&pagina=0`, ana);
+    expect(invalid.status).toBe(422);
+    expect(Object.keys(validationErrorSchema.parse(await invalid.json()).error.fields ?? {}).sort()).toEqual(['articulo', 'desde', 'pagina']);
+    const future = await call(h.url, `${I}/reportes/valorizacion?fecha=2099-01-01`, ana);
+    expect([future.status, Object.keys(validationErrorSchema.parse(await future.json()).error.fields ?? {})]).toEqual([422, ['fecha']]);
+    const unknown = await call(h.url, `${I}/reportes/compras?proveedor=999`, ana);
+    expect([unknown.status, Object.keys(validationErrorSchema.parse(await unknown.json()).error.fields ?? {})]).toEqual([422, ['proveedor']]);
+    expect((await call(h.url, `${I}/reportes/precios/999`, ana)).status).toBe(404);
+    expect((await call(h.url, `${I}/reportes/precios/abc`, ana)).status).toBe(404);
+    expect([h.inventoryStore.state.documents.length, h.inventoryStore.state.movements.length]).toEqual([documents, movements]);
   });
 });

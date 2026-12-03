@@ -27,8 +27,8 @@ import type { Prisma } from './generated/prisma/client.ts';
 
 type Tx = Prisma.TransactionClient;
 
-const DOCUMENT_INCLUDE = { reversedBy: { select: { id: true } }, production: true } as const satisfies Prisma.InventoryDocumentInclude;
-type DocumentRow = Prisma.InventoryDocumentGetPayload<{ include: typeof DOCUMENT_INCLUDE }>;
+export const DOCUMENT_INCLUDE = { reversedBy: { select: { id: true } }, production: true } as const satisfies Prisma.InventoryDocumentInclude;
+export type DocumentRow = Prisma.InventoryDocumentGetPayload<{ include: typeof DOCUMENT_INCLUDE }>;
 type MovementRow = Prisma.InventoryMovementGetPayload<object>;
 type StockDbRow = Prisma.InventoryStockGetPayload<object>;
 
@@ -58,7 +58,7 @@ const toStock = (row: StockDbRow): StockRow => ({
   updatedAt: row.updatedAt,
 });
 
-const toDocument = (row: DocumentRow): KardexDocument => ({
+export const toDocument = (row: DocumentRow): KardexDocument => ({
   id: row.id,
   type: row.type,
   occurredOn: fromDateColumn(row.occurredOn),
@@ -88,7 +88,7 @@ const toDocument = (row: DocumentRow): KardexDocument => ({
   reversedById: row.reversedBy?.id ?? null,
 });
 
-const toMovement = (row: MovementRow): KardexMovement => ({
+export const toMovement = (row: MovementRow): KardexMovement => ({
   id: row.id,
   documentId: row.documentId,
   line: row.line,

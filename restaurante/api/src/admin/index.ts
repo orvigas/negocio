@@ -2,7 +2,7 @@ import type { Freshness } from '@restaurante/contracts';
 import type { BotControl, BotProvider } from '@restaurante/core/bot-control';
 import type { PageRepository, ProductRepository, ProductView } from '@restaurante/core/catalog';
 import type { QuoteCatalogSource } from '@restaurante/core/cotizador';
-import type { CountRepository, InventoryCategory, InventoryCount, InventoryItem, InventoryRepository, KardexRepository, RecipeRepository, SaveRecipeResult, Supplier, SupplierRepository } from '@restaurante/core/inventory';
+import type { CountRepository, InventoryCategory, InventoryCount, InventoryItem, InventoryRepository, KardexRepository, RecipeRepository, ReportRepository, SaveRecipeResult, Supplier, SupplierRepository } from '@restaurante/core/inventory';
 import {
   createLoginThrottle,
   createSessionStore,
@@ -20,6 +20,7 @@ import { createIdempotencyStore } from './idempotency.ts';
 import { createInventoryCountRoutes, type InventoryCountRoutes } from './inventory-count-routes.ts';
 import { createInventoryKardexRoutes, type InventoryKardexRoutes } from './inventory-kardex-routes.ts';
 import { createInventoryRecipeRoutes, type InventoryRecipeRoutes } from './inventory-recipe-routes.ts';
+import { createInventoryReportRoutes, type InventoryReportRoutes } from './inventory-report-routes.ts';
 import { createInventoryRoutes, type InventoryRoutes } from './inventory-routes.ts';
 import { createInventorySupplierRoutes, type InventorySupplierRoutes } from './inventory-supplier-routes.ts';
 import { createPageRoutes, type PageRoutes } from './page-routes.ts';
@@ -38,6 +39,7 @@ import { createUserRoutes, type UserRoutes } from './user-routes.ts';
  * Desde REQ-F-050, las recetas del inventario y su costo teórico (los mismos roles), con el suyo.
  * Desde REQ-F-051, los proveedores, el Kardex y las existencias (los mismos roles), con los suyos.
  * Desde REQ-F-052, los conteos físicos (los mismos roles; Cocina no), con su repositorio.
+ * Desde REQ-F-053, los reportes del inventario (solo lectura; los mismos roles, Cocina no), con el suyo.
  */
 export function createAdminRoutes({
   users,
@@ -52,6 +54,7 @@ export function createAdminRoutes({
   suppliers,
   kardex,
   counts,
+  reports,
   timeZone,
   hashParams,
   now = () => new Date(),
@@ -77,12 +80,14 @@ export function createAdminRoutes({
   kardex: KardexRepository;
   /** Conteos físicos (REQ-F-052). */
   counts: CountRepository;
+  /** Reportes del inventario (REQ-F-053). */
+  reports: ReportRepository;
   timeZone: string;
   /** Costo de scrypt del hash ficticio y de las contraseñas nuevas (las pruebas lo bajan). */
   hashParams?: PasswordHashParams;
   now?: () => Date;
   logger?: Logger;
-}): { session: SessionRoutes; products: ProductRoutes; pages: PageRoutes; users: UserRoutes; account: AccountRoutes; bot: BotRoutes; quotes: QuoteRoutes; inventory: InventoryRoutes; recipes: InventoryRecipeRoutes; suppliers: InventorySupplierRoutes; kardex: InventoryKardexRoutes; counts: InventoryCountRoutes } {
+}): { session: SessionRoutes; products: ProductRoutes; pages: PageRoutes; users: UserRoutes; account: AccountRoutes; bot: BotRoutes; quotes: QuoteRoutes; inventory: InventoryRoutes; recipes: InventoryRecipeRoutes; suppliers: InventorySupplierRoutes; kardex: InventoryKardexRoutes; counts: InventoryCountRoutes; reports: InventoryReportRoutes } {
   const sessions = createSessionStore({ now });
   const access = createAdminAccess({ sessions, users, logger });
   return {
@@ -128,5 +133,6 @@ export function createAdminRoutes({
     suppliers: createInventorySupplierRoutes({ access, suppliers, idempotency: createIdempotencyStore<Supplier>({ now: () => now().getTime() }), timeZone, logger }),
     kardex: createInventoryKardexRoutes({ access, kardex, timeZone, logger }),
     counts: createInventoryCountRoutes({ access, counts, idempotency: createIdempotencyStore<InventoryCount>({ now: () => now().getTime() }), timeZone, logger }),
+    reports: createInventoryReportRoutes({ access, reports, timeZone, logger }),
   };
 }

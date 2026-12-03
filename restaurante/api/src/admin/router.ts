@@ -6,6 +6,7 @@ import type { AccountRoutes } from './account-routes.ts';
 import type { BotRoutes } from './bot-routes.ts';
 import type { InventoryCountRoutes } from './inventory-count-routes.ts';
 import type { InventoryKardexRoutes } from './inventory-kardex-routes.ts';
+import type { InventoryReportRoutes } from './inventory-report-routes.ts';
 import type { InventoryRecipeRoutes } from './inventory-recipe-routes.ts';
 import type { InventoryRoutes } from './inventory-routes.ts';
 import type { InventorySupplierRoutes } from './inventory-supplier-routes.ts';
@@ -32,6 +33,7 @@ export function createAdminRouter({
   suppliers,
   kardex,
   counts,
+  reports,
 }: {
   session: SessionRoutes;
   products: ProductRoutes;
@@ -45,6 +47,7 @@ export function createAdminRouter({
   suppliers: InventorySupplierRoutes;
   kardex: InventoryKardexRoutes;
   counts: InventoryCountRoutes;
+  reports: InventoryReportRoutes;
 }): Router {
   const router = new Router({ prefix: ADMIN_API_PREFIX });
 
@@ -120,6 +123,12 @@ export function createAdminRouter({
   router.post('/inventario/conteos/:id/captura', counts.capture);
   router.post('/inventario/conteos/:id/aplicar', counts.apply);
   router.post('/inventario/conteos/:id/cancelar', counts.cancel);
+  // REQ-F-053: reportes del inventario (solo lectura; administradores y gerentes).
+  router.get('/inventario/reportes/opciones', reports.options);
+  router.get('/inventario/reportes/kardex', reports.kardex);
+  router.get('/inventario/reportes/valorizacion', reports.valuation);
+  router.get('/inventario/reportes/compras', reports.purchases);
+  router.get('/inventario/reportes/precios/:id', reports.prices);
   router.get('/inventario/categorias', inventory.listCategories);
   router.post('/inventario/categorias', inventory.createCategory);
   router.put('/inventario/categorias/:id', inventory.renameCategory);

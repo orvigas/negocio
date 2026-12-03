@@ -7,6 +7,7 @@ import { createDocumentViews } from './inventory-documents.ts';
 import { createProductionViews } from './inventory-production.ts';
 import { DOCUMENTS_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH, createKardexViews } from './inventory-kardex.ts';
 import { RECIPES_PATH, createRecipeViews } from './inventory-recipes.ts';
+import { REPORTS_PATH, createReportViews } from './inventory-reports.ts';
 import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.ts';
 import { createPageViews, pagePath } from './page.ts';
 import { QUOTE_BUSINESS, QUOTE_PATH, createQuoteViews } from './quote.ts';
@@ -79,7 +80,8 @@ export type HeaderSection =
   | 'inventory-reorder'
   | 'inventory-documents'
   | 'inventory-suppliers'
-  | 'inventory-counts';
+  | 'inventory-counts'
+  | 'inventory-reports';
 
 const isInventorySection = (section: HeaderSection | undefined): boolean => section !== undefined && section.startsWith('inventory');
 
@@ -166,7 +168,7 @@ export function createViews(renderer: Renderer) {
 
   /**
    * Secciones del inventario (REQ-F-049): artículos, categorías, recetas (REQ-F-050), existencias, documentos y
-   * proveedores (REQ-F-051), y Por reordenar y Conteos (REQ-F-052). Cocina (REQ-F-052, DT-T4-2 y CA-18) solo ve
+   * proveedores (REQ-F-051), Por reordenar y Conteos (REQ-F-052), y Reportes (REQ-F-053). Cocina (REQ-F-052, DT-T4-2 y CA-18) solo ve
    * Recetas, Existencias, Por reordenar y Documentos (los de T4: lotes, mermas, consumo interno y sus reversiones).
    */
   function inventoryNav(section: HeaderSection | undefined, context: PageContext): SafeHtml {
@@ -180,7 +182,9 @@ export function createViews(renderer: Renderer) {
         link(STOCK_PATH, 'Existencias', section === 'inventory-stock'),
         link(REORDER_PATH, 'Por reordenar', section === 'inventory-reorder'),
         link(DOCUMENTS_PATH, 'Documentos', section === 'inventory-documents'),
-        ...(manager ? [link(COUNTS_PATH, 'Conteos', section === 'inventory-counts'), link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers')] : []),
+        ...(manager
+          ? [link(COUNTS_PATH, 'Conteos', section === 'inventory-counts'), link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers'), link(REPORTS_PATH, 'Reportes', section === 'inventory-reports')]
+          : []),
       ]),
     });
   }
@@ -242,6 +246,7 @@ export function createViews(renderer: Renderer) {
     ...createDocumentViews({ render, join, attrs, page, errorSummary, fieldId }),
     ...createProductionViews({ render, join, attrs, page, notice, errorSummary, fieldId }),
     ...createCountViews({ render, join, attrs, page, errorSummary, fieldId, displayDate }),
+    ...createReportViews({ render, join, attrs, page, notice, fieldId, displayDate }),
 
     login({ next, problem }: { next: string; problem?: 'invalid' | 'locked' | 'expired' | 'unavailable' | 'closed' | undefined }): SafeHtml {
       const notices: Record<string, NoticeOptions> = {

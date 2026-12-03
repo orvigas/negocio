@@ -682,6 +682,8 @@ model InventoryDocument {
   @@index([type, id])
   @@index([supplierId, id])
   @@index([sourceDocumentId])
+  /// Compras por fecha del hecho (REQ-F-053, DT-T5-4).
+  @@index([type, occurredOn])
   @@map("inventory_document")
 }
 
@@ -743,6 +745,10 @@ model InventoryMovement {
   @@unique([itemId, seq])
   @@unique([documentId, line])
   @@index([sourceMovementId])
+  /// Kardex filtrable por fecha de registro (REQ-F-053, DT-T5-4).
+  @@index([recordedAt, id])
+  /// Último movimiento de cada artículo hasta un instante (valorización al cierre de un día).
+  @@index([itemId, recordedAt])
   @@map("inventory_movement")
 }
 

@@ -5,6 +5,7 @@ import { IDEMPOTENCY_HEADER, INVENTORY_UNITS, type AdminUser, type ItemStock, ty
 import { createCountDouble, handleCounts, isCountPath, type CountDouble } from './api-double-counts.ts';
 import { createKardexDouble, handleKardex, isKardexPath, type KardexDouble } from './api-double-kardex.ts';
 import { createRecipeState, handleRecipes, recipesUsing, type RecipeState } from './api-double-recipes.ts';
+import { createReportDouble, handleReports, isReportPath, type ReportDouble } from './api-double-reports.ts';
 
 /**
  * Doble de `/api/v1/admin/inventario` (REQ-F-049, T1) para las pruebas de las pantallas. Mismo orden
@@ -33,6 +34,8 @@ export interface InventoryDouble {
   kardex: KardexDouble;
   /** Conteos físicos (REQ-F-052). */
   counts: CountDouble;
+  /** Reportes (REQ-F-053). */
+  reports: ReportDouble;
   /** Cambia un artículo "desde otra sesión" (para el 409). */
   touch(id: number, by: string): void;
 }
@@ -58,6 +61,7 @@ export function createInventoryDouble(): InventoryDouble {
     recipes: createRecipeState(),
     kardex: createKardexDouble(),
     counts: createCountDouble(),
+    reports: createReportDouble(),
     touch(id, by) {
       const found = double.items.find((item) => item.id === id);
       if (found) Object.assign(found, { version: found.version + 1, updatedAt: LATER, updatedBy: by });
@@ -127,6 +131,7 @@ export function handleInventory(ctx: Context, double: InventoryDouble, user: Adm
   if (user.role !== 'admin' && user.role !== 'gerente') return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
   if (isKardexPath(path)) return handleKardex(ctx, double.kardex, double.items, user, path, record);
   if (isCountPath(path)) return handleCounts(ctx, double.counts, double.items, user, path, record);
+  if (isReportPath(path)) return handleReports(ctx, double.reports, path);
   if (path.startsWith('/recetas') || /^\/articulos\/\d+\/(recetas|usado-en)(\/|$)/.test(path)) return handleRecipes(ctx, double, user, path, record);
   const author = user.name;
   const categoryOf = (id: number) => double.categories.find((category) => category.id === id);

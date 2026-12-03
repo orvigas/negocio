@@ -14,12 +14,14 @@ import type { QuoteCatalogSource } from '@restaurante/core/cotizador';
 import {
   createInventoryRepository,
   createCountRepository,
+  createReportRepository,
   createKardexRepository,
   createMemoryInventoryStore,
   createSupplierRepository,
   createRecipeRepository,
   type InventoryRepository,
   type CountRepository,
+  type ReportRepository,
   type KardexRepository,
   type SupplierRepository,
   type MemoryInventoryStore,
@@ -230,6 +232,7 @@ export interface AdminHarness {
   suppliers: SupplierRepository;
   kardex: KardexRepository;
   counts: CountRepository;
+  reports: ReportRepository;
   inventoryStore: MemoryInventoryStore;
 }
 
@@ -296,6 +299,7 @@ export async function startAdmin({
   const suppliers = createSupplierRepository({ store: inventoryStore, now });
   const kardex = createKardexRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
   const counts = createCountRepository({ store: inventoryStore, kardex, now });
+  const reports = createReportRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
   const admin = createAdminRoutes({
     users,
     products,
@@ -309,13 +313,14 @@ export async function startAdmin({
     suppliers,
     kardex,
     counts,
+    reports,
     timeZone: 'America/Mexico_City',
     hashParams: TEST_HASH_PARAMS,
     now,
     logger,
   });
   const { url } = await listenLocal(createApiApp({ store, pages, admin, logger }));
-  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
+  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, reports, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
 }
 
 export interface Session {

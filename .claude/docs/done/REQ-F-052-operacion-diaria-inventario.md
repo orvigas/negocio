@@ -2,9 +2,35 @@
 
 ## Estado
 
-READY_FOR_MERGE
+DONE
 
-PR 3 (conteos físicos y cierre), el último PR de T4. QA aprobado en la ronda 2. El usuario autorizó el commit y el PR a `main` ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`. Commit `74bd233` y PR #216 (https://github.com/orvigas/negocio/pull/216). El PR se abre en borrador y se marca como listo solo con este registro dentro. El usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta que el usuario confirme el merge; entonces pasa a `done/` (T5).
+T4 de la épica de inventario completo en `main` (2026-12-03). El usuario confirmó el merge del PR 3 ("continua") y autorizó el cierre ("haz todo tú, te autorizo"). Pull Requests de T4, todos mergeados en `main` por el usuario:
+
+- PR 1 (reorden y rol Cocina): #213 (https://github.com/orvigas/negocio/pull/213), cabeza `7a3921e`, merge `02860bc` (2026-12-03 00:13:22 UTC).
+- PR 2 (lotes, mermas y consumo interno): #215 (https://github.com/orvigas/negocio/pull/215), commit `641ca53`, cabeza `777c34f`, merge `7925545` (2026-12-03 04:09:08 UTC).
+- PR 3 (conteos físicos y cierre): #216 (https://github.com/orvigas/negocio/pull/216), commit `74bd233`, cabeza `069e5dd`, merge `a5b91ae` (2026-12-03 16:04:42 UTC).
+
+**Despliegue verificado.** La ejecución del CI sobre `a5b91ae` en `main` (47146274580) terminó en `success`: `cambios`, `validado`, `publish`, `vigente` y `deploy` en `success` (las validaciones ya corrieron en el PR). URLs en vivo comprobadas por la sesión principal: landings en 200, admin en 303 a `/acceso` y las rutas nuevas del inventario en 303 a `/acceso`.
+
+**Seguimientos vigentes tras el cierre de T4** (no bloquean el cierre):
+
+1. **DEF-001 (MINOR, PR 3):** si un artículo capturado en un conteo se inactiva antes de aplicarlo, el resumen de errores enlaza a `#f-lines-N-item`, que no existe, y el mensaje no indica la salida (reactivar el artículo o cancelar el conteo). Decisión del usuario: "Dejar como seguimiento (Recomendado)".
+2. **OBS-1 (PR 3):** con `lines: 'x'`, la API responde "Envía como máximo 500 líneas.", que no describe el error de tipo.
+3. **OBS-1 (PR 2):** la reversión de un lote hecha por la `api` anterior lleva como total la suma de las líneas (DT-T4-5). Ya está en la nota de `restaurante/docs/despliegue.md` §6. Al cerrar la épica (T5), valorar si hace falta algo más.
+4. **Seguimientos de T3 que siguen abiertos** (registrados en "Seguimientos tras el cierre de T3" de `.claude/docs/done/REQ-F-051-kardex-compras-cpp-existencias.md`; este cierre no comprueba su estado en el VPS):
+   - 2: reinstalación manual de `ops/backup` en el VPS tras desplegar la épica;
+   - 3: importación de los datos reales (PT-5);
+   - 4: simulacro de restauración (`verify-backup.sh --drill`), a cargo del usuario;
+   - 7: observaciones anotadas sin cambios (OBS-13, OBS-17, OBS-18, OBS-25, OBS-28, OBS-29, OBS-31, OBS-32 y OBS-33);
+   - 8: revisión manual del datalist en un teléfono real (OBS-31).
+
+   El seguimiento 5 de T3 (decimales de las recetas) quedó absorbido por T4 (PV-T4-5, RF-T4-9 y CA-22, PR 1). El 1 (PR de la épica a `main`) y el 6 (OBS-24) ya estaban cerrados.
+
+El DEF-001 del PR 2 (ayuda de Cocina sin costos) quedó corregido en el PR 3. La épica (REQ-F-049) sigue en `in-progress/` hasta T5 (REQ-F-053).
+
+Histórico de estados de T4:
+
+READY_FOR_MERGE. PR 3 (conteos físicos y cierre), el último PR de T4. QA aprobado en la ronda 2. El usuario autorizó el commit y el PR a `main` ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`. Commit `74bd233` y PR #216 (https://github.com/orvigas/negocio/pull/216). El PR se abre en borrador y se marca como listo solo con este registro dentro. El usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta que el usuario confirme el merge; entonces pasa a `done/` (T5).
 
 **Seguimientos posteriores a T4:**
 - **DEF-001 (MINOR, PR 3):** el error del artículo inactivado entre la captura y la aplicación tiene dos problemas: el enlace del resumen a `#f-lines-N-item` no tiene destino, y el mensaje no indica la salida (reactivar el artículo o cancelar el conteo).
@@ -3488,3 +3514,4 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
   La limpieza se comprobó. Estado `QA_APPROVED`.
 - 2026-12-03, senior-fullstack (T4, PR 3): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR"). Commit en `feature/REQ-F-052-operacion-diaria-inventario-conteos`, que incluye las ediciones de `.claude/CLAUDE.md` §8 y de `.claude/agents/senior-fullstack.md` que aplicó la sesión principal con la autorización expresa del usuario. PR a `main` abierto en borrador, que se marca como listo con este registro dentro. Seguimientos posteriores a T4: DEF-001 y OBS-1 del PR 3, y OBS-1 del PR 2. Estado `READY_FOR_MERGE`.
 - 2026-12-03, senior-fullstack (T4, PR 3): se registra el PR #216 (https://github.com/orvigas/negocio/pull/216), con el commit `74bd233`. Este registro entra en el PR antes de marcarlo como listo; el CI se comprueba después con `gh pr checks`.
+- 2026-12-03, senior-fullstack (T5): el usuario confirmó el merge del PR 3 ("continua") y autorizó el cierre con un PR de documentación ("haz todo tú, te autorizo"). PR #213 (merge `02860bc`), #215 (merge `7925545`) y #216 (merge `a5b91ae`, 2026-12-03 16:04:42 UTC), mergeados en `main`; despliegue de `a5b91ae` en `success` (`publish`, `vigente` y `deploy`). Ticket movido a `done/` con estado `DONE`. Seguimientos vigentes: DEF-001 y OBS-1 del PR 3, OBS-1 del PR 2 y los de T3 que siguen abiertos (2, 3, 4, 7 y 8). Se actualizan las referencias del marco de la épica (REQ-F-049).

@@ -1,3 +1,5 @@
+import type { InventoryItem } from './item-schema.ts';
+
 /**
  * Kardex del inventario (REQ-F-051, T3): tipos de documento y de movimiento, listas cerradas y la forma
  * de los datos que guarda el store. Los tipos, el criterio de costo y los motivos se guardan como
@@ -5,7 +7,7 @@
  * versión posterior) se muestra como «tipo no reconocido» sin romper la lectura.
  */
 
-/** Todos los tipos de movimiento y de documento. `conteo` (T4, PR 3) y los de E2 están reservados: nadie los escribe aún. */
+/** Todos los tipos de movimiento y de documento. Los de E2 (`venta` y `devolucion_venta`) están reservados: nadie los escribe aún. */
 export const MOVEMENT_TYPES = Object.freeze([
   'saldo_inicial',
   'compra',
@@ -28,7 +30,8 @@ export type T3DocumentType = (typeof T3_DOCUMENT_TYPES)[number];
 /** Tipos que se escriben en T4 (REQ-F-052): lote de producción, merma y consumo interno. */
 export const T4_DOCUMENT_TYPES = Object.freeze(['produccion', 'merma', 'consumo_interno'] as const satisfies readonly MovementType[]);
 export type T4DocumentType = (typeof T4_DOCUMENT_TYPES)[number];
-export type WrittenDocumentType = T3DocumentType | T4DocumentType;
+/** El documento Conteo (REQ-F-052, RF-T4-4) lo genera el sistema al aplicar un conteo físico; no lo ve Cocina. */
+export type WrittenDocumentType = T3DocumentType | T4DocumentType | 'conteo';
 
 /**
  * Documentos que ve Cocina (REQ-F-052, DT-T4-2): los de T4 de todos los usuarios y las reversiones de esos
@@ -76,7 +79,22 @@ export type InternalUseReason = (typeof INTERNAL_USE_REASONS)[number];
 /** Tipos de artículo que llevan existencias (RN-T3-1; P-4: también se compran Intermedios). */
 export const STOCK_ITEM_TYPES = Object.freeze(['insumo', 'intermedio', 'reventa'] as const);
 
+/** RN-T3-1: motivo por el que el artículo no admite movimientos, o null. */
+export function stockItemProblem(item: InventoryItem | undefined, allowInactive: boolean): string | null {
+  if (!item) return 'El artículo no existe.';
+  if (item.kind === 'parent') return 'Un artículo padre no lleva existencias: elige una de sus variantes.';
+  if (!(STOCK_ITEM_TYPES as readonly string[]).includes(item.type)) return 'Un Compuesto no lleva existencias: solo tiene receta y costo.';
+  if (!item.inventoriable) return 'El artículo no es inventariable: no lleva existencias.';
+  if (!item.active && !allowInactive) return 'El artículo está inactivo.';
+  return null;
+}
+
 export const DOCUMENT_MAX_LINES = 50;
+/**
+ * Tope de líneas del documento Conteo (REQ-F-052, DT-T4-1): exento del máximo de 50 porque no se captura
+ * línea a línea, lo genera el sistema; también es el máximo de artículos capturados en un conteo.
+ */
+export const COUNT_MAX_LINES = 500;
 export const REFERENCE_MAX = 40;
 export const DOCUMENT_NOTE_MAX = 400;
 /** Fecha del hecho: hoy o hasta 31 días atrás (RN-T3-3, DT-8). */

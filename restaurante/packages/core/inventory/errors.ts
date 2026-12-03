@@ -363,3 +363,30 @@ export class IncompleteCostUnconfirmedError extends InventoryError {
     this.missing = missing;
   }
 }
+
+/** REQ-F-052 (RF-T4-4): el conteo no existe. */
+export class CountNotFoundError extends InventoryError {
+  constructor() {
+    super('Conteo no encontrado');
+    this.name = 'CountNotFoundError';
+  }
+}
+
+/** REQ-F-052 (RN-T4-4 y PV-T4-4): ya hay un conteo abierto; `countId` es el abierto (null si no se pudo leer). */
+export class CountAlreadyOpenError extends InventoryError {
+  readonly countId: number | null;
+
+  constructor(countId: number | null) {
+    super('Ya hay un conteo abierto: termínalo o cancélalo antes de abrir otro.');
+    this.name = 'CountAlreadyOpenError';
+    this.countId = countId;
+  }
+}
+
+/** REQ-F-052 (RN-T4-4): un conteo aplicado o cancelado ya no se modifica. */
+export class CountClosedError extends InventoryError {
+  constructor() {
+    super('El conteo ya está cerrado (aplicado o cancelado): no se puede modificar.');
+    this.name = 'CountClosedError';
+  }
+}

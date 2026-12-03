@@ -5,6 +5,7 @@ import type { AdminController } from './controllers/admin.ts';
 import type { BotController } from './controllers/bot.ts';
 import type { DocumentController } from './controllers/inventory-documents.ts';
 import type { KardexController } from './controllers/inventory-kardex.ts';
+import type { CountController } from './controllers/inventory-counts.ts';
 import type { ProductionController } from './controllers/inventory-production.ts';
 import type { RecipeController } from './controllers/inventory-recipes.ts';
 import type { InventoryController } from './controllers/inventory.ts';
@@ -83,6 +84,7 @@ export function createRouter({
   kardex,
   documents,
   production,
+  counts,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -95,6 +97,7 @@ export function createRouter({
   kardex: KardexController;
   documents: DocumentController;
   production: ProductionController;
+  counts: CountController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -152,6 +155,17 @@ export function createRouter({
   // REQ-F-052: lote en dos pasos (vista previa y registro); antes que /nuevo/:tipo.
   router.get('/inventario/documentos/nuevo/lote', production.newProduction);
   router.post('/inventario/documentos/nuevo/lote', production.submit);
+  // REQ-F-052: conteos físicos (solo administradores y gerentes). `nuevo` antes que `:id`.
+  router.get('/inventario/conteos', counts.list);
+  router.get('/inventario/conteos/nuevo', counts.newCount);
+  router.post('/inventario/conteos/nuevo', counts.open);
+  router.get('/inventario/conteos/:id', counts.show);
+  router.get('/inventario/conteos/:id/captura', counts.sheet);
+  router.post('/inventario/conteos/:id/captura', counts.capture);
+  router.get('/inventario/conteos/:id/revisar', counts.review);
+  router.post('/inventario/conteos/:id/revisar', counts.apply);
+  router.get('/inventario/conteos/:id/cancelar', counts.cancelForm);
+  router.post('/inventario/conteos/:id/cancelar', counts.cancel);
   // REQ-F-051 (PR 3b): formularios con líneas (y la merma y el consumo interno de REQ-F-052); antes que /documentos/:id.
   router.get('/inventario/documentos/nuevo/:tipo', documents.newDocument);
   router.post('/inventario/documentos/nuevo/:tipo', documents.createDocument);

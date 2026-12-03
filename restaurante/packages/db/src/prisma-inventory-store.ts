@@ -30,6 +30,7 @@ import {
 
 import type { Database } from './client.ts';
 import { databaseErrorDetails, isTransactionConflict, isUniqueViolation, toUnavailable } from './errors.ts';
+import { countReaderOn, countTxOn } from './prisma-count.ts';
 import { kardexReaderOn, kardexTxOn } from './prisma-kardex.ts';
 import { Prisma } from './generated/prisma/client.ts';
 
@@ -60,7 +61,8 @@ import { Prisma } from './generated/prisma/client.ts';
  *   crea antes las que falten (un artículo creado por una imagen anterior; también tras el TRUNCATE de
  *   las pruebas).
  * - `hasMovements` es `last_seq > 0`; `isInUse` lo incluye (RN-T3-11).
- * - Kardex (documentos, movimientos y existencias): `prisma-kardex.ts`. `kardexTransaction` es READ
+ * - Kardex (documentos, movimientos y existencias): `prisma-kardex.ts`. Conteos físicos (REQ-F-052):
+ *   `prisma-count.ts`. `kardexTransaction` es READ
  *   COMMITTED (DT-13): el orden de bloqueo lo fija core (documento de origen y existencias por id).
  */
 
@@ -262,6 +264,7 @@ function readerOn(client: Tx): InventoryStoreReader {
   };
   return {
     ...kardexReaderOn(client),
+    ...countReaderOn(client),
     getItem,
 
     async listVariants(parentId) {
@@ -390,6 +393,7 @@ function txOn(tx: Tx): InventoryStoreTx {
   return {
     ...readerOn(tx),
     ...kardexTxOn(tx),
+    ...countTxOn(tx),
 
     async activeItemIdByNameKey(nameKey) {
       const row = await tx.inventoryItem.findUnique({ where: { activeNameKey: nameKey }, select: { id: true } });

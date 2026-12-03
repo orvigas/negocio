@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   AlreadyReversedError,
+  CountAlreadyOpenError,
   InventoryValidationError,
   businessDate,
+  createCountRepository,
   createInventoryRepository,
   createKardexRepository,
   createRecipeRepository,
@@ -272,6 +274,49 @@ describe('lote de producción en MySQL (REQ-F-052, T4)', () => {
     const expected = out.unitCost?.toFixed(4) === '25.0000' ? '25.0000' : '25.8824';
     expect(out.unitCost?.toFixed(4)).toMatch(/^(25|20)\.0000$/);
     expect(await stockOf(prisma, tomate.id)).toMatchObject({ quantity: '17.000', avgCost: expected, lastSeq: 3 });
+    expect((await verify()).issues).toEqual([]);
+  });
+});
+
+describe('conteos en MySQL (REQ-F-052, T4, RN-T4-4)', () => {
+  it('PV-T4-4: dos aperturas simultáneas abren un solo conteo y la otra recibe el abierto; las líneas se leen tras reiniciar; cancelado, se abre otro', async () => {
+    const { prisma, store, kardex, insumo, ana, purchase } = await setup();
+    const masa = await insumo('Masa de maíz');
+    await purchase([{ itemId: masa.id, quantity: '2', amount: '40.00' }]);
+    await kardex.createAdjustment({ occurredOn: businessDate(new Date(), TZ), reason: 'error_captura', lines: [{ itemId: masa.id, direction: 'salida', quantity: '3.5', unit: 'kg' }] }, ana);
+    const counts = createCountRepository({ store, kardex });
+    const results = await Promise.allSettled([counts.open({}, ana), counts.open({}, ana)]);
+    const opened = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+    const refused = results.flatMap((result) => (result.status === 'rejected' ? [result.reason as unknown] : []));
+    expect(opened).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toBeInstanceOf(CountAlreadyOpenError);
+    expect((refused[0] as CountAlreadyOpenError).countId).toBe(opened[0]?.id);
+
+    const id = opened[0]?.id ?? 0;
+    await counts.capture(id, { lines: [{ itemId: masa.id, quantity: '0', unit: 'kg' }] }, ana);
+    const restarted = createCountRepository({ store: createPrismaInventoryStore({ prisma }), kardex });
+    const [line] = (await restarted.get(id)).entries;
+    expect([formatDecimal(line?.line.countedQuantity ?? 0n), formatDecimal(line?.line.theoreticalQuantity ?? 0n), formatDecimal(line?.difference ?? 0n)]).toEqual(['0.000', '-1.500', '1.500']);
+    await restarted.cancel(id, ana);
+    await expect(restarted.open({}, ana)).resolves.toMatchObject({ status: 'abierto' });
+  });
+
+  it('CA-25: aplicar un conteo mientras ocurre una salida del mismo artículo deja la existencia según CA-16, en cualquier orden', async () => {
+    const { prisma, store, kardex, insumo, ana, purchase, today, verify } = await setup();
+    const masa = await insumo('Masa de maíz');
+    await purchase([{ itemId: masa.id, quantity: '12', amount: '240.00' }]);
+    const counts = createCountRepository({ store, kardex });
+    const count = await counts.open({}, ana);
+    await counts.capture(count.id, { lines: [{ itemId: masa.id, quantity: '10', unit: 'kg' }] }, ana);
+    const [applied, waste] = await Promise.all([
+      counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'merma_no_registrada' }] }, ana),
+      kardex.createWaste({ occurredOn: today, reason: 'caducidad', lines: [{ itemId: masa.id, quantity: '3', unit: 'kg' }] }, ana),
+    ]);
+    expect([applied.count.status, waste.document.type]).toEqual(['aplicado', 'merma']);
+    const moves = await prisma.inventoryMovement.findMany({ where: { documentId: applied.document?.id ?? 0 } });
+    expect(moves.map((move) => [move.quantity.toFixed(3), move.unitCost?.toFixed(4)])).toEqual([['-2.000', '20.0000']]);
+    expect(await stockOf(prisma, masa.id)).toMatchObject({ quantity: '7.000', avgCost: '20.0000' });
     expect((await verify()).issues).toEqual([]);
   });
 });

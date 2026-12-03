@@ -827,6 +827,19 @@ la base. La reversión de un lote hecha con esa versión lleva como total la sum
 puede no coincidir con el total del lote (la cadena del Kardex queda correcta). Tras volver a
 avanzar, comprueba el Kardex con `inventory:verify` (debe terminar con 0).
 
+La migración `inventario_conteos` (PR 3 de REQ-F-052: conteos físicos) también es aditiva: crea
+`inventory_count` e `inventory_count_line`, que la versión anterior no lee, y no requiere pasos de
+vuelta atrás. Con una `api` anterior:
+
+- no hay pantallas de conteos y un conteo abierto queda abierto en la base: al volver a avanzar se
+  puede seguir capturando, aplicar o cancelar;
+- un documento Conteo ya aplicado se ve en la lista y el detalle de documentos, sin el enlace a su
+  conteo ni los motivos (que siguen en la base);
+- esa versión ya rechaza revertir un Conteo (409 `COUNT_NOT_REVERSIBLE`, del PR 2), así que la
+  cadena no cambia.
+
+Tras volver a avanzar, comprueba el Kardex con `inventory:verify` (debe terminar con 0).
+
 ### Vuelta atrás tras el corte de la página (REQ-F-044)
 
 Histórico: solo aplica a las versiones anteriores a REQ-F-045, que se arrancan con el compose de su
@@ -1049,7 +1062,8 @@ gzip -dc backups/<archivo>.sql.gz | $C exec -T mysql sh -c 'exec mysql -uroot -p
      `inventory_change`;
    - las recetas de REQ-F-050;
    - el Kardex de REQ-F-051: `inventory_supplier`, `inventory_stock`, `inventory_document` e
-     `inventory_movement`, y los lotes de REQ-F-052 (`inventory_production`).
+     `inventory_movement`, y los lotes y conteos de REQ-F-052 (`inventory_production`,
+     `inventory_count` e `inventory_count_line`).
 
    Con un volcado anterior a la épica, el inventario queda vacío. Con la `api` arrancada,
    comprueba el Kardex con `$C exec -T api node scripts/inventory-verify.ts` (debe terminar con 0).
@@ -1112,7 +1126,8 @@ REQ-F-019. Objetivo: perder como mucho 24 h de datos (RPO) y recuperar el servic
     desde REQ-F-049: `inventory_category`, `inventory_item`, `inventory_item_unit`, `inventory_sku`
     e `inventory_change`, más las recetas de REQ-F-050 y el Kardex de REQ-F-051
     (`inventory_supplier`, `inventory_stock`, `inventory_document` e `inventory_movement`) y los
-    lotes de REQ-F-052 (`inventory_production`), sin cambiar
+    lotes y conteos de REQ-F-052 (`inventory_production`, `inventory_count` e
+    `inventory_count_line`), sin cambiar
     los scripts);
   - un manifiesto con los conteos de `user` y `product`, la última migración, las imágenes (desde
     REQ-F-051 también la de la `api`, `api_image`, vacía si `state/release.env` no la tiene) y el

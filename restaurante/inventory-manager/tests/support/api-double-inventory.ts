@@ -2,6 +2,7 @@ import type { Context } from 'koa';
 
 import { IDEMPOTENCY_HEADER, INVENTORY_UNITS, type AdminUser, type ItemStock, type InventoryHistoryEntry, type InventoryItem, type InventoryItemKind, type InventoryItemType, type InventoryUnit } from '@restaurante/contracts';
 
+import { createCountDouble, handleCounts, isCountPath, type CountDouble } from './api-double-counts.ts';
 import { createKardexDouble, handleKardex, isKardexPath, type KardexDouble } from './api-double-kardex.ts';
 import { createRecipeState, handleRecipes, recipesUsing, type RecipeState } from './api-double-recipes.ts';
 
@@ -30,6 +31,8 @@ export interface InventoryDouble {
   recipes: RecipeState;
   /** Kardex, existencias y proveedores (REQ-F-051). */
   kardex: KardexDouble;
+  /** Conteos físicos (REQ-F-052). */
+  counts: CountDouble;
   /** Cambia un artículo "desde otra sesión" (para el 409). */
   touch(id: number, by: string): void;
 }
@@ -54,6 +57,7 @@ export function createInventoryDouble(): InventoryDouble {
     history: new Map(),
     recipes: createRecipeState(),
     kardex: createKardexDouble(),
+    counts: createCountDouble(),
     touch(id, by) {
       const found = double.items.find((item) => item.id === id);
       if (found) Object.assign(found, { version: found.version + 1, updatedAt: LATER, updatedBy: by });
@@ -122,6 +126,7 @@ export function handleInventory(ctx: Context, double: InventoryDouble, user: Adm
   }
   if (user.role !== 'admin' && user.role !== 'gerente') return fail(ctx, 403, 'FORBIDDEN_ROLE', FORBIDDEN_MESSAGE);
   if (isKardexPath(path)) return handleKardex(ctx, double.kardex, double.items, user, path, record);
+  if (isCountPath(path)) return handleCounts(ctx, double.counts, double.items, user, path, record);
   if (path.startsWith('/recetas') || /^\/articulos\/\d+\/(recetas|usado-en)(\/|$)/.test(path)) return handleRecipes(ctx, double, user, path, record);
   const author = user.name;
   const categoryOf = (id: number) => double.categories.find((category) => category.id === id);

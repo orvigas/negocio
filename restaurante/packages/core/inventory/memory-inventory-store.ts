@@ -1,6 +1,7 @@
 import { DatabaseUnavailableError } from '../shared/index.ts';
 import type { InventoryCategory } from './category-schema.ts';
-import { AlreadyReversedError, CategoryNameTakenError, IdempotencyRaceError, InventoryBusyError, ItemNameTakenError, SkuTakenError, SupplierNameTakenError } from './errors.ts';
+import type { CountLine, InventoryCount } from './count-schema.ts';
+import { AlreadyReversedError, CategoryNameTakenError, CountAlreadyOpenError, IdempotencyRaceError, InventoryBusyError, ItemNameTakenError, SkuTakenError, SupplierNameTakenError } from './errors.ts';
 import type { InventoryItem } from './item-schema.ts';
 import type {
   CategoryWithUsage,
@@ -43,6 +44,9 @@ export interface MemoryInventoryState {
   /** Documentos del Kardex (sin `reversedById`, que se calcula al leer). */
   documents: Omit<KardexDocument, 'reversedById'>[];
   movements: KardexMovement[];
+  /** Conteos físicos y sus líneas (REQ-F-052). */
+  counts: InventoryCount[];
+  countLines: CountLine[];
   nextCategoryId: number;
   nextItemId: number;
   nextChangeId: number;
@@ -50,6 +54,7 @@ export interface MemoryInventoryState {
   nextSupplierId: number;
   nextDocumentId: number;
   nextMovementId: number;
+  nextCountId: number;
 }
 
 export interface MemoryInventoryStore extends InventoryStore {
@@ -74,6 +79,8 @@ const emptyState = (): MemoryInventoryState => ({
   stock: new Map(),
   documents: [],
   movements: [],
+  counts: [],
+  countLines: [],
   nextCategoryId: 1,
   nextItemId: 1,
   nextChangeId: 1,
@@ -81,6 +88,7 @@ const emptyState = (): MemoryInventoryState => ({
   nextSupplierId: 1,
   nextDocumentId: 1,
   nextMovementId: 1,
+  nextCountId: 1,
 });
 
 const copyState = (state: MemoryInventoryState): MemoryInventoryState => ({
@@ -94,6 +102,8 @@ const copyState = (state: MemoryInventoryState): MemoryInventoryState => ({
   stock: structuredClone(state.stock),
   documents: structuredClone(state.documents),
   movements: structuredClone(state.movements),
+  counts: structuredClone(state.counts),
+  countLines: structuredClone(state.countLines),
   nextCategoryId: state.nextCategoryId,
   nextItemId: state.nextItemId,
   nextChangeId: state.nextChangeId,
@@ -101,6 +111,7 @@ const copyState = (state: MemoryInventoryState): MemoryInventoryState => ({
   nextSupplierId: state.nextSupplierId,
   nextDocumentId: state.nextDocumentId,
   nextMovementId: state.nextMovementId,
+  nextCountId: state.nextCountId,
 });
 
 const byName = <T extends { name: string; id: number }>(a: T, b: T): number => a.name.localeCompare(b.name, 'es') || a.id - b.id;
@@ -284,6 +295,44 @@ export function createMemoryInventoryStore(): MemoryInventoryStore {
       },
       async countDocuments() {
         return data.documents.length;
+      },
+      async getCount(id) {
+        return structuredClone(data.counts.find((count) => count.id === id) ?? null);
+      },
+      async openCount() {
+        return structuredClone(data.counts.find((count) => count.status === 'abierto') ?? null);
+      },
+      async countByDocumentId(documentId) {
+        return structuredClone(data.counts.find((count) => count.documentId === documentId) ?? null);
+      },
+      async listCounts(page, pageSize) {
+        const all = [...data.counts].sort((a, b) => b.id - a.id);
+        const start = (page - 1) * pageSize;
+        return { counts: structuredClone(all.slice(start, start + pageSize)), total: all.length };
+      },
+      async countLines(countId) {
+        return structuredClone(data.countLines.filter((line) => line.countId === countId));
+      },
+      async lockCount(id) {
+        return data.counts.some((count) => count.id === id);
+      },
+      async insertCount(count) {
+        // Como la clave única `open_slot` de MySQL: un solo conteo abierto.
+        const open = data.counts.find((other) => other.status === 'abierto');
+        if (open && count.status === 'abierto') throw new CountAlreadyOpenError(open.id);
+        const saved: InventoryCount = { ...structuredClone(count), id: data.nextCountId, version: 1 };
+        data.nextCountId += 1;
+        data.counts.push(saved);
+        return structuredClone(saved);
+      },
+      async updateCount(count) {
+        const index = data.counts.findIndex((other) => other.id === count.id);
+        if (index < 0) throw new Error('Conteo inexistente');
+        data.counts[index] = structuredClone(count);
+      },
+      async saveCountLines(countId, lines, removedItemIds) {
+        const replaced = new Set([...removedItemIds, ...lines.map((line) => line.itemId)]);
+        data.countLines = [...data.countLines.filter((line) => line.countId !== countId || !replaced.has(line.itemId)), ...structuredClone([...lines])];
       },
       async lockDocument(id) {
         return data.documents.some((document) => document.id === id);

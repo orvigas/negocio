@@ -1,5 +1,6 @@
 import {
   INVENTORY_INTERNAL_USE_REASONS,
+  INVENTORY_MANAGER_ROLES,
   INVENTORY_UNITS,
   INVENTORY_WASTE_REASONS,
   type KardexDocumentDetailResponse,
@@ -60,6 +61,8 @@ interface KindConfig {
   title: string;
   parts: readonly LinePart[];
   intro: string;
+  /** Texto para quien no ve costos (Cocina; REQ-F-052, CA-19 y DEF-001 del QA del PR 2): sin CPP ni importes. */
+  kitchenIntro?: string;
   button: string;
 }
 export const KIND_CONFIG: Readonly<Record<DocumentKind, KindConfig>> = Object.freeze({
@@ -85,12 +88,14 @@ export const KIND_CONFIG: Readonly<Record<DocumentKind, KindConfig>> = Object.fr
     title: 'Registrar merma',
     parts: ['item', 'quantity', 'unit'],
     intro: 'Lo que se perdió (caducidad, daño, preparación o derrame). Cada línea sale al costo promedio (CPP) vigente; sin CPP, sale sin costo. Un solo motivo para todo el documento.',
+    kitchenIntro: 'Lo que se perdió (caducidad, daño, preparación o derrame). Cada línea descuenta la cantidad de las existencias. Un solo motivo para todo el documento.',
     button: 'Registrar merma',
   },
   'consumo-interno': {
     title: 'Registrar consumo interno',
     parts: ['item', 'quantity', 'unit'],
     intro: 'Lo que consumió el personal o se usó en pruebas. Cada línea sale al costo promedio (CPP) vigente; sin CPP, sale sin costo. Un solo motivo para todo el documento.',
+    kitchenIntro: 'Lo que consumió el personal o se usó en pruebas. Cada línea descuenta la cantidad de las existencias. Un solo motivo para todo el documento.',
     button: 'Registrar consumo interno',
   },
 });
@@ -281,6 +286,9 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
     inventoryDocumentForm({ context, csrfToken, kind, values, rows, requestId, options, errors = {}, notices = [], focusSlot, today: sentToday = '' }: DocumentFormView): SafeHtml {
       const config = KIND_CONFIG[kind];
       const today = options?.today ?? sentToday;
+      // DEF-001 (QA del PR 2): sin CPP ni importes para quien no ve costos; sin sesión ni opciones, el texto sin costos.
+      const costsHidden = context ? !INVENTORY_MANAGER_ROLES.includes(context.user.role) : options ? 'costsVisible' in options : true;
+      const moneyParts = config.parts.includes('unitCost') || config.parts.includes('amount');
       const summary = errorSummary(errors, summaryFields(errors));
       const count = visibleRows(values, rows);
       const header: SafeHtml[] = [dateInput(values.occurredOn, errors.occurredOn, today)];
@@ -312,7 +320,7 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
         csrfToken,
         hidden: join(Object.entries({ requestId, rows: String(count), today }).map(([name, value]) => render('partials/hidden', { name, value }))),
         header: join(header),
-        linesIntro: `${config.intro} De 1 a ${DOCUMENT_MAX_ROWS} líneas; las filas vacías no se registran. Cantidades con punto decimal (hasta 3 decimales), importes con hasta 2 y costos unitarios con hasta 4.`,
+        linesIntro: `${costsHidden && config.kitchenIntro ? config.kitchenIntro : config.intro} De 1 a ${DOCUMENT_MAX_ROWS} líneas; las filas vacías no se registran. ${moneyParts ? 'Cantidades con punto decimal (hasta 3 decimales), importes con hasta 2 y costos unitarios con hasta 4.' : 'Cantidades con punto decimal (hasta 3 decimales).'}`,
         linesError: errors.lines ? render('partials/field-error', { id: 'f-lines-error', message: errors.lines }) : none(),
         lines: join(lines),
         datalists: join([

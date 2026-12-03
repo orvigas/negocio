@@ -328,7 +328,8 @@ describe('lote, merma y consumo interno (REQ-F-052, RF-T4-1 a RF-T4-3, D-SF-1 y 
     const page = dom(html);
     expect([...page.querySelectorAll('#f-reason option')].map((option) => option.getAttribute('value'))).toEqual(['', 'caducidad', 'dano', 'preparacion', 'derrame', 'otro']);
     expect(page.querySelector('#f-lines-0-reason, #f-lines-0-unitCost, #f-lines-0-amount')).toBeNull();
-    expect(text(html)).not.toMatch(/CPP \$|referencia \$/);
+    // DEF-001 (QA del PR 2): la ayuda no habla de CPP, costos ni importes a Cocina.
+    expect(text(html)).not.toMatch(/CPP|costo promedio|sin costo|importes|referencia \$/i);
 
     const noNote = await send(browser, path, html, { reason: 'otro', 'lines.0.item': 'Masa ficticia', 'lines.0.quantity': '1.5', 'lines.0.unit': 'kg' });
     expect(noNote.status).toBe(422);
@@ -338,6 +339,7 @@ describe('lote, merma y consumo interno (REQ-F-052, RF-T4-1 a RF-T4-3, D-SF-1 y 
 
     const meal = await (await browser.get('/inventario/documentos/nuevo/consumo-interno')).text();
     expect([...dom(meal).querySelectorAll('#f-reason option')].map((option) => option.getAttribute('value'))).toEqual(['', 'comida_personal', 'prueba', 'otro']);
+    expect(text(meal)).not.toMatch(/CPP|costo promedio|sin costo|importes/i);
     expect((await browser.get('/inventario/documentos/nuevo/compra')).status).toBe(403);
   });
 });

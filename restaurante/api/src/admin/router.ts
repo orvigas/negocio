@@ -4,6 +4,7 @@ import { ADMIN_API_PREFIX } from '@restaurante/contracts';
 
 import type { AccountRoutes } from './account-routes.ts';
 import type { BotRoutes } from './bot-routes.ts';
+import type { InventoryCountRoutes } from './inventory-count-routes.ts';
 import type { InventoryKardexRoutes } from './inventory-kardex-routes.ts';
 import type { InventoryRecipeRoutes } from './inventory-recipe-routes.ts';
 import type { InventoryRoutes } from './inventory-routes.ts';
@@ -30,6 +31,7 @@ export function createAdminRouter({
   recipes,
   suppliers,
   kardex,
+  counts,
 }: {
   session: SessionRoutes;
   products: ProductRoutes;
@@ -42,6 +44,7 @@ export function createAdminRouter({
   recipes: InventoryRecipeRoutes;
   suppliers: InventorySupplierRoutes;
   kardex: InventoryKardexRoutes;
+  counts: InventoryCountRoutes;
 }): Router {
   const router = new Router({ prefix: ADMIN_API_PREFIX });
 
@@ -109,6 +112,14 @@ export function createAdminRouter({
   router.post('/inventario/documentos/:id/devoluciones', kardex.supplierReturn);
   router.get('/inventario/documentos/:id/reversion', kardex.reversalPreview);
   router.post('/inventario/documentos/:id/reversion', kardex.reverse);
+  // REQ-F-052: conteos físicos (solo administradores y gerentes).
+  router.get('/inventario/conteos', counts.list);
+  router.post('/inventario/conteos', counts.open);
+  router.get('/inventario/conteos/:id', counts.get);
+  router.get('/inventario/conteos/:id/captura', counts.sheet);
+  router.post('/inventario/conteos/:id/captura', counts.capture);
+  router.post('/inventario/conteos/:id/aplicar', counts.apply);
+  router.post('/inventario/conteos/:id/cancelar', counts.cancel);
   router.get('/inventario/categorias', inventory.listCategories);
   router.post('/inventario/categorias', inventory.createCategory);
   router.put('/inventario/categorias/:id', inventory.renameCategory);

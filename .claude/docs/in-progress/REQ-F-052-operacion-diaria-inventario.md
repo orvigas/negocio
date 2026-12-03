@@ -4,7 +4,25 @@
 
 READY_FOR_MERGE
 
-PR 2 (lotes, mermas y consumo interno): QA aprobado en la ronda 1 (ver "QA Report — PR 2"). Commit y Pull Request a `main` autorizados por el usuario ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes`: commit `641ca53`, PR #215 (https://github.com/orvigas/negocio/pull/215). El PR se marca como listo solo con este registro dentro, y el usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta el merge del PR 3.
+PR 3 (conteos físicos y cierre), el último PR de T4. QA aprobado en la ronda 2. El usuario autorizó el commit y el PR a `main` ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`. El PR se abre en borrador y se marca como listo solo con este registro dentro. El usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta que el usuario confirme el merge; entonces pasa a `done/` (T5).
+
+**Seguimientos posteriores a T4:**
+- **DEF-001 (MINOR, PR 3):** el error del artículo inactivado entre la captura y la aplicación tiene dos problemas: el enlace del resumen a `#f-lines-N-item` no tiene destino, y el mensaje no indica la salida (reactivar el artículo o cancelar el conteo).
+- **OBS-1 (PR 3):** con `lines: 'x'`, el mensaje "Envía como máximo 500 líneas." no describe el error de tipo.
+- **OBS-1 (PR 2):** la reversión de un lote hecha por la `api` anterior lleva como total la suma de las líneas (DT-T4-5). Ya está en la nota de `docs/despliegue.md` §6. Al cerrar la épica, valorar si hace falta algo más.
+- El DEF-001 del PR 2 (la ayuda de Cocina sin costos) quedó corregido en el PR 3.
+
+PR 3: QA aprobado en la ronda 2 (2026-12-03; ver "QA Report — PR 3" → "Ronda 2"). DEF-002 y DEF-003 corregidos y comprobados con el mismo escenario de la ronda 1. DEF-001 y OBS-1 quedan como seguimientos por decisión del usuario. La edición del agente sin el espacio está aceptada por el usuario (OBS-2). La limpieza se comprobó. Sin commits.
+
+**Seguimientos del PR 3** (decisión del usuario sobre DEF-001: "Dejar como seguimiento (Recomendado)"):
+- **DEF-001 (MINOR, PR 3), después de T4:** si un artículo capturado se inactiva antes de aplicar, el resumen de errores enlaza a `#f-lines-N-item`, que no existe, y el mensaje no dice cómo seguir. La salida actual es reactivar el artículo o cancelar el conteo. Hay que enlazar al control que muestra el error e indicar esa salida en el mensaje.
+- **OBS-1 (PR 3):** con `lines: 'x'`, la API responde "Envía como máximo 500 líneas.", que no describe el error de tipo. Queda como observación.
+
+PR 3: QA aprobado en la ronda 1 (2026-12-03; ver "QA Report — PR 3"). Todos los CA del PR 3 pasan con evidencia, con 3 defectos MINOR (DEF-001 a DEF-003) y 3 observaciones para que el usuario decida si se corrigen en este PR o como seguimiento. La limpieza se comprobó. Sin commits.
+
+PR 3 (conteos físicos y cierre) implementado en la rama `feature/REQ-F-052-operacion-diaria-inventario-conteos`, desde `main` (`7925545`, con el PR #215 ya mergeado). Sin commits. Ver "Implementation Result" → "PR 3". Incluye los seguimientos del PR 2: DEF-001 corregido; OBS-1 ya estaba en la nota de §6, así que no se añadió nada. Queda pendiente la autorización expresa del usuario para editar `.claude/CLAUDE.md` §8 y `.claude/agents/senior-fullstack.md`. El texto exacto propuesto está en "Riesgos o pendientes" del PR 3.
+
+PR 2 (lotes, mermas y consumo interno), mergeado con el PR #215 (merge `7925545`). QA aprobado en la ronda 1 (ver "QA Report — PR 2"). Commit y Pull Request a `main` autorizados por el usuario ("Sí, autorizo commit y PR") desde la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes`: commit `641ca53`, PR #215 (https://github.com/orvigas/negocio/pull/215). El PR se marca como listo solo con este registro dentro, y el usuario lo mergea cuando el CI esté en `pass`. El ticket sigue en `in-progress/` hasta el merge del PR 3.
 
 **Seguimientos para el PR 3** (decisión del usuario sobre DEF-001: "Dejar como seguimiento (Recomendado)"):
 - **DEF-001 (TRIVIAL, PR 2):** el texto de ayuda de los formularios de merma y consumo interno menciona el CPP y los importes también a Cocina. Hay que darle a Cocina una ayuda sin costos.
@@ -1240,6 +1258,268 @@ El doble de la API de `inventory-manager` añade las rutas de T4 y el alcance de
 - **Conteo:** `COUNT_NOT_REVERSIBLE` ya está en el código, pero solo se podrá probar con un conteo real en el PR 3.
 - **NotebookLM:** el servidor MCP no estaba disponible en esta sesión, así que no se consultó. Las fuentes fueron el ticket, el código (CodeGraph) y las reglas del proyecto.
 
+### PR 3. Conteos físicos y cierre (T2, 2026-12-03)
+
+#### Rama
+
+`feature/REQ-F-052-operacion-diaria-inventario-conteos`, desde `main` actualizado (`7925545`, merge del PR #215). Sin commits: el commit y el PR son de la fase T4.
+
+#### Cambios realizados
+
+**Base de datos (migración `20261203120300_inventario_conteos`, aditiva).**
+- Tabla `inventory_count`:
+  - `status` VARCHAR(16);
+  - `open_slot` TINYINT NULL UNIQUE: vale 1 mientras el conteo está abierto y NULL después, así que la base admite un solo conteo abierto;
+  - `category_id` NULL;
+  - quién abrió y quién cerró, y cuándo;
+  - `document_id` NULL UNIQUE;
+  - `version`.
+- Tabla `inventory_count_line`:
+  - PK (`count_id`, `item_id`);
+  - cantidad contada y la capturada con su unidad;
+  - `theoretical_quantity` (la existencia al capturar, con signo);
+  - `reason` VARCHAR(32) y `note` VARCHAR(400);
+  - quién capturó y cuándo.
+- FKs `RESTRICT` y colación `utf8mb4_es_0900_as_cs` fijada a mano en los dos `CREATE TABLE`. La carpeta se renombró desde el nombre generado para que se ordene después de `inventario_produccion`.
+
+**Dominio (`packages/core/inventory`).**
+- `count-schema.ts` (nuevo):
+  - estados (`abierto`, `aplicado` y `cancelado`) y motivos (`consumo_no_registrado`, `merma_no_registrada`, `error_captura` y `otro`);
+  - `COUNT_PAGE_SIZE` = 50;
+  - el alcance (`countableItem`: activo, con existencias y de la categoría);
+  - el orden de las líneas: por nombre y, a igual nombre, por id.
+- `count-repository.ts` (nuevo):
+  - **Abrir:** por categoría activa o de todo el inventario. Con uno ya abierto, `CountAlreadyOpenError(countId)`. Dos aperturas a la vez chocan en la clave única y la segunda recibe el id del abierto.
+  - **Captura:** de 50 en 50 artículos del alcance actual, con la existencia de ahora. Lo contado puede ser 0; una cantidad vacía quita la captura; se puede capturar en empaques, que se convierten a la unidad base. Una línea que se guarda sin cambios conserva su teórica. Hasta 500 artículos capturados.
+  - **Cancelar.**
+  - Todas las escrituras van en una transacción del Kardex con la fila del conteo bloqueada primero.
+- `kardex-repository.ts`:
+  - `write()` se separa en `writeIn(tx, spec)`, sin cambiar su comportamiento, para que `applyCount` escriba el documento en la misma transacción en que bloquea el conteo.
+  - `applyCount` exige un motivo por diferencia (error en `lines.N.reason` o `lines.N.note`, con N en el orden de la revisión). Escribe un documento `conteo` con un movimiento por diferencia ≠ 0: un faltante sale al CPP, un sobrante entra al CPP vigente sin cambiarlo y, sin CPP, queda sin costo. El total es Σ de los valores sin signo (DT-T4-5).
+  - Exento del máximo de 50 líneas, con tope de 500 (DT-T4-1).
+  - Guarda los motivos y cierra el conteo. Sin diferencias, lo cierra sin documento. Repetir «aplicar» devuelve lo ya guardado (`replayed`).
+  - El detalle del documento trae `countId`.
+- `kardex-schema.ts`: `conteo` pasa a ser un tipo escribible y entran `COUNT_MAX_LINES` y `stockItemProblem`. Esta se movió aquí sin cambios para compartirla con los conteos.
+- Errores nuevos: `CountNotFoundError`, `CountAlreadyOpenError` y `CountClosedError`.
+- Store en memoria y Prisma (`packages/db/src/prisma-count.ts`, nuevo). Las líneas del conteo se crean, cambian y borran solo con el conteo abierto y bloqueado; los documentos y movimientos del Kardex siguen sin updates ni deletes.
+
+**Contratos (`packages/contracts/inventory-counts.ts`, nuevo).**
+- Rutas, esquemas y códigos `COUNT_NOT_FOUND`, `COUNT_ALREADY_OPEN` y `COUNT_CLOSED`.
+- Siete métodos del cliente del admin.
+- `countId` en el cuerpo de error y en el detalle del documento (opcional, para que lo lea también una `api` anterior).
+
+**API (`api/src/admin/inventory-count-routes.ts`, nuevo; `router.ts`, `index.ts` y `server.ts`).**
+- Rutas:
+  - `GET` y `POST conteos` (con `Idempotency-Key`);
+  - `GET conteos/:id`;
+  - `GET` y `POST conteos/:id/captura`;
+  - `POST conteos/:id/aplicar`;
+  - `POST conteos/:id/cancelar`.
+- Todas con permiso `manage` (administrador y gerente). Cocina recibe 403 `FORBIDDEN_ROLE` (CA-18).
+- Cuerpos cerrados, también por línea (422 «Campo desconocido.»).
+- Los logs solo llevan ids, estados y conteos de líneas: nunca cantidades, notas ni nombres.
+
+**Admin (`inventory-manager`).**
+- «Conteos» en la navegación del inventario, solo para administradores y gerentes.
+- Pantallas sin JavaScript obligatorio, con POST/redirect/GET:
+  - **lista**, con «Abrir conteo» o «Continuar el conteo #N»;
+  - **abrir**, eligiendo el alcance, con la clave de envío oculta;
+  - **detalle**, con lo contado, la teórica al capturar, la diferencia y, ya aplicado, el motivo;
+  - **captura** por página, junto a la existencia de ahora: «Guardar y seguir», «Guardar y revisar» y «Guardar»;
+  - **revisión**, con un motivo y una nota por diferencia y «Aplicar conteo»;
+  - **confirmación** de la cancelación.
+- Los errores van en su línea (`aria-invalid`, mensaje asociado y resumen con enlace al campo).
+- Un 409 de conteo cerrado vuelve al detalle con el aviso. Un 409 de conteo abierto enlaza al abierto. Con la API caída u ocupada, 503 con lo escrito.
+- La lista de documentos ofrece el filtro «Conteo» (solo a administradores y gerentes), y el detalle de un Conteo enlaza a su conteo.
+- Plantilla nueva `pages/inventory-count-form.html`.
+
+**DEF-001 (seguimiento del PR 2).** «Registrar merma» y «Registrar consumo interno» tienen una ayuda propia para Cocina (`kitchenIntro`): cada línea descuenta la cantidad de las existencias, sin CPP ni «sin costo». Los decimales de importes y costos solo se mencionan en los formularios que los capturan.
+
+**OBS-1 (seguimiento del PR 2).** La nota de §6 ya dice que la reversión de un lote hecha con la versión anterior lleva como total la suma de sus líneas. No se añadió nada.
+
+**Documentación.**
+- `docs/arquitectura.md`: la sección de conteos.
+- `docs/despliegue.md`:
+  - en §6, la vuelta atrás de `inventario_conteos`: aditiva y sin pasos. Con una `api` anterior, un conteo abierto queda abierto y un Conteo aplicado se sigue viendo y sigue sin poder revertirse;
+  - las dos tablas en los respaldos y en la restauración.
+- `README.md`: las tablas.
+
+#### Decisiones tomadas al implementar (dentro del plan)
+
+- **Aplicar sobre la existencia de ahora (RN-T4-4).** La cantidad del movimiento es la diferencia guardada en la captura, no lo contado. Así, una merma posterior a la captura no se pierde ni se duplica (CA-16).
+- **Sin diferencias.** Aplicar cierra el conteo como `aplicado` sin documento ni movimientos (`documentId` null). La pantalla lo dice.
+- **Inactivos (DT-T4-3).**
+  - La captura solo ofrece y acepta artículos activos con existencias del alcance.
+  - Si un artículo capturado se inactiva antes de aplicar, su línea se rechaza en `lines.N.item` y no se escribe nada.
+  - El alcance es el actual: un artículo que entra en la categoría después de abrir también aparece.
+- **Lo que se puede capturar.**
+  - Lo contado admite 0.
+  - Se puede capturar en empaques; se guarda la cantidad y la unidad capturadas, y la conversión a la unidad base.
+  - Vaciar la cantidad quita la captura.
+  - Una línea que se guarda sin cambios conserva su existencia teórica, para no mover el punto de referencia sin querer.
+- **Tope de 500 (DT-T4-1).** Se impone al capturar (como máximo 500 artículos en el conteo) y se vuelve a comprobar al aplicar.
+- **Idempotencia.**
+  - Abrir usa la `Idempotency-Key` en memoria de las altas de la API (`runOnce`).
+  - Aplicar no necesita clave: el estado del conteo, bloqueado, ya evita el doble documento, y un segundo «aplicar» devuelve el primero.
+- **Formulario de revisión.** Admite hasta 500 diferencias, con 3 campos cada una. Por eso lee el cuerpo con su propio límite de campos (1504) y de tamaño (1 MiB), y valida los nombres por patrón. El resto de formularios sigue con los 600 campos por defecto.
+- **Orden de los bloqueos.** Primero la fila del conteo y después las existencias en orden de id, como la devolución y la reversión con su documento de origen.
+
+#### Criterios de aceptación
+
+| CA | Estado | Evidencia |
+| --- | --- | --- |
+| CA-13 | Cumple | Core: el segundo `open` da `CountAlreadyOpenError` con el id del abierto. MySQL: dos aperturas simultáneas abren uno y la otra recibe el abierto; cancelado, se abre otro. API: 409 `COUNT_ALREADY_OPEN` con `countId`. Admin: 409 con el enlace «Ir al conteo abierto #N». |
+| CA-14 | Cumple | Core: la captura da la existencia de ahora y la línea guarda la teórica (12.000 con 0.4 bulto = 10.000 kg). Admin: «Existencia de ahora 12 kg» junto a cada artículo y, ya capturado, «Existencia teórica al capturar». |
+| CA-15 | Cumple | Core y API: sin motivo, 422 en `lines.N.reason`; motivo de otra lista, rechazado; `otro` sin nota, 422 en `lines.N.note`; nada se escribe hasta que todo es válido. Admin: el error va en el `select` de su línea (`aria-invalid` y mensaje) y lo elegido se conserva. |
+| CA-16 | Cumple | Core: teórica 12.000, contado 10.000 y merma posterior de 3.000. Resultado: existencia final 7.000 y el documento Conteo con −2.000 al CPP 20.0000. Un sobrante entra al CPP sin cambiarlo ni el último costo, y un artículo sin CPP queda sin costo. Total 140.0000 (Σ de valores sin signo). `verify` en 0. |
+| CA-17 | Cumple | Core: sin movimiento lo no capturado y las diferencias 0; aplicado no se captura ni se cancela (`CountClosedError`) ni se revierte (`CountNotReversibleError`); cancelado, sin movimientos; todo igual cierra sin documento. API: 409 `COUNT_CLOSED` y `COUNT_NOT_REVERSIBLE`. Admin: el detalle aplicado no ofrece capturar, revisar ni cancelar, y capturar responde 409 con el aviso. |
+| CA-18 | Cumple | API: las 7 rutas de conteos están en la matriz de Cocina (403 `FORBIDDEN_ROLE`, sin escribir nada). Admin: Cocina y el Editor reciben 403 en las 5 pantallas, y la navegación de Cocina no tiene «Conteos». Ajustes, ya en el PR 1. |
+| CA-25 (conteo) | Cumple | MySQL: aplicar un conteo a la vez que una merma del mismo artículo deja 7.000 y un movimiento de −2.000 a 20.0000, en cualquier orden. `verify` en 0. |
+| CA-27 | Parcial | SSR sin JavaScript, etiquetas en cada campo, errores asociados a su línea y resumen enlazado, y estados con texto. Falta la revisión con axe a 360 px y con teclado, que queda para el QA (como en los PR 1 y 2). |
+| CA-28 | Cumple | Suite completa en verde. `write()` se refactorizó sin cambiar su comportamiento: todas las pruebas del Kardex, de T4 y de MySQL siguen en verde. |
+| CA-19 (DEF-001) | Cumple | La ayuda de merma y consumo interno de Cocina no menciona CPP, costo promedio, «sin costo» ni importes; está en la prueba existente de Cocina. |
+
+#### Validaciones ejecutadas
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run db:migrate:dev -- --name inventario_conteos --create-only`, renombrado y colación a mano; `npm run db:migrate` y `npm run db:generate` | Migración aplicada al MySQL local y cliente generado |
+| `npm run build:css` | 0 |
+| `npm run typecheck` | 0 errores |
+| `npm run lint` | 0 errores y 0 avisos (también `check-private-data`: sin datos privados) |
+| `npm test` | api: 58 archivos y 1299 pruebas; landing-pages: 65 archivos y 922 pruebas (incluida `migrations-collation`); inventory-manager: 21 archivos y 323 pruebas. Todo en verde. |
+
+Duración de los archivos tocados (límite: 20 s):
+- `prisma-inventory-kardex.test.ts`: 6.1 s;
+- `admin-inventory-kardex-api.test.ts`: 1.4 s;
+- `inventory-counts.test.ts` (core): 0.3 s;
+- los tres archivos del admin juntos: 2.3 s.
+
+**Pruebas permanentes** (funcionales, la más barata de cada comportamiento):
+- **core:** `api/tests/unit/inventory-counts.test.ts` (nuevo), 4 casos: CA-13 y CA-14, CA-15, CA-16 con RN-T4-5 y `verify`, y CA-17;
+- **MySQL:** 2 casos en `prisma-inventory-kardex.test.ts`: la clave única ante dos aperturas a la vez con relectura tras reiniciar, y CA-25 con un conteo;
+- **API:**
+  - un caso en `admin-inventory-kardex-api.test.ts`: contrato, 201, 200, 409, 422 y `countId`;
+  - las 7 rutas en la matriz de Cocina;
+- **admin:** `inventory-manager/tests/integration/inventory-counts.test.ts` (nuevo), 3 casos: el flujo completo, la cancelación con la API ocupada y CA-18.
+
+Pruebas existentes modificadas porque cambió su comportamiento:
+- la navegación del gerente incluye «Conteos» (`inventory.test.ts`);
+- la ayuda de Cocina sin CPP (DEF-001), en `inventory-kardex-forms.test.ts`.
+
+El doble de la API del admin añade `api-double-counts.ts`.
+
+**Limpieza comprobada:**
+- MySQL local: 0 bases `restaurante_test*`.
+- Sin procesos de Vitest, servidores ni Chrome.
+- `git worktree list`: solo el árbol principal.
+- Se borraron los logs temporales del scratchpad y las carpetas `.vitest/` que dejó una medición con `--reporter=json`.
+
+#### Archivos afectados
+
+- Nuevos:
+  - `restaurante/packages/core/inventory/count-schema.ts` y `count-repository.ts`;
+  - `restaurante/packages/db/src/prisma-count.ts`;
+  - `restaurante/packages/db/prisma/migrations/20261203120300_inventario_conteos/migration.sql`;
+  - `restaurante/packages/contracts/inventory-counts.ts`;
+  - `restaurante/api/src/admin/inventory-count-routes.ts`;
+  - `restaurante/inventory-manager/src/controllers/inventory-counts.ts` y `src/views/inventory-counts.ts`;
+  - `restaurante/inventory-manager/src/views/pages/inventory-count-form.html`;
+  - pruebas: `restaurante/api/tests/unit/inventory-counts.test.ts`, `restaurante/inventory-manager/tests/integration/inventory-counts.test.ts` y `restaurante/inventory-manager/tests/support/api-double-counts.ts`.
+- Modificados:
+  - core: `errors.ts`, `index.ts`, `inventory-store.ts`, `kardex-repository.ts`, `kardex-schema.ts` y `memory-inventory-store.ts`;
+  - db: `schema.prisma` (`prisma format` realineó las columnas de dos modelos) y `src/prisma-inventory-store.ts`;
+  - contracts: `index.ts`, `inventory-kardex.ts` y `admin-client.ts`;
+  - api: `src/admin/index.ts`, `router.ts`, `inventory-kardex-routes.ts`, `src/server.ts` y `tests/support/admin.ts`;
+  - inventory-manager: `app.ts`, `routes.ts`, `controllers/inventory-common.ts`, `views/index.ts`, `views/inventory-documents.ts` y `views/inventory-kardex.ts`;
+  - documentación: `docs/arquitectura.md`, `docs/despliegue.md` y `README.md`;
+  - pruebas: `admin-inventory-kardex-api.test.ts`, `prisma-inventory-kardex.test.ts`, `inventory.test.ts`, `inventory-kardex-forms.test.ts` y `tests/support/api-double-inventory.ts`.
+
+#### Riesgos o pendientes
+
+- **CA-27:** la revisión con axe a 360 px y con teclado de las pantallas de conteos queda para el QA.
+- **Vuelta atrás:** la de `inventario_conteos` no se ejecutó en local. Es aditiva, y la imagen anterior (PR 2) ya rechaza revertir un Conteo. Está documentada en §6.
+- **Formulario de revisión grande:** con 500 diferencias y notas largas, el formulario puede acercarse al límite de 1 MiB del admin (la API de aplicar admite 2 MiB de JSON desde la corrección de DEF-003; antes, 256 KiB). Si el formulario pasa de 1 MiB, el admin responde 413 sin escribir nada. Es un caso extremo; si llega a pasar, se aplica el conteo por categorías.
+- **Aplicar no tiene `Idempotency-Key`:** el doble envío lo resuelve el estado del conteo (el segundo devuelve lo ya aplicado). Es distinto de los documentos de T3 y T4, que sí la llevan.
+- **NotebookLM:** el servidor MCP no estaba disponible en esta sesión, así que no se consultó. Las fuentes fueron el ticket, el código (CodeGraph) y las reglas del proyecto.
+- **`.claude/CLAUDE.md` §8 y `.claude/agents/senior-fullstack.md` (aplicado, 2026-12-03, con autorización expresa del usuario).**
+  - El usuario respondió directamente a la sesión principal (AskUserQuestion): «Sí, autorizo ese texto exacto». El subagente no aplicó el cambio porque la autorización le llegó reenviada por otro agente; la sesión principal aplicó las 7 sustituciones tal como están abajo, sin tocar nada más ni `.claude/rules/`.
+  - Texto aplicado (se conserva como registro):
+
+  **`.claude/CLAUDE.md` §8**
+
+  1. En la viñeta de `api`, sustituir «y el catálogo de inventario: artículos, unidades, variantes y categorías; REQ-F-049)» por:
+
+     > y el inventario: catálogo de artículos, unidades, variantes y categorías (REQ-F-049), recetas y costo teórico (REQ-F-050), proveedores, Kardex y existencias (REQ-F-051), y la operación diaria: lotes de producción, mermas, consumo interno, conteos físicos, y mínimo y punto de reorden con su aviso (REQ-F-052))
+
+  2. En la viñeta de `inventory-manager`, sustituir «y el inventario (sección "Inventario", solo administradores y gerentes; REQ-F-049)» por:
+
+     > y el inventario (sección "Inventario": administradores y gerentes; Cocina/Producción solo ve recetas, existencias, Por reordenar y sus lotes, mermas y consumo interno, sin costos; REQ-F-049 y REQ-F-052)
+
+  3. Sustituir la línea «Roles del admin: administrador, editor (solo los negocios que tiene asignados) y gerente (solo el inventario).» por:
+
+     > Roles del admin: administrador, editor (solo los negocios que tiene asignados), gerente (solo el inventario) y Cocina/Producción (solo la operación diaria del inventario y sin costos: lotes, mermas, consumo interno, existencias, recetas y Por reordenar; sin conteos ni ajustes; REQ-F-052).
+
+  **`.claude/agents/senior-fullstack.md`, sección "Persistencia y API"**
+
+  1. En la viñeta de la API JSON, sustituir «(REQ-F-049 a REQ-F-051: catálogo de artículos y categorías, recetas multinivel con costo teórico, proveedores, Kardex y existencias con costo promedio ponderado)» por:
+
+     > (REQ-F-049 a REQ-F-052: catálogo de artículos y categorías, recetas multinivel con costo teórico, proveedores, Kardex y existencias con costo promedio ponderado, lotes de producción, mermas, consumo interno, conteos físicos y reorden)
+
+     y «con sus rutas en `api/src/admin/inventory-*.ts`» se queda igual (incluye `inventory-count-routes.ts`).
+
+  2. En la viñeta del inventario, sustituir «El inventario (REQ-F-049 a REQ-F-051) se guarda en MySQL en las tablas `inventory_*` (migraciones `*_inventario_catalogo`, `*_inventario_recetas` e `*_inventario_kardex`). El dominio vive en `packages/core/inventory/` (repositorios de artículos, recetas, proveedores y Kardex)» por:
+
+     > El inventario (REQ-F-049 a REQ-F-052) se guarda en MySQL en las tablas `inventory_*` (migraciones `*_inventario_catalogo`, `*_inventario_recetas`, `*_inventario_kardex`, `*_inventario_reorden`, `*_inventario_produccion` e `*_inventario_conteos`). El dominio vive en `packages/core/inventory/` (repositorios de artículos, recetas, proveedores, Kardex, que incluye lotes, mermas y consumo interno, y conteos físicos)
+
+  3. En la viñeta de autenticación del admin, sustituir «y **gerente** (solo el inventario; REQ-F-049)» por:
+
+     > , **gerente** (solo el inventario; REQ-F-049) y **cocina** (Cocina/Producción: solo la operación diaria del inventario, sin costos ni conteos; REQ-F-052)
+
+  4. En la viñeta de la administración bajo `/api/v1/admin`, sustituir «o, en el inventario, rol administrador o gerente» por:
+
+     > o, en el inventario, el permiso de su rol (`packages/core/identity/authorization.ts`: administrador y gerente, todo; Cocina, solo consulta y operación diaria, sin costos)
+
+#### Correcciones de la ronda 1 de QA del PR 3 (T3, 2026-12-03)
+
+Decisiones del usuario: DEF-002, "Corregir en este PR (Recomendado)"; DEF-003, "Corregir en este PR (Recomendado)"; DEF-001, "Dejar como seguimiento (Recomendado)". OBS-1 queda como observación.
+
+**DEF-002 corregido (doble envío de "Abrir conteo").**
+- `packages/contracts/admin-client.ts`: `openInventoryCount` acepta 201 (abierto ahora) y 200 (reenvío idempotente con la misma `Idempotency-Key`). El admin ya trataba el resultado correcto como éxito, así que el reenvío lleva a la captura del mismo conteo (303 a `…/captura?ok=created`), sin 503.
+- El doble de la API del admin (`inventory-manager/tests/support/api-double-counts.ts`) responde 200 con el mismo conteo a la misma clave, como la API.
+- Prueba: en `inventory-manager/tests/integration/inventory-counts.test.ts`, el mismo formulario enviado dos veces da 303 al mismo conteo y no crea otro. Un formulario nuevo (otra clave) sigue dando 409 con el enlace al abierto (CA-13).
+
+**DEF-003 corregido (límites del cuerpo de aplicar).**
+- `api/src/admin/inventory-count-routes.ts`: nuevo `COUNT_APPLY_BODY_LIMIT` = 2 MiB, solo para aplicar. Abrir, capturar y cancelar siguen con `COUNT_BODY_LIMIT` = 256 KiB (el admin manda como mucho 4 KiB y 32 KiB).
+  - Por qué 2 MiB: el admin acepta hasta 1 MiB de formulario y lo reenvía como JSON. Cada byte del formulario da como mucho 2 bytes de JSON: el peor caso es un carácter de control, que ocupa `%01` (3 bytes) en el formulario y `\u0001` (6) en JSON. Los acentos ocupan menos en JSON (2 bytes frente a 6), y los nombres de campo, también.
+  - Así, un formulario que el admin acepta nunca lo rechaza la API.
+- `inventory-manager/src/controllers/inventory-counts.ts` (aplicar): si la API respondiera 413, el admin vuelve a pintar la revisión con lo escrito y un aviso: "La revisión es demasiado grande para enviarla. No se aplicó nada. Acorta las notas y vuelve a aplicar." Responde 413, nunca 503. Es una defensa: con los límites alineados no debería ocurrir. El log solo lleva `inventory_count_rejected` con el código.
+- Capturar no cambia: su formulario (32 KiB) da como mucho 64 KiB de JSON, muy por debajo de 256 KiB.
+- Pruebas:
+  - API (`admin-inventory-kardex-api.test.ts`): aplicar con 500 líneas y notas de 400 caracteres con acento (unos 420 KB de JSON, el caso de N-9 que antes daba 413) se valida: 422, sin aplicar.
+  - Admin (`inventory-counts.test.ts`): con un 413 de la API, la revisión responde 413 con el motivo y la nota escritos y el aviso, y el conteo sigue abierto.
+- Frase inexacta corregida en "Riesgos o pendientes" del PR 3: decía "límite de 1 MiB del admin y de la API". `docs/` y `README.md` no la repetían (comprobado con grep).
+
+**Criterios de aceptación.** CA-13 y CA-15 siguen en PASS, ahora también con el doble envío y con cuerpos grandes (R-Q1). El resto, sin cambios.
+
+**Validaciones ejecutadas.** Ver la línea del historial de esta fase (typecheck, lint y `npm test`).
+
+**Archivos afectados.**
+- `restaurante/packages/contracts/admin-client.ts`
+- `restaurante/api/src/admin/inventory-count-routes.ts`
+- `restaurante/api/tests/integration/admin-inventory-kardex-api.test.ts`
+- `restaurante/inventory-manager/src/controllers/inventory-counts.ts`
+- `restaurante/inventory-manager/tests/support/api-double-counts.ts`
+- `restaurante/inventory-manager/tests/integration/inventory-counts.test.ts`
+
+**Qué debe repetir QA en la ronda 2.**
+- DEF-002: enviar dos veces el mismo formulario "Abrir conteo" (mismo `requestId`). Debe llevar a la captura del mismo conteo, sin 503 y con un solo conteo creado. Con un formulario nuevo, 409 con el enlace al abierto.
+- DEF-003: repetir N-9:
+  - la API con unos 420 KB de JSON (notas con acentos) ya no da 413;
+  - el admin con el formulario de 604 241 bytes llega a la API y aplica o valida, sin 503 y sin perder lo escrito;
+  - más de 1 MiB o más de 1504 campos en el admin sigue dando 413 sin llamar a la API.
+- Regresión acotada al diff: el flujo de conteos (abrir, capturar, revisar, aplicar y cancelar), axe en la revisión con el aviso del 413, y las pruebas de api e inventory-manager.
+
 ## QA Action Plan — PR 1
 
 Plan de senior-qa (Q1, 2026-12-02). No se ha ejecutado ninguna prueba.
@@ -2330,6 +2610,816 @@ QA_APPROVED
 
 DEF-001 (TRIVIAL) no bloquea. El usuario decide si se corrige en este PR o queda como seguimiento.
 
+## QA Action Plan — PR 3
+
+Plan de senior-qa (Q1, 2026-12-03), sobre los cambios sin commit de `feature/REQ-F-052-operacion-diaria-inventario-conteos` (base `7925545`). No se ha ejecutado ninguna prueba.
+
+### Objetivo
+
+Comprobar con evidencia que el PR 3 cumple los CA que le tocan:
+
+- CA-13 a CA-17;
+- CA-18 (conteos);
+- CA-25 (conteo con una salida simultánea);
+- CA-27;
+- CA-28.
+
+También hay que comprobar:
+
+- DEF-001 del PR 2 corregido (CA-19 en la ayuda de merma y consumo interno), sin que Cocina vea costos en ninguna respuesta (JSON y HTML);
+- la migración `inventario_conteos` sobre una copia con datos de T3, del PR 1 y del PR 2;
+- la vuelta atrás a la `api` de `main` (`7925545`) según `despliegue.md` §6, con un conteo abierto y otro aplicado en la base;
+- `inventory:verify` en 0 con conteos aplicados;
+- que no haya regresión en T1 a T3, en los PR 1 y 2, en las landings, en el bot ni en el resto del admin;
+- la documentación final y las 7 sustituciones de `.claude/CLAUDE.md` §8 y `.claude/agents/senior-fullstack.md`.
+
+### Requisito bajo prueba
+
+- **Requisitos y reglas:** RF-T4-4; RN-T4-4 y RN-T4-5; RN-T4-8 (fila "Conteos y ajustes"); RN-T4-9 (inmutabilidad y precisión).
+- **Decisiones técnicas:** DT-T4-1 (exento de 50 líneas, tope de 500), DT-T4-3 (inactivos) y DT-T4-5 (total = Σ de los valores sin signo).
+- **Casos límite del ticket:** conteo que lleva días abierto y artículo que entra en la categoría después de abrir.
+
+El alcance lo ajustan las decisiones aprobadas con la implementación:
+
+- la cantidad del movimiento es la diferencia guardada al capturar;
+- aplicar sin diferencias deja el conteo `aplicado` con `documentId` nulo;
+- los inactivos se rechazan al capturar y, en su línea, al aplicar;
+- el tope de 500 se impone al capturar y al aplicar;
+- aplicar no lleva `Idempotency-Key`: se resuelve por el estado del conteo;
+- el formulario de revisión tiene límites propios: 1504 campos y 1 MiB.
+
+Fuera del PR 3 (solo como regresión): CA-1 a CA-12, CA-19 a CA-24 y CA-26.
+
+### Criterios de aceptación
+
+| CA | Pruebas |
+| --- | --- |
+| CA-13 | F-1, N-1, C-2, C-3 |
+| CA-14 | F-2, F-3, N-2 |
+| CA-15 | F-4, N-4, N-5 |
+| CA-16 | F-5, C-1 |
+| CA-17 | F-6, F-7, F-8, N-6, C-4, C-5 |
+| CA-18 (conteos) | P-1, P-3 |
+| CA-19 (DEF-001 y regresión) | P-2, P-4 |
+| CA-25 (conteo) | C-1, C-7 |
+| CA-27 | A-1 a A-5 y las pruebas responsive |
+| CA-28 | T-1, T-2, R-1 a R-9, M-1 a M-5, V-1 a V-6 |
+
+### Riesgos identificados
+
+- **R-Q1. Límites del cuerpo de la revisión.** El admin lee la revisión con 1 MiB y 1504 campos, pero la `api` la recibe con `COUNT_BODY_LIMIT` = 256 KiB (`inventory-count-routes.ts`). El "Implementation Result" dice que los dos límites son de 1 MiB.
+  - Con 500 diferencias y notas de 400 caracteres en ASCII, el JSON ronda los 230 kB: cabe.
+  - Con notas con acentos (2 bytes en UTF-8), el JSON supera los 256 KiB aunque el formulario quepa en 1 MiB (los acentos ocupan 6 bytes codificados en el formulario).
+  - Hay que ver qué recibe el usuario en ese caso: el 413 de la `api` llega al admin como un error no previsto. Se comprueba si se pierde lo escrito y si se escribe algo (N-9).
+- **R-Q2. Artículo capturado que después se inactiva (DT-T4-3).**
+  - Al aplicar, su línea da 422 en `lines.N.item`.
+  - La captura ya no lo ofrece (`scopeItems` filtra los inactivos), así que su captura no se puede vaciar desde la pantalla.
+  - Hay que ver si el conteo tiene salida (reactivar, cancelar) y qué le dice la pantalla al usuario (N-7).
+- **R-Q3. Errores por índice.**
+  - `applyCount` nombra los errores `lines.N` según el orden de las diferencias por nombre.
+  - El admin pinta la revisión en el orden del detalle.
+  - Si se renombra un artículo entre la revisión y el envío, el orden puede cambiar y el error caer en otra línea. Los motivos se asocian por `itemId`, así que no se mezclan; solo se puede desplazar el mensaje (N-8).
+- **R-Q4. La teórica al capturar.**
+  - `capture` lee la existencia sin bloquearla.
+  - Una línea guardada sin cambios conserva su teórica.
+  - Cambiar la cantidad o la unidad toma la existencia de ese momento.
+  - Hay que probar esos tres caminos y un empaque que convierte a la misma cantidad base con otra unidad (F-3).
+- **R-Q5. Costos del conteo (RN-T4-5).**
+  - Un sobrante sobre una existencia ≤ 0, o sin CPP.
+  - Un faltante que deja la existencia en negativo.
+  - Que el último costo no cambie.
+  - El total como Σ de valores sin signo.
+  - Desbordes de `DECIMAL(13,3)` con cantidades extremas (F-5 y N-3).
+- **R-Q6. Refactor `write()` → `writeIn()`.** Toca todas las escrituras del Kardex de T3 y T4, incluida la idempotencia con `IdempotencyRaceError`. Hace falta regresión real de compras, ajustes, lotes y reversiones (R-6 y R-8).
+- **R-Q7. Concurrencia.**
+  - Aperturas simultáneas, con la clave única `open_slot` y la carrera de `runOnce`.
+  - Aplicar en paralelo con: aplicar, cancelar, capturar, una merma o una compra.
+- **R-Q8. La `api` anterior con conteos en la base.**
+  - Debe ver un documento `conteo` con sus movimientos y rechazar su reversión.
+  - Puede escribir mermas mientras hay un conteo abierto; al volver a avanzar, CA-16 debe seguir valiendo.
+- **R-Q9. Cocina y costos.**
+  - Cocina no debe ver conteos ni documentos `conteo`.
+  - `tipo=conteo` y el detalle de un Conteo deben darle 422 y 403.
+  - DEF-001 cambió la heurística `costsHidden`: hay que ver que el gerente sigue viendo el texto con CPP y que Cocina no lo ve.
+- **R-Q10. Logs.** Las notas, las cantidades y los nombres no deben aparecer en los logs de las rutas nuevas.
+
+### Entorno de las pruebas
+
+- **Base de datos.** MySQL 8.4 local (`restaurante-mysql-dev-1`), con bases propias `restaurante_test_qa052c_*` creadas con `TEST_ADMIN_DATABASE_URL`. Nunca la base de desarrollo ni la de producción.
+- **Código de `main` (`7925545`).** Se exporta con `git archive` a `scratchpad/q052c/main`, sin worktrees y sin tocar el checkout ni sus cambios sin commit. Recibe una copia de `node_modules` y su propio `npm run db:generate`.
+- **Código de la rama.** El del checkout.
+- **Arranque.** `api`, `inventory-manager` y `landing-pages` de cada versión arrancan con un entorno explícito (`env -i`, sin `api/.env`), en los puertos 3101 a 3106. En cada arranque se comprueba con conteos de filas que la base es la de QA.
+- **Navegador.** Chrome sin interfaz con CDP en el puerto 9301.
+- **Usuarios de QA.** Administrador, gerente, Cocina y editor con Molotes. Las contraseñas se generan en la sesión y no se escriben en el ticket.
+- **Datos.** Ficticios: `inventory:seed-dev`, más Tomate, Chile y Salsa (los de CA-1 y CA-16), una categoría con más de 50 artículos y otra con 501 para el tope.
+
+### Pruebas funcionales
+
+Contra la `api` y el `inventory-manager` de la rama, sobre la copia migrada de M-2. Cada prueba revisa la API, la pantalla y, cuando aplica, las filas de `inventory_count`, `inventory_count_line`, `inventory_document`, `inventory_movement` e `inventory_stock`.
+
+- **F-1. Abrir (CA-13).**
+  - Se abre un conteo de todo el inventario y otro de una categoría (tras cancelar el primero).
+  - `POST` con `Idempotency-Key`: 201 y `Location`. La misma clave repetida: 200 con el mismo id.
+  - `open_slot = 1` mientras está abierto.
+  - Un segundo intento da 409 `COUNT_ALREADY_OPEN` con `countId`. En el admin, "Ir al conteo abierto #N" enlaza al abierto.
+  - La lista muestra "Continuar el conteo #N".
+  - Cancelado o aplicado, `open_slot` pasa a NULL y se puede abrir otro.
+- **F-2. Captura paginada (CA-14).**
+  - Categoría con 120 artículos con existencias (activos e inactivos, padres, Compuestos y no inventariables mezclados). Solo se ofrecen los activos con existencias de la categoría, de 50 en 50 (3 páginas: 50, 50 y 20), por nombre y luego por id.
+  - Cada fila muestra la "Existencia de ahora" (no ciego).
+  - "Guardar y seguir", "Guardar y revisar" y "Guardar" llevan a la página siguiente, a la revisión y a la misma página.
+  - Lo capturado se conserva al volver a una página, y el detalle muestra la "Existencia teórica al capturar".
+- **F-3. Lo capturado (R-Q4).**
+  - Contar 0: válido, con una diferencia igual a −teórica.
+  - Contar en un empaque (0.4 bulto de 25 kg = 10.000 kg): se guardan la cantidad y la unidad capturadas y la conversión.
+  - Vaciar una cantidad ya capturada quita la línea.
+  - Guardar sin cambios después de una merma conserva la teórica anterior. Cambiar la cantidad toma la existencia nueva.
+  - La misma cantidad base con otra unidad (10 kg frente a 0.4 bulto) cuenta como un cambio, y se anota qué teórica queda.
+- **F-4. Revisión y motivos (CA-15).**
+  - La revisión lista solo las diferencias ≠ 0, cada una con su motivo y su nota, e indica cuántas líneas están sin diferencia.
+  - Los cuatro motivos se aceptan, y `otro` con nota también.
+  - Lo elegido se conserva tras un 422.
+- **F-5. Aplicar y costos (CA-16 y RN-T4-5).**
+  - CA-16 literal: teórica 12.000, contado 10.000, merma posterior de 3.000 y, al aplicar, existencia final 7.000 y un movimiento de −2.000 al CPP 20.0000.
+  - Además, en el mismo conteo:
+    - un sobrante de +1.500 entra al CPP vigente sin cambiarlo;
+    - un sobrante sobre una existencia negativa (teórica −1.000, contado 0) entra al CPP vigente;
+    - un artículo sin CPP queda "sin costo" (`unit_cost` NULL);
+    - un faltante deja una existencia negativa (se permite).
+  - En todos: `last_cost` sin cambios y `avg_cost` sin cambios.
+  - El total del documento es la Σ de los valores sin signo.
+  - Fecha del hecho: hoy en `BUSINESS_TIMEZONE`, con el servidor en `TZ=UTC` y cerca de la medianoche del negocio si se puede simular.
+  - El documento lleva `actor_name` y el detalle trae `countId`. En el admin, el detalle del Conteo enlaza a su conteo y el conteo enlaza a su documento.
+- **F-6. Conteo sin diferencias.** Todas las líneas iguales a la teórica: aplicar deja el conteo `aplicado` con `documentId` null, sin documento ni movimientos. La pantalla lo dice: "Sin diferencias: no se generó ningún documento.".
+- **F-7. Cancelar (CA-17).** La confirmación cierra el conteo como `cancelado`, sin movimientos (checksums del Kardex iguales) y con `closed_by`.
+- **F-8. Cerrado (CA-17).**
+  - Aplicado: el detalle no ofrece capturar, revisar ni cancelar, y por URL directa las pantallas redirigen al detalle.
+  - Contra la API: capturar y cancelar dan 409 `COUNT_CLOSED`; aplicar otra vez da 200 `replayed` con el mismo `documentId` y nada escrito.
+  - Cancelado: capturar, aplicar y cancelar dan 409 `COUNT_CLOSED`.
+  - En el admin, un 409 vuelve al detalle con el aviso.
+- **F-9. Revertir un Conteo (`COUNT_NOT_REVERSIBLE`, CA-17).**
+  - Con un Conteo real: la vista previa y la reversión dan 409 `COUNT_NOT_REVERSIBLE`, sin crear nada.
+  - El detalle del documento no ofrece "Revertir".
+  - En el admin, `/documentos/:id/revertir` (GET y POST) no revierte.
+- **F-10. Más de 50 diferencias (DT-T4-1).** Un conteo con 120 diferencias genera un documento Conteo de 120 líneas, exento del máximo de 50, con la cadena del Kardex correcta.
+- **F-11. Tope de 500.** Con la categoría de 501 artículos: se capturan 500; el 501.º da 422 en `lines` ("aplica este conteo y abre otro") y no se guarda nada de ese envío. Aplicar las 500 diferencias, con un motivo cada una, crea un documento de 500 líneas.
+- **F-12. Artículo que entra en el alcance después de abrir (caso límite).** Con el conteo de una categoría abierto, un artículo cambia a esa categoría y otro se crea en ella con un saldo inicial. Los dos aparecen en la captura y se pueden contar y aplicar. Se anota también qué pasa con uno capturado que después sale de la categoría (sigue en el conteo y se aplica).
+- **F-13. Lista de documentos.** Con el gerente, el filtro "Conteo" (`tipo=conteo`) solo trae Conteos, y el detalle muestra el tipo, las líneas y el enlace al conteo.
+- **F-14. `inventory:verify`.** Se ejecuta con la rama tras F-1 a F-12, tras C y al final de V. Esperado: 0. Control: una existencia alterada en una copia aparte da 1.
+
+### Pruebas negativas y casos límite
+
+- **N-1. Abrir.** Una categoría inexistente, inactiva o con un id no numérico da 422 en `categoryId`. Un campo desconocido da 422. Sin CSRF, 403. La misma clave con otro cuerpo da error de clave reutilizada.
+- **N-2. Captura.** Cada caso da 422 en su línea y no escribe nada del envío:
+  - sin líneas, o 51 líneas;
+  - un artículo repetido en el envío;
+  - un id inexistente, un padre, un Compuesto o un no inventariable;
+  - un artículo de otra categoría o inactivo;
+  - una cantidad negativa, con 4 decimales, de texto, con coma o que desborda;
+  - una unidad no convertible o de más de 30 caracteres;
+  - un campo desconocido en la línea.
+
+  Además: `pagina` = 0, `abc` o 999, y un id de conteo inexistente (404 `COUNT_NOT_FOUND`).
+- **N-3. Aplicar con desborde.** Una diferencia cuyo valor o existencia resultante no cabe da 422 en su línea y no escribe nada: ni documento ni motivos, y el conteo sigue abierto.
+- **N-4. Motivos (CA-15).** Cada caso da 422 en su línea y no escribe nada:
+  - sin motivo;
+  - un motivo de merma o de consumo;
+  - `otro` sin nota, o con una nota solo de espacios;
+  - una nota de 401 caracteres.
+
+  El error se ve en el `select` o en el `textarea` de su línea, con `aria-invalid` y el resumen enlazado.
+- **N-5. Cuerpo de aplicar.** Cada caso da 422 o 400 sin escribir nada:
+  - `lines` que no es una lista, o con 501 elementos;
+  - una línea sin `itemId`;
+  - un campo desconocido;
+  - un `itemId` que no está en el conteo (se ignora; se anota).
+
+  Aplicar sin nada capturado da 422 "Captura al menos un artículo".
+- **N-6. Estados imposibles.** Por URL directa, la captura y la revisión de un conteo cerrado redirigen al detalle, y la confirmación de cancelar también. En el admin, un formulario de revisión con `lines.500.note`, `lines.0.foo` o `action` distinto de `apply` da 400 sin llamar a la API.
+- **N-7. Inactivo después de capturar (R-Q2).** Se captura un artículo con diferencia y después se inactiva. Esperado al aplicar: 422 en `lines.N.item` y nada escrito. Se registra:
+  - qué muestra la revisión;
+  - si la captura permite quitar esa línea;
+  - que reactivarlo o cancelar el conteo son las salidas.
+- **N-8. Renombrar entre la revisión y el envío (R-Q3).** Se renombra un artículo para que cambie el orden de las diferencias. El 422 debe caer en la línea correcta y los motivos no deben mezclarse.
+- **N-9. Límites del cuerpo (R-Q1).** Con 500 diferencias:
+  - notas de 400 caracteres ASCII, por el admin y por la API: se espera que se aplique;
+  - notas de 400 caracteres con acentos: se registra qué límite salta (el del admin o el de la `api`), el código (413), lo que ve el usuario, si se conserva lo escrito y que no se escribe nada;
+  - más de 1504 campos o más de 1 MiB en el admin: 413 sin llamar a la API.
+- **N-10. Sesión y CSRF en las rutas nuevas.**
+  - Sin sesión, 401. El orden es 401 → 403 `FORBIDDEN_ROLE` → CSRF 403.
+  - Una petición desde otro origen a `POST …/revisar` del admin se rechaza (`assertSameOrigin`).
+  - Un gerente al que se le cambia el rol a Cocina con la revisión abierta: el envío siguiente vuelve al acceso y no aplica nada.
+- **N-11. La API caída u ocupada.** Al abrir, capturar, aplicar y cancelar desde el admin: 503 con lo escrito (o el aviso), sin 500 y sin escribir nada.
+
+### Matriz de permisos (P)
+
+- **P-1. API.** Una sonda recorre todas las rutas de `api/src/admin/router.ts`, enumeradas del router en ejecución, con las sesiones de Cocina, editor, gerente y administrador, y con el token CSRF válido en las escrituras. Esperado:
+  - **Cocina:** 403 `FORBIDDEN_ROLE` en las 7 rutas de conteos, sin escribir nada; 422 en `GET documentos?tipo=conteo`; 403 en `GET documentos/:id` de un Conteo. El resto, igual que en el P-1 del PR 2.
+  - **Editor:** 403 en todo el inventario.
+  - **Gerente y administrador:** todo el inventario abierto, incluidos los conteos.
+  - Los checksums de las tablas del inventario (sin contar `user`) no cambian con los 403.
+- **P-2. JSON de Cocina sin costos (CA-19).** Se recorren en profundidad todas las respuestas de Cocina en las rutas abiertas, con datos de los PR 1 a 3 en la base (Conteos aplicados incluidos).
+  - Claves prohibidas, como en el PR 2: `cost`, `unitCost`, `avgCost`, `lastCost`, `cpp`, `value`, `total`, `totalCost`, `lineTotal`, `price`, `amount` y `entry`.
+  - También se buscan cifras con 4 decimales.
+  - Control positivo con el gerente.
+- **P-3. Admin por URL directa, con los 4 roles.**
+  - Todas las rutas GET de `inventory-manager/src/routes.ts`, y los 5 POST de conteos con CSRF válido.
+  - Cocina y editor: 403 "Sin permiso" en las 10 rutas de conteos, sin efecto en la base. La navegación de Cocina no tiene "Conteos" y la lista de documentos de Cocina no ofrece el filtro "Conteo".
+  - Gerente y administrador: "Conteos" en la navegación y todas las pantallas en 200.
+  - El resto de la matriz del PR 2, sin aperturas nuevas.
+- **P-4. HTML de Cocina sin costos (CA-19 y DEF-001).**
+  - En "Registrar merma" y "Registrar consumo interno" de Cocina, la ayuda no menciona CPP, "sin costo", importes ni costos unitarios.
+  - El gerente sigue viendo la ayuda con el CPP.
+  - Se repite la búsqueda de `$`, "CPP", "Valor", "Importe", "Total", "Costo unitario" y cifras de dinero en todas las pantallas de Cocina del P-4 del PR 2. Esperado: nada, salvo "Costo incompleto" con nombres.
+
+### Concurrencia (C; CA-25)
+
+Contra la `api` de la rama sobre una base propia (`_conc`), con peticiones en paralelo y **20 repeticiones por escenario**. En cada repetición se comprueba el resultado frente a los órdenes en serie posibles, y al final `inventory:verify` en 0.
+
+- **C-1. CA-25: aplicar un conteo mientras ocurre una merma del mismo artículo.** Teórica 12.000, contado 10.000 y una merma de 3.000. Esperado en todas: existencia final 7.000 y un movimiento de −2.000 al CPP, con la cadena `seq` contigua.
+- **C-2. Dos aperturas simultáneas** con claves distintas: un 201 y un 409 `COUNT_ALREADY_OPEN` con el id del abierto, y un solo conteo con `open_slot = 1`.
+- **C-3. Dos aperturas simultáneas con la misma clave:** un solo conteo, con un 201 y un 200 de repetición (o el 409 con el mismo id, que se anota).
+- **C-4. Aplicar ×2 en paralelo:** un 201 y un 200 `replayed`, con un solo documento Conteo.
+- **C-5. Aplicar y cancelar en paralelo:** queda uno de los dos estados, coherente. Si se aplica, con su documento; si se cancela, sin movimientos. La otra petición da 409.
+- **C-6. Capturar y aplicar en paralelo:** la captura entra antes (y la aplicación la incluye) o da 409 `COUNT_CLOSED`. Nunca se aplica a medias.
+- **C-7. Aplicar un sobrante mientras ocurre una compra del mismo artículo:** existencia exacta, y el CPP igual al de uno de los dos órdenes en serie.
+
+Si aparece un `INVENTORY_BUSY` (503), se anota cuántas veces y se comprueba que no escribió nada.
+
+### Migraciones (M)
+
+- **M-1. Desde cero.** `migrate deploy` de la rama sobre una base vacía, con el usuario de los permisos del migrador (decisión 3). Esperado:
+  - 11 migraciones aplicadas y `migrate status` al día;
+  - en `information_schema`, las dos tablas con la colación `utf8mb4_es_0900_as_cs`;
+  - los índices únicos `open_slot` y `document_id`, y la PK (`count_id`, `item_id`);
+  - las 4 FK `RESTRICT` al borrar y `CASCADE` al actualizar.
+- **M-2. Copia con datos de T3 y de los PR 1 y 2.**
+  - La base se crea con el `migrate deploy` de `main` y se carga con el código de `main`:
+    - `inventory:seed-dev`;
+    - usuarios administrador, editor, gerente y Cocina;
+    - umbrales;
+    - una compra, un ajuste, una devolución y una reversión;
+    - un lote completo, uno con costo incompleto, una merma, un consumo y la reversión de un lote.
+  - Antes de migrar: conteos de filas, `CHECKSUM TABLE … EXTENDED` de todas las tablas y un volcado ordenado de `inventory_document`.
+  - `migrate deploy` de la rama con el usuario migrador. Esperado:
+    - se aplica sin error;
+    - todas las tablas anteriores conservan su checksum;
+    - `_prisma_migrations` crece en 1;
+    - las dos tablas nuevas quedan vacías.
+- **M-3. Sin desfase.** `prisma migrate diff --from-migrations … --to-schema … --exit-code` con la base sombra `restaurante_test_qa052c_shadow`. Esperado: "No difference detected". `prisma format` realineó dos modelos: se comprueba que solo cambió el formato.
+- **M-4. Colación.** La prueba `migrations-collation` en verde (T-1) y lo leído en M-1.
+- **M-5. `inventory:verify`** sobre la copia recién migrada: 0.
+
+### Vuelta atrás y `despliegue.md` §6 (V)
+
+Sobre la copia de M-2 ya migrada, con un Conteo aplicado (con documento), un conteo aplicado sin diferencias, uno cancelado y uno **abierto** con líneas capturadas.
+
+- **V-1. `api` de `main` sin `DATABASE_ALLOW_NEWER_SCHEMA`.** Esperado: `DATABASE_NEWER_THAN_CODE` (`20261203120300_inventario_conteos`) y código 1.
+- **V-2. `api` e `inventory-manager` de `main` con la variable.** Esperado:
+  - arranca;
+  - la lista y el detalle de documentos muestran el Conteo con sus movimientos, sin el enlace al conteo;
+  - el Kardex de la ficha lo muestra;
+  - la reversión del Conteo da 409 `COUNT_NOT_REVERSIBLE` (en la vista previa y al revertir), sin escribir;
+  - una compra, un ajuste y un lote con `main` funcionan;
+  - Cocina, igual que en el PR 2.
+- **V-3. Escribir con la `api` de `main` con el conteo abierto (R-Q8).** Se registra una merma de un artículo ya capturado, con su teórica anterior.
+- **V-4. Volver a avanzar** con la `api` de la rama sin la variable. Esperado:
+  - arranca;
+  - el conteo abierto se puede seguir capturando y se aplica;
+  - el artículo de V-3 queda según CA-16 (existencia de ahora + diferencia guardada);
+  - los Conteos y sus motivos siguen ahí;
+  - `inventory:verify` da 0.
+- **V-5. §6 tal como está escrito.** Se sigue la nota de `inventario_conteos` palabra por palabra; cualquier paso que falte o sobre se anota como hallazgo de documentación. El procedimiento de roles solo se repite si V-2 muestra algo distinto del PR 2.
+- **V-6. Imagen anterior.** Según la decisión 2: el código fuente de `main` (A) o, además, las imágenes `api` construidas en local (B).
+
+### Pruebas responsive
+
+360 × 800 (CA-27), 768 × 1024, 1280 × 900 y 1440 × 900. Pantallas, con el gerente salvo que se indique:
+
+- **lista de conteos:** vacía, con un abierto y con cerrados;
+- **abrir:** vacío, 422 y 409 con el enlace;
+- **captura:** página 1 y última, con empaques, con un 422 por línea, con el 409 de conteo cerrado y con el 503;
+- **revisión:** normal con muchas diferencias, 422 de motivo, 422 de nota y sin diferencias;
+- **detalle:** abierto, aplicado con documento, aplicado sin diferencias y cancelado;
+- **confirmación de cancelar;**
+- **documentos:** la lista con el filtro "Conteo" y el detalle de un Conteo;
+- **merma y consumo interno de Cocina (DEF-001);**
+- **403 de Conteos para Cocina.**
+
+En cada una:
+
+- `scrollWidth` ≤ `clientWidth`;
+- textos sin cortes en las capturas;
+- tablas legibles a 360 (con desplazamiento dentro de su contenedor, como en T3);
+- botones de al menos 44 px de alto ("Abrir conteo", "Guardar y seguir", "Guardar y revisar", "Guardar", "Aplicar conteo" y "Cancelar conteo").
+
+### Pruebas de accesibilidad (CA-27)
+
+- **A-1. axe-core 4.10.2 por CDP en Chrome sin interfaz** (decisión 1), en todas las pantallas y estados de la sección anterior a los 4 anchos. Esperado: 0 violaciones.
+- **A-2. Teclado (CDP, Tab, a 360 px).**
+  - Orden lógico en abrir, captura (cantidad → unidad por fila → botones), revisión (motivo → nota por línea → "Aplicar conteo") y cancelar.
+  - Foco visible en todos, sin trampas de foco.
+  - Tras un 422 o un 409, el foco o el resumen de errores enlaza a su campo.
+  - Se toman `activeElement` y el estilo del foco.
+- **A-3. Sin JavaScript.** Con un cliente HTTP que envía los formularios como el navegador, se recorre el ciclo completo:
+  - abrir;
+  - capturar 3 páginas con "Guardar y seguir";
+  - revisar con un 422 y corregirlo;
+  - aplicar;
+  - abrir otro y cancelarlo.
+
+  Más el 409 de un segundo conteo.
+- **A-4. Semántica.**
+  - Un solo `h1`.
+  - Tablas con `caption` y `th` con `scope`.
+  - Estados ("Abierto", "Aplicado" y "Cancelado") y diferencias con texto, no solo color.
+  - Cada cantidad, unidad, motivo y nota con su `label` (accesible por línea, con el nombre del artículo).
+  - Los botones son `submit` del formulario.
+  - `aria-current` en "Conteos".
+- **A-5. Errores asociados.** `aria-invalid` y `aria-describedby` apuntan a un `id` existente en cada error de campo y de línea (también `lines.N.item` de N-7), y el resumen enlaza a cada uno.
+
+### Pruebas UX/UI
+
+`_stich_source_/` no tiene diseños del admin. La referencia es el sistema visual vigente del admin: parciales, tokens del `@theme` y los formularios con líneas y tablas de T3 y de los PR 1 y 2. Se revisa que la plantilla nueva `inventory-count-form.html` y las vistas de conteos no introduzcan colores, espaciados ni componentes nuevos. Capturas a 360 y 1280 px.
+
+### Pruebas de rendimiento
+
+Solo informativas, sin umbral bloqueante (`rendimiento.md`); mediana de 20 peticiones en `_conc`:
+
+- la hoja de captura de una categoría de 501 artículos (página 1 y página 11);
+- capturar 50 líneas;
+- el detalle y la revisión con 500 líneas;
+- aplicar 120 y 500 diferencias;
+- llamadas a la API por paso en el admin;
+- errores en los logs.
+
+### Seguridad y logs
+
+- **S-1. Logs.** Tras F, N, P y C se buscan en los logs de `api` e `inventory-manager` el marcador único de las notas, las cantidades capturadas, los nombres de los artículos y los costos. Esperado: ninguno; solo ids, estados y contadores.
+- **S-2. Formato de error.** Los 404, 409, 413 y 422 de conteos usan el formato `{error}`, sin SQL ni trazas. El 409 de abierto trae solo `countId`.
+
+### Pruebas de regresión
+
+- **T-1. Calidad del código.** Desde `restaurante/`: `npm run build:css`, `typecheck`, `lint` (0 errores y 0 avisos) y `npm test` (las tres apps). Se anotan los conteos y la duración de cada archivo tocado: ninguno de más de 20 s.
+- **T-2. Pruebas permanentes frente a `testing.md`.**
+  - Las nuevas (4 de core, 2 de MySQL, 1 de API, las 7 filas de la matriz de Cocina y 3 del admin) son funcionales, no se solapan entre sí ni con las existentes, usan `listenLocal` y no llevan el sufijo `qa-req-f-*`.
+  - Las dos pruebas modificadas (navegación del gerente y ayuda de Cocina) cambian solo por el comportamiento aprobado.
+  - El doble `api-double-counts.ts` solo da soporte.
+- **R-1. T1 a T3 en el navegador**, con el administrador y la rama sobre la copia migrada: catálogo, recetas, proveedores, saldo inicial, compra, ajuste, devolución, reversión de T3 y Kardex de la ficha.
+- **R-2. PR 1.** Existencias, Por reordenar, umbrales y el aviso de la cabecera, también en las pantallas de conteos. El aviso se actualiza tras aplicar un conteo que deja un artículo en Crítico.
+- **R-3. PR 2.** Lote con vista previa, costo incompleto, merma, consumo interno y sus reversiones, con escrituras reales.
+- **R-4. Resto del admin.** Productos de los dos negocios, página, usuarios, cuenta, bot y cotizador.
+- **R-5. Landings.** `/`, `/molotes` y `/birria` en 200 con la `api` de la rama.
+- **R-6. Consumidores de `writeIn`/`write` (R-Q6).** Según el blast radius de CodeGraph: los dos caminos de idempotencia (repetición en serie y `IdempotencyRaceError` en paralelo) en compra, ajuste, lote y merma, 20 repeticiones. También la semilla de desarrollo sobre una base nueva, con `verify` en 0.
+- **R-7. Bot.** Suite de `api` en verde y el webhook sin cambios en el diff.
+- **R-8. Documentación.** `arquitectura.md`, `README.md` y `despliegue.md` (§6, §9 y §11.1) frente a lo observado, incluida la frase sobre los límites del cuerpo (R-Q1). Los respaldos vuelcan la base completa, así que las dos tablas entran sin cambiar los scripts.
+- **R-9. `.claude/CLAUDE.md` §8 y `.claude/agents/senior-fullstack.md` (solo lectura).**
+  - `git diff` contiene exactamente las 7 sustituciones autorizadas: 3 en `CLAUDE.md` y 4 en el agente.
+  - Se comparan carácter a carácter con el texto registrado en "Riesgos o pendientes" del PR 3.
+  - Fuera de esas sustituciones, ningún otro cambio en `.claude/` salvo este ticket, y ninguno en `.claude/rules/`.
+
+### Pruebas automatizadas
+
+- **Existentes:** toda la suite (T-1).
+- **Sondas temporales** (decisión 1), en `scratchpad/q052c/`:
+  - la matriz P-1 y P-3;
+  - la búsqueda de claves de P-2 y P-4;
+  - los checksums y volcados de M-2;
+  - la concurrencia C-1 a C-7 y R-6;
+  - los cuerpos de N-9;
+  - el recorrido con CDP y axe.
+
+  Se ejecutan importando los paquetes del checkout o de la copia de `main`, y se borran al terminar. No se añade ninguna prueba al repositorio. Si una sonda encuentra un defecto sin cobertura, se propone la prueba más barata en el QA Report.
+
+### Pruebas en navegador
+
+- Chrome sin interfaz con CDP, para axe, el teclado, el desbordamiento y las capturas.
+- Claude in Chrome, en una pestaña nueva que se cierra al terminar, para revisar lo visual a 360 y 1280 px. Si no responde tras 2 o 3 intentos, lo visual queda con las capturas de CDP; ningún CA depende solo de esa revisión.
+
+### Evidencia requerida
+
+- Las salidas y los códigos de salida de `build:css`, `typecheck`, `lint` y `test`, con los conteos y las duraciones.
+- Para F-1 a F-13: filas de conteos, líneas, documentos, movimientos, existencias y CPP, leídas de la base y de la API.
+- La tabla de P-1 y P-3 por ruta y rol, y el resultado de P-2 y P-4 (0 claves de costo).
+- C-1 a C-7 y R-6 por repetición.
+- De M-1 a M-3: conteos, checksums, volcados e `information_schema`.
+- Las salidas de `inventory:verify`.
+- Los logs de arranque de V-1, V-2 y V-4, y lo observado en V-3.
+- Las medidas y el comportamiento de N-9.
+- El HTML relevante, las capturas, `scrollWidth`, `activeElement` y axe por pantalla y ancho.
+- La búsqueda en los logs (S-1).
+- La comparación de R-9.
+- La comprobación final de la limpieza.
+
+### Criterios de aprobación
+
+- CA-13 a CA-18, CA-25 (conteo), CA-27 y CA-28 en PASS con evidencia, y DEF-001 corregido.
+- P-1 y P-3 sin ninguna ruta abierta de más; P-2 y P-4 sin costos para Cocina.
+- C-1 a C-7 y R-6 exactos en las 20 repeticiones, con `inventory:verify` en 0.
+- M-1 a M-5 sin pérdida de datos.
+- V-1 a V-5 según §6, o con sus diferencias documentadas y aceptadas por el usuario.
+- `build:css`, `typecheck`, `lint` y `test` en verde.
+- R-9: exactamente el texto autorizado.
+- Ningún defecto BLOCKER ni CRITICAL, y los MAJOR decididos por el usuario. Lo que salga de R-Q1 y R-Q2 se clasifica con evidencia, sin presuponerlo.
+- Limpieza comprobada:
+  - bases `restaurante_test_qa052c_*` borradas, tras confirmar el prefijo (`SHOW DATABASES LIKE 'restaurante\_test%'`);
+  - el usuario temporal de MySQL borrado (`mysql.user` en 0 para ese nombre);
+  - sin procesos ni puertos ocupados (3101 a 3106, 9301, Chrome sin interfaz y `vitest`);
+  - `git worktree list` solo con el checkout, y `git status` con las mismas entradas de antes del QA salvo este ticket;
+  - `scratchpad/q052c` borrado, con la copia de `main` y sus `node_modules`, sondas, axe, capturas, logs, perfil de Chrome y contraseñas;
+  - las imágenes de Docker de V-6 borradas, si se construyeron;
+  - la pestaña de Claude in Chrome cerrada.
+
+### Decisiones que se piden con la aprobación del plan
+
+Las autorizaciones del QA de los PR 1 y 2 no se dan por vigentes: se vuelven a pedir.
+
+1. **Sondas, Chrome sin interfaz y axe-core.**
+   - Escribir y ejecutar las sondas en `scratchpad/q052c/`, fuera del repositorio, y borrarlas al terminar.
+   - Descargar `axe-core` 4.10.2 con `npm pack` al scratchpad, sin tocar ningún `package.json`, comprobar su sha256 y ejecutarlo por CDP en un Chrome sin interfaz.
+
+   Sin esto, axe se ejecutaría sobre jsdom (sin reglas de color ni de viewport) y CA-27 quedaría parcial.
+2. **Imagen anterior (V-6):**
+   - **A (recomendada):** solo el código fuente de `main` desde una copia con `git archive`, como en los PR 1 y 2.
+   - **A + B:** además, construir en local las imágenes `api` de `main` y de la rama (unos minutos cada una) y borrarlas al terminar.
+3. **Usuario temporal de MySQL.** ¿Se autoriza crear y borrar un usuario `qa052c_migrator` con exactamente los permisos del migrador de producción (`SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES`), limitado a las bases `restaurante_test_qa052c_*`? La migración crea 4 FK y necesita `REFERENCES`. Sin él, M-1 y M-2 se ejecutan con el usuario DDL de pruebas y ese permiso queda como revisión estática.
+4. **Datos de prueba en el Kardex de la copia.** F, N, P, C, R y V escriben documentos reales (Conteos de hasta 500 líneas, mermas, compras, lotes y reversiones) y conteos, solo en bases `restaurante_test_qa052c_*`, que se borran al terminar. ¿Se autoriza? Sin esto no se pueden ejecutar F, C ni V.
+5. **Vuelta atrás con la `api` de `main` (V-2 y V-3).** ¿Se autoriza que la `api` de `main` escriba sobre la copia de QA con conteos en la base: una compra, un ajuste, un lote, una merma de un artículo capturado en el conteo abierto y el intento de revertir un Conteo (se espera 409, sin escribir)?
+   - **Recomendado:** sí. Es la única forma de comprobar R-Q8 y la nota de §6.
+   - Si no, V-2 y V-3 quedan como revisión estática del código de `main`.
+6. **Cuerpos grandes (N-9, R-Q1).** ¿Se autoriza enviar a la `api` y al admin locales cuerpos de hasta unos 1.2 MB (500 diferencias con notas de 400 caracteres, en ASCII y con acentos) para medir qué límite salta? Es solo en local, contra las bases de QA. Sin esto, R-Q1 queda como cálculo estático: unos 230 kB en ASCII, que caben, y unos 430 kB con acentos, por encima de los 256 KiB de la `api`.
+
+**Aprobación (2026-12-03), citas textuales del usuario:**
+
+- **Plan:** "Apruebo el plan de QA".
+- **Decisión 1:** "Sí, autorizo (Recomendado)".
+- **Decisión 2:** "A: solo código de main (Recomendado)" (sin construir imágenes Docker).
+- **Decisión 3:** "Sí, autorizo (Recomendado)". El usuario se borra al terminar y se comprueba el borrado.
+- **Decisión 4:** "Sí, autorizo (Recomendado)". Nunca en desarrollo ni en producción; las bases se borran al terminar.
+- **Decisión 5:** "Sí, ejecutarlo (Recomendado)".
+- **Decisión 6:** "Sí, probarlo (Recomendado)".
+
+NotebookLM: en esta sesión no hay herramientas MCP de `notebooklm`, así que no se consultó. El plan se basa en el ticket, el diff, CodeGraph y las reglas del proyecto.
+
+## QA Report — PR 3
+
+### Ronda
+
+1 (2026-12-03). Rama `feature/REQ-F-052-operacion-diaria-inventario-conteos` sobre `7925545`, cambios sin commit. Bases de QA `restaurante_test_qa052c_{main,fresh,shadow,conc}` en el MySQL 8.4 de pruebas (`127.0.0.1:3307`). La `api` y el admin de la rama y de `main` (copia con `git archive`, decisión 2 A) corrieron con `TZ=UTC` y `BUSINESS_TIMEZONE=America/Mexico_City`. Ninguna base de desarrollo ni de producción se tocó.
+
+### Pruebas ejecutadas
+
+- **T-1.** Desde `restaurante/`, todos con código de salida 0:
+  - `build:css`, `typecheck` y `lint` (0 errores y 0 avisos; `check-private-data` revisó 929 archivos);
+  - `npm test`: api, 58 archivos y 1299 pruebas; landing-pages, 65 y 922; inventory-manager, 21 y 323.
+  - Duración de los archivos tocados: `inventory-counts` (api) 0,03 s, `admin-inventory-kardex-api` 1,11 s, `inventory-counts` (im) 0,44 s, `inventory-kardex-forms` 1,26 s, `inventory` 1,18 s y `prisma-inventory-kardex` 4,58 s. Todos por debajo de 20 s. `migrations-collation` en verde.
+- **T-2.** Pruebas nuevas: `api/tests/unit/inventory-counts.test.ts`, `inventory-manager/tests/integration/inventory-counts.test.ts` y el doble `api-double-counts.ts`. Las modificadas son las de navegación del gerente, la ayuda de Cocina, la matriz de Cocina y `prisma-inventory-kardex`. Ninguna lleva `qa-req-f-*` ni `app.callback()`. Las nuevas son funcionales: conteos, permisos y el defecto corregido.
+- **M-1.** `migrate deploy` en una base nueva con el usuario temporal `qa052c_migrator`: 11 migraciones y estado al día.
+  - Las dos tablas tienen `utf8mb4_es_0900_as_cs`, también en los VARCHAR.
+  - Llaves: UNIQUE `open_slot` y `document_id`, PK (`count_id`, `item_id`) y 4 FK con `ON UPDATE CASCADE` y `ON DELETE RESTRICT`.
+- **M-2.** Copia cargada con `main`: semilla, usuarios editor, gerente y cocina, umbrales, y documentos de compra, ajuste, devolución, reversión, lotes, merma y consumo.
+  - Tras migrar con la rama, de 29 tablas solo cambió `_prisma_migrations` (de 10 a 11).
+  - El volcado de `inventory_document` es idéntico y las tablas nuevas están vacías.
+  - **M-3:** `migrate diff` dice "No difference detected". **M-5:** `inventory:verify` en 0.
+- **F y N (API y admin, con datos reales en la copia):**
+  - **F-1.** Abrir da 201 con `Location`; la repetición, 200 con el mismo id; la clave reutilizada con otro cuerpo, 422 `IDEMPOTENCY_KEY_REUSED`.
+    - Un segundo conteo da 409 `COUNT_ALREADY_OPEN`, con solo `code`, `message` y `countId`.
+    - `open_slot` vale 1 y pasa a NULL al cerrar.
+  - **F-2/F-10.** Categoría de 108 artículos: páginas de 50, 50 y 8, ordenadas por nombre y con la existencia de ahora. Las 108 diferencias dan un documento de 108 líneas (total 1080,0000; 554 ms en el admin). El desempate por id es N/A, porque el catálogo rechaza nombres repetidos.
+  - **F-3.** Captura:
+    - un bulto de 0,4 se guarda como 10 kg;
+    - guardar sin cambios conserva la teórica (8 sigue en 8) y un cambio toma la existencia nueva (7);
+    - vaciar la cantidad quita la línea y contar 0 es válido.
+  - **F-12.** Un artículo que entra en la categoría y uno nuevo aparecen y se capturan. Uno que sale de la categoría después de capturarse se queda en el conteo y se aplica.
+  - **F-4/A-3 (sin JS, cliente HTTP como el navegador).** Ciclo completo:
+    - abrir: 303 a `captura?ok=created`;
+    - 3 páginas con "Guardar y seguir": 303 a `pagina=2`, `pagina=3` y `/revisar`, con 108 líneas capturadas;
+    - revisar sin motivos: 422 con 8 `aria-invalid`; corregido, 303 a `/documentos/190?ok=created`;
+    - cancelar otro: 303 a `?ok=cancelled` con "Conteo cancelado: no se movió ninguna existencia";
+    - un segundo conteo da 409 con "Ir al conteo abierto #N".
+  - **F-5.** Conteo #2, documento 35:
+    - Tomate de 9 a 7: −2 al CPP 20.
+    - Chile +1,5 al CPP vigente 40, que no cambia.
+    - Un artículo en −1 pasa a 0 (+1 a 30); otro en −1 queda en −0,5; uno sin CPP, +2 "sin costo".
+    - `last_cost` no cambia.
+    - Total 100000000173,4900, igual a la suma de los valores sin signo.
+    - `occurred_on` es 2026-12-03, la fecha de México con el servidor en UTC.
+    - `actor_name` está informado y el detalle lleva `countId`.
+  - **F-6.** Sin diferencias: 201 con `documentId` null, el Kardex sin cambios, la repetición en 200 y la pantalla "Sin diferencias: no se generó ningún documento.". Aplicar sin nada capturado da 422.
+  - **F-7, F-8 y N-6.** Cancelar no mueve el Kardex y guarda `closed_by`. Sobre un conteo cerrado:
+    - en la API, capturar, aplicar y cancelar dan 409 `COUNT_CLOSED`;
+    - en el admin, captura, revisión y cancelar llevan al detalle con un 303, y los envíos dan 409 con "No se guardó nada";
+    - un campo extra o una acción inválida dan 400.
+  - **F-9.** La vista previa de la reversión y la reversión de un Conteo dan 409 `COUNT_NOT_REVERSIBLE`.
+  - **F-11/N-9.**
+    - La captura 501 da 422 "Un conteo admite hasta 500…" sin guardar nada. Cambiar un artículo por otro funciona.
+    - 500 notas ASCII de 400 caracteres (formulario de 229 241 bytes): 303 y documento de 500 líneas en 2672 ms.
+    - Los demás tamaños, en DEF-003.
+  - **N-1.** Una categoría inexistente, de texto o inactiva, o un campo desconocido, dan 422. Sin CSRF, 403 `CSRF_INVALID`; sin sesión, 401.
+  - **N-2.** Cada caso inválido de captura da 422 en su línea sin escribir nada. `pagina` 0 o "abc" da 422, 999 da 200 vacía, y un conteo inexistente, 404.
+  - **N-3.** Desbordamiento real (capturar 9999999999 y luego comprar 20): 422 en `lines.0.quantity`, sin escribir nada.
+  - **N-4.** Sin motivo: error en cada línea. Un motivo de merma se rechaza. `otro` sin nota, o con solo espacios: error en `note`. Una nota de 401 caracteres se rechaza.
+  - **N-5.** Todo da 422, nada se escribe y el conteo sigue abierto.
+  - **N-7.** Un artículo capturado que después se inactiva:
+    - sale de la hoja y aplicar da 422 en `lines.N.item`;
+    - la salida es reactivarlo (ver DEF-001).
+  - **N-8.** Un artículo renombrado que pasa al final: el error cae en su línea (`f-lines-2-reason`) y la nota se conserva.
+  - **N-10.** Otro origen da 403.
+    - Cambio de rol de gerente a Cocina con la revisión abierta: el envío da 303 a `/acceso?…&expirada=1` y el conteo sigue `abierto`.
+  - **N-11.** Con la `api` detenida, abrir, capturar, aplicar y cancelar dan 503 "Servicio no disponible". Los checksums de la base no cambian.
+- **P-1/P-2 (API, 85 rutas por 4 roles).**
+  - Cocina y editor dan 403 `FORBIDDEN_ROLE` en las 7 rutas de conteos; Cocina, 422 en `tipo=conteo`.
+  - El diff de la matriz contra la `api` de `main` solo contiene las rutas nuevas de conteos. Cocina sigue abierta solo en sus 20 rutas y el editor, en sus productos y página.
+  - 0 claves de costo para Cocina, frente a 1318 del gerente. Checksums del inventario, `product` y `page_version` sin cambios.
+- **P-3/P-4 (admin, 53 rutas por 4 roles).**
+  - Cocina y editor dan 403 en los 10 GET de conteos, en el documento Conteo 35 y en sus 4 POST con CSRF válido ("Sin permiso"), y los checksums no cambian.
+  - Navegación de Cocina: "Recetas, Existencias, Por reordenar, Documentos", sin "Conteos" ni el filtro "Conteo"; el gerente sí los tiene.
+  - El HTML de Cocina en 200 tiene 0 coincidencias de `$`, CPP, Valor, Importe, Costo ni cifras de 4 decimales.
+  - DEF-001 del PR 2 está corregido: la ayuda de merma y consumo de Cocina dice "Cada línea descuenta la cantidad de las existencias"; la del gerente sigue nombrando el CPP.
+- **C-1 a C-7 y R-6** en `_conc` (migración propia), 20 repeticiones cada uno, con 20 de 20 exactas en todos:
+  - C-1: conteo con merma en paralelo; existencia 7, movimiento −2 a 20 y `seq` contiguo.
+  - C-2: dos aperturas, 201 y 409 con el `countId` correcto y un solo `open_slot`.
+  - C-3: la misma clave da 201 y 200 con el mismo id y crea un solo conteo.
+  - C-4: aplicar dos veces, 201 y 200 con un solo documento.
+  - C-5: aplicar contra cancelar, gana uno de forma coherente (12 aplicados y 8 cancelados).
+  - C-6: capturar contra aplicar, coherente (13 con la línea y 7 con 409).
+  - C-7: sobrante con compra en paralelo; CPP final 22,9412 en las 20.
+  - R-6: compra, ajuste, merma, consumo y lote, con 3 en paralelo y 1 en serie y la misma clave: 201, 200, 200 y 200 con un solo documento.
+  - `inventory:verify` en 0 en `_conc` (352 documentos) y en `_main`. Control: al alterar una existencia sale 1 con `existencia_distinta`; al restaurarla, 0.
+- **V (vuelta atrás, código fuente de `main`).**
+  - V-1: sin la variable, `DATABASE_NEWER_THAN_CODE` (`20261203120300_inventario_conteos`) y salida 1.
+  - V-2: con `DATABASE_ALLOW_NEWER_SCHEMA=true` arranca.
+    - La lista y el filtro muestran los Conteo, y el detalle del 35 sale sin `countId`.
+    - El Kardex de la ficha está bien y revertir el 35 da 409 `COUNT_NOT_REVERSIBLE`, sin crear nada.
+    - Compra, ajuste y lote dan 201, y `/conteos` da 404.
+    - En el admin de `main`, los documentos se ven y `/inventario/conteos` da 404.
+  - V-3: una merma de Tomate, capturado en el conteo abierto #9 (teórica 6, contado 5), da 201 con `main`; la existencia queda en 4 y el conteo sigue abierto.
+  - V-4: con la rama otra vez, se captura y se aplica el #9. Tomate da −1 sobre la existencia actual (de 4 a 3), así que la merma intermedia no se pierde (CA-16). El documento 35 enlaza a su conteo, los motivos siguen y `verify` da 0.
+  - V-5: lo observado coincide con la nota de `inventario_conteos` de §6 y con el paso de la variable de §6.
+  - V-6: solo código fuente (decisión 2 A).
+- **A-1 (axe-core 4.10.2).** Se descargó con `npm pack` y su integridad sha512 coincide con la del registro. Se ejecutó por CDP en Chrome 158 sin interfaz, a 360, 768, 1280 y 1440 px.
+  - 23 pantallas o estados, 92 combinaciones y 0 violaciones.
+  - Estados cubiertos: lista, abrir (normal, 422 y 409), captura (página 1, página 11 y 422), detalle (abierto, aplicado, sin diferencias y cancelado), confirmación de cancelar, revisión (normal y 422 de motivo, de nota y de inactivo), 409 de conteo cerrado, documento Conteo, filtro "Conteo", merma y consumo de Cocina, y el 403 de Cocina.
+  - El 409 real de una captura sobre un conteo cerrado, a los 4 anchos: 0 violaciones y el aviso "El conteo ya está cerrado… No se guardó nada.".
+- **A-2 (Tab por CDP a 360 px).** El orden es lógico:
+  - abrir: alcance y luego "Abrir conteo";
+  - captura: cantidad y unidad por fila;
+  - revisión: motivo, nota y "Aplicar conteo";
+  - cancelar: un solo botón.
+
+  El foco es visible (2 px sólido, rgb(234, 179, 8)) en todos y no hay trampas. Tras un 422 el foco queda en el resumen `role="alert"`.
+- **A-4.** Un solo `h1`. Las tablas llevan `caption` y sus `th`, `scope`. Los estados tienen texto y "Conteos" lleva `aria-current`.
+- **Responsive.** `scrollWidth` es igual a `clientWidth` en las 92 combinaciones. No hay botones de menos de 44 px. Las capturas a 360 y 1280 no muestran cortes.
+- **R-1 a R-4.** El admin con gerente y administrador da 200 en las 53 rutas, salvo las redirecciones y prohibiciones esperadas, que son las mismas que en `main`.
+  - Escrituras reales con la rama: lote, merma, consumo y compra, con sus reversiones (200 en la vista previa y 201 en la reversión).
+  - Aviso de la cabecera: tras aplicar un conteo que deja Sal en 0, pasa de "2 en Crítico y 1 por reordenar" a "3 en Crítico y 0 por reordenar", y Por reordenar muestra Sal en Crítico.
+  - El Kardex de la ficha incluye `conteo`.
+- **R-5.** Landings con la `api` de la rama:
+  - `/`, `/molotes` y `/birria` dan 200, con su `title`, un `h1` y el enlace `wa.me/<número>?text=…` de cada negocio;
+  - hay 6 tarjetas de menú desde la `api`;
+  - un jueves, `/` muestra el aviso `data-home-notice="molotes"` y `/molotes` no muestra ninguno;
+  - el CSS da 200 y no hay errores en el log.
+- **R-6.** La semilla de desarrollo sobre una base nueva y migrada carga 3 proveedores y 7 documentos, y `verify` da 0 (20 artículos, 9 movimientos y 7 documentos).
+- **R-7.** El diff no toca el bot ni el webhook, y la suite de `api` está en verde.
+- **R-8.** `despliegue.md` §6 coincide con V-1 a V-4, y `arquitectura.md` y `README.md` son coherentes. Única discrepancia: la frase sobre los límites del cuerpo (DEF-003).
+- **R-9.** `git diff` contiene exactamente 7 sustituciones: 3 en `CLAUDE.md` y 4 en el agente. Al aplicarlas por programa a `HEAD`:
+  - `CLAUDE.md` queda idéntico carácter a carácter;
+  - en el agente, la única diferencia es un espacio: el texto literal deja "asignados) , **gerente**" y el aplicado, "asignados), **gerente**" (ver OBS-2).
+
+  No hay ningún otro cambio en `.claude/` salvo este ticket, y ninguno en `.claude/rules/`.
+- **S-1.** Los logs de `api`, `inventory-manager` y landing no contienen el marcador `QAMARK` (que sí está en la base), ni los nombres de los artículos, las cantidades, los costos o la contraseña. Solo registran ids, códigos y contadores (`inventory_count_captured` con `countId`, `lines` y `captured`).
+- **S-2.** Los 404, 409, 413 y 422 usan `{error}` sin SQL ni trazas, y el 409 de abierto solo añade `countId`.
+- **Rendimiento (informativo; mediana de 20).** Las lecturas son de la API salvo que se indique:
+
+  | Petición | Mediana |
+  | --- | --- |
+  | Hoja de captura | 23,7 ms |
+  | Detalle de 500 líneas | 25,2 ms |
+  | Documento de 500 líneas | 25,4 ms |
+  | Admin: detalle de 500 líneas | 57,0 ms |
+  | Admin: captura | 46,9 ms |
+  | Admin: lista | 32,0 ms |
+
+  Aplicar 108 diferencias tarda 554 ms y aplicar 500, 2672 ms. En los logs no aparecen errores inesperados.
+
+### Criterios de aceptación
+
+| CA | Resultado | Evidencia |
+| --- | --- | --- |
+| CA-13 | PASS | F-1, N-1, C-2 y C-3 (20/20) |
+| CA-14 | PASS | F-2, F-3, F-12 y N-2 |
+| CA-15 | PASS | F-4, N-4, N-5 y N-8 |
+| CA-16 | PASS | F-5, C-1 (20/20), C-7 (20/20) y V-4 |
+| CA-17 | PASS | F-6 a F-9, N-6, C-4 y C-5 (20/20) |
+| CA-18 (conteos) | PASS | P-1 y P-3 |
+| CA-19 (DEF-001 y regresión) | PASS | P-2 y P-4 |
+| CA-25 (conteo) | PASS | C-1 y C-7 |
+| CA-27 | PASS con DEF-001 (MINOR) | A-1 a A-5 y responsive; el enlace roto del resumen solo afecta al error de artículo inactivo |
+| CA-28 | PASS | T-1, T-2, R-1 a R-9, M-1 a M-5 y V-1 a V-5 |
+
+### Defectos encontrados
+
+#### DEF-001
+
+- **Severidad:** MINOR.
+- **Criterio de aceptación afectado:** CA-27 (A-5) y R-Q2.
+- **Descripción:** cuando un artículo capturado se inactiva antes de aplicar, el resumen de errores de la revisión enlaza a `#f-lines-N-item`, pero ningún elemento tiene ese `id`: el error se pinta en el select del motivo. La vista de captura tiene el mismo patrón. El mensaje "El artículo está inactivo." no indica qué hacer, y la interfaz no permite quitar esa línea, porque el artículo ya no sale en la hoja. La API sí lo permite con una cantidad vacía.
+- **Pasos para reproducir:**
+  1. Capturar Inact QA en un conteo.
+  2. Inactivar el artículo.
+  3. Aplicar desde "Revisar".
+- **Resultado esperado:** el enlace del resumen lleva a un campo existente y el usuario sabe cómo seguir.
+- **Resultado actual:** el ancla no existe a ningún ancho (A-1, estado `revisar-422-inactivo`: `brokenSummaryLinks=["#f-lines-0-item"]`). La única salida es reactivar el artículo o cancelar el conteo.
+- **Impacto:** caso poco frecuente. Con teclado o lector de pantalla, el enlace no mueve el foco; el error sí se ve junto a la línea.
+- **Recomendación:** que el enlace del resumen apunte al control donde se muestra el error, y que el mensaje indique la salida (reactivar el artículo o cancelar el conteo).
+
+#### DEF-002
+
+- **Severidad:** MINOR.
+- **Criterio de aceptación afectado:** CA-13 (UX del doble envío; RN-T4-9).
+- **Descripción:** si se reenvía "Abrir conteo" (doble clic o recarga del POST), la API responde 200 a la repetición idempotente, pero el cliente `openInventoryCount` (`packages/contracts/admin-client.ts`) solo acepta 201. El admin muestra 503 "Servicio no disponible" (`api_unavailable`, `reason: invalid_response`).
+- **Pasos para reproducir:** enviar dos veces el mismo formulario "Abrir conteo" (el mismo `requestId`).
+- **Resultado esperado:** la segunda vez lleva a la captura del mismo conteo.
+- **Resultado actual:** 503. El conteo sí se creó una sola vez y se ve en la lista. Las demás creaciones idempotentes ya existentes, como los artículos, responden 201 en la repetición, así que esto es nuevo del PR 3.
+- **Impacto:** un mensaje de error falso tras un doble envío. Los datos son correctos, y para seguir basta con volver a Conteos.
+- **Recomendación:** que el admin trate la repetición idempotente de abrir como éxito.
+
+#### DEF-003
+
+- **Severidad:** MINOR.
+- **Criterio de aceptación afectado:** R-Q1 (CA-15 con cuerpos extremos) y R-8 (documentación).
+- **Descripción:** el formulario de revisión del admin admite hasta 1 MiB, pero la API de aplicar solo 256 KiB. Un formulario que pasa de unos 262 KiB de JSON y no llega a 1 MiB da 503 "Servicio no disponible" y se pierde lo escrito (500 motivos y notas). El "Implementation Result" dice "límite de 1 MiB del admin y de la API", y no es exacto.
+- **Evidencia (N-9):**
+
+  | Caso | Tamaño | Resultado |
+  | --- | --- | --- |
+  | API, notas con acentos | 420 511 bytes | 413 `PAYLOAD_TOO_LARGE` |
+  | Admin, notas mixtas | formulario de 604 241 bytes y JSON de 295 511 | La API da 413 y el admin, 503, y se pierde lo escrito |
+  | Admin, notas con acentos | 1 229 241 bytes | 413 "El formulario es demasiado grande." |
+  | Admin, 1505 campos | — | 413 |
+  | Admin, ASCII | 229 241 bytes | 303 |
+
+  En todos los casos, nada se escribe.
+- **Impacto:** solo con cientos de diferencias y notas largas. Se evita con notas más cortas o aplicando por categoría.
+- **Recomendación:** alinear los dos límites, o que el admin reconozca el 413 de la API y conserve lo escrito con un aviso; y corregir la frase del ticket.
+
+#### Observaciones
+
+- **OBS-1.** Con `lines: 'x'`, el mensaje de la API es "Envía como máximo 500 líneas.", que no describe el error de tipo.
+- **OBS-2 (R-9).** En la cuarta sustitución del agente, aplicada literalmente, quedaría "asignados) , **gerente**". La sesión principal la aplicó sin el espacio previo a la coma. Es la única diferencia con el texto autorizado; la intención no cambia.
+- **OBS-3.** Una prueba en A-3 con un guion propio repitió la página 2. Fue un error de la sonda: no usaba el `action` del formulario. Rehecha bien, las 3 páginas avanzan.
+
+### Regresión
+
+T-1 en verde. M-2 y M-3 sin pérdida. P-1 sin cambios frente a `main` fuera de las rutas nuevas. R-1 a R-7 en verde. Idempotencia de `write`/`writeIn` en 20 de 20 por tipo. `verify` en 0 en las tres bases con Kardex.
+
+### Responsive
+
+92 combinaciones (23 estados a 360, 768, 1280 y 1440): sin desbordamiento, sin botones de menos de 44 px y sin cortes en las capturas de 360 y 1280.
+
+### Accesibilidad
+
+axe en 0 en 96 combinaciones, contando el 409 real. Teclado y foco correctos; foco en el resumen tras un 422. Única falla: el ancla de DEF-001.
+
+### UX/UI
+
+`_stich_source_/` no tiene diseños del admin. Las capturas a 360 y 1280 usan los parciales, los colores y los componentes vigentes del admin (cabecera, aviso de reposición, tarjetas de datos, avisos y botones), sin elementos nuevos.
+
+### Performance
+
+Las cifras están en "Pruebas ejecutadas". Son informativas y no hay incumplimientos.
+
+### SEO
+
+No aplica: el admin no es indexable. Las landings no cambian (R-5).
+
+### Pendientes de revisión manual
+
+- **Claude in Chrome:** no se usó. Lo visual quedó con las capturas de CDP a 360 y 1280 px, como prevé el plan; ningún CA depende solo de esa revisión.
+- **Imágenes Docker (V-6 B):** no se construyeron (decisión 2 A).
+
+### Limpieza
+
+Hecha y comprobada:
+
+- **Procesos:** se detuvieron las `api` (3102 y 3104), el admin (3103), la landing (3107), la `api` y el admin de `main` (3105 y 3106) y Chrome sin interfaz (9301). Nada escucha en 3101 a 3107, 3152, 3154, 3155 ni 9301, y no quedan procesos `vitest`, de Chrome ni de `q052c`.
+- **Bases:** se borraron `restaurante_test_qa052c_{main,fresh,shadow,conc}`. `SHOW DATABASES LIKE 'restaurante\_test%'` está vacío.
+- **Usuario de MySQL:** `DROP USER qa052c_migrator`; `mysql.user` tiene 0 filas con ese nombre.
+- **Scratchpad:** se borraron `scratchpad/q052c` (sondas, secretos, copia de `main`, axe, perfil de Chrome, capturas y logs) y `status-before.txt`; el scratchpad está vacío.
+- **Repositorio:** `git worktree list` muestra solo el checkout. `git status` tiene las mismas 45 entradas que antes del QA; el ticket ya figuraba como modificado.
+- **Pestañas:** las de Chrome sin interfaz se cerraron con el proceso, y no se abrieron pestañas de Claude in Chrome.
+
+### Resultado final
+
+QA_APPROVED. Todos los CA del PR 3 pasan con evidencia. No hay defectos BLOCKER, CRITICAL ni MAJOR: quedan DEF-001, DEF-002 y DEF-003 (MINOR) y las observaciones OBS-1 a OBS-3, para que el usuario decida si se corrigen en este PR o como seguimiento.
+
+### Ronda 2 (2026-12-03)
+
+**Decisiones del usuario (citas textuales):**
+
+- DEF-002 y DEF-003: "Corregir en este PR (Recomendado)".
+- DEF-001: "Dejar como seguimiento (Recomendado)".
+- La edición del agente sin el espacio (OBS-2): "Sí, así está bien (Recomendado)".
+- Las correcciones: "Apruebo las correcciones".
+
+**Qué cambió.** Desde la ronda 1, solo se modificaron 7 archivos:
+
+| Archivo | Cambio |
+| --- | --- |
+| `packages/contracts/admin-client.ts` | `openInventoryCount` acepta `expect: [200, 201]` |
+| `api/src/admin/inventory-count-routes.ts` | `COUNT_APPLY_BODY_LIMIT` de 2 MiB solo para aplicar; las demás rutas siguen con `COUNT_BODY_LIMIT` de 256 KiB |
+| `inventory-manager/src/controllers/inventory-counts.ts` | Un 413 de la API se pinta como 413 con lo escrito y un aviso |
+| `api/tests/integration/admin-inventory-kardex-api.test.ts` | Pruebas ajustadas |
+| `inventory-manager/tests/integration/inventory-counts.test.ts` | Pruebas ajustadas |
+| `inventory-manager/tests/support/api-double-counts.ts` | Doble ajustado |
+| Este ticket | — |
+
+Comprobado con `find -newer` sobre `restaurante/` y `.claude/`. `git status` sigue con 45 entradas.
+
+**Pruebas ejecutadas** (entorno nuevo: base `restaurante_test_qa052c_main` migrada con `qa052c_migrator`, semilla de desarrollo, `api` 3102, admin 3103, `TZ=UTC`):
+
+- **Calidad.** `npm run typecheck` 0 y `npm run lint` 0 (`check-private-data`: 929 archivos). Pruebas de api, 58 archivos y 1299 pruebas; de inventory-manager, 21 y 323, todas en verde. `build:css` y landing-pages no se repiten: el diff no toca CSS, vistas, landings ni `core`.
+- **DEF-002 (CA-13), mismo escenario de la ronda 1.** Se envía el mismo formulario "Abrir conteo" (mismo `requestId`):
+  - dos veces seguidas: 303 y 303 a `/inventario/conteos/1/captura?ok=created`;
+  - dos veces en paralelo, como un doble clic: 303 y 303 a `/inventario/conteos/2/captura?ok=created`;
+  - un conteo por cada formulario, 2 en total, y un solo `open_slot`;
+  - 0 `api_unavailable` en el log del admin.
+
+  Con un formulario nuevo: 409, `role="alert"` y el enlace "Ir al conteo abierto #2" a `/inventario/conteos/2`. En la API, abrir y repetir con la misma clave da 201 y 200 con el mismo id. **Corregido.**
+- **DEF-003 (N-9), mismo escenario.** Categoría de 500 artículos, 500 diferencias por conteo:
+
+  | Caso | Antes | Ahora |
+  | --- | --- | --- |
+  | API, 424 934 bytes de JSON con acentos (notas de 400 «ñ») | 413 | 201, documento de 500 líneas; las 500 notas se guardan íntegras (`CHAR_LENGTH` 400) |
+  | Admin, formulario de 608 664 bytes (JSON de 299 934) | 503 y se perdía lo escrito | 303 a `/inventario/documentos/9?ok=created` en 2557 ms; conteo `aplicado` y 500 notas guardadas |
+  | Admin, ~608 KB con una nota de 401 y un motivo vacío | — | 422 con 2 `aria-invalid`, 499 notas y 499 motivos conservados; el conteo sigue abierto |
+  | Admin, 1 233 664 bytes | 413 | 413 "No se pudo procesar · El formulario es demasiado grande." |
+  | Admin, 1506 campos | 413 | 413 |
+
+  En los dos últimos casos, 0 llamadas a aplicar en el log de la `api`, los checksums no cambian y el conteo sigue abierto. **Corregido.**
+- **413 de la API en el admin (API falsa).** Un proxy local reenvía todo a la `api` de la rama salvo `POST …/aplicar`, al que responde 413 `PAYLOAD_TOO_LARGE`. Con el admin en 3106:
+  - responde 413 con el aviso `role="alert"`: "La revisión es demasiado grande para enviarla. No se aplicó nada. Acorta las notas y vuelve a aplicar.";
+  - conserva el motivo `otro`, la nota "NOTA-QA-R2 conservada" y los otros 499 motivos;
+  - el conteo sigue abierto.
+
+  axe-core 4.10.2 (`npm pack`, sha512 igual al del registro) da 0 violaciones a 360, 768, 1280 y 1440 px, con un `h1`, sin desbordamiento y el foco en el aviso. La captura a 360 no muestra cortes.
+- **Límites que se conservan (API):**
+
+  | Ruta | Cuerpo | Resultado |
+  | --- | --- | --- |
+  | Abrir | 307 223 B | 413 `PAYLOAD_TOO_LARGE` |
+  | Abrir | 256 023 B | 422 (pasa el límite y falla la validación) |
+  | Capturar | 307 219 B | 413 |
+  | Capturar | 256 019 B | 422 |
+  | Cancelar | 307 208 B | 413 |
+  | Aplicar | 2 097 181 B | 413 |
+  | Aplicar | 1 945 619 B | 422 |
+
+  Nada se escribe en ninguno de estos casos.
+- **Regresión del ciclo en el admin (sin JS).**
+  - Abrir: 303. Capturar: 303 a `/revisar`.
+  - Revisar sin motivos: 422 con 2 `aria-invalid`. Aplicar: 303 a `/inventario/documentos/10?ok=created`, conteo `aplicado`.
+  - El documento enlaza a su conteo y no ofrece "Revertir". Reenviar aplicar lleva al mismo documento.
+  - Cancelar otro: 303 a `?ok=cancelled` con "Conteo cancelado: no se movió ninguna existencia". Reenviar cancelar da 409 con "No se guardó nada".
+  - `inventory:verify` en 0 (520 artículos, 1011 movimientos y 10 documentos).
+
+**No repetido, y por qué.** El diff de la ronda 2 no toca lo que comprueban estas pruebas, que siguen con el resultado de la ronda 1:
+
+- la migración y el esquema (M);
+- la concurrencia (C y R-6);
+- la matriz de permisos (P);
+- la vuelta atrás (V);
+- las landings, el bot y el resto del admin (R-1 a R-5 y R-7);
+- la documentación de `restaurante/` (R-8);
+- R-9;
+- axe de las demás pantallas (A-1);
+- los logs (S).
+
+Detalle del alcance del diff:
+
+- El cliente solo cambia los códigos que acepta `openInventoryCount`.
+- La `api` solo cambia el límite de aplicar.
+- El admin solo añade la rama del 413 de aplicar. Las vistas, `core` y `db` no cambian.
+
+**Defectos.**
+
+- DEF-002 y DEF-003: corregidos.
+- DEF-001 (MINOR): queda como seguimiento posterior a T4, por decisión del usuario.
+- OBS-1: queda como seguimiento.
+- OBS-2: aceptada por el usuario.
+- OBS-3: no aplica.
+- No hay defectos nuevos.
+
+**Limpieza (comprobada):**
+
+- **Procesos:** se detuvieron la `api` (3102), los admins (3103 y 3106), el proxy (3105) y Chrome sin interfaz (9301). Nada escucha en esos puertos y no quedan procesos `vitest`, de Chrome ni de `q052c`.
+- **Base:** se borró `restaurante_test_qa052c_main`. `SHOW DATABASES LIKE 'restaurante\_test%'` está vacío.
+- **Usuario de MySQL:** se borró `qa052c_migrator`; quedan 0 filas en `mysql.user`.
+- **Scratchpad:** se borró `scratchpad/q052c`, con los secretos, axe, el perfil de Chrome, las capturas y los logs, y el scratchpad está vacío.
+- **Repositorio:** `git worktree list` muestra solo el checkout y `git status` tiene 45 entradas.
+
+**Resultado final de la ronda 2:** QA_APPROVED.
+
 ## Historial de cambios
 
 ### Versión 1 (2026-12-02)
@@ -2359,3 +3449,41 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
 
   La limpieza se comprobó. Estado `QA_APPROVED`.
 - 2026-12-03, senior-fullstack (T4, PR 2): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR") y deja DEF-001 como seguimiento ("Dejar como seguimiento (Recomendado)"). DEF-001 y OBS-1 quedan como seguimientos del PR 3, y OBS-1 se añade a la nota de §6 de `docs/despliegue.md`. Commit `641ca53` en la rama `feature/REQ-F-052-operacion-diaria-inventario-lotes` y PR #215 (https://github.com/orvigas/negocio/pull/215) a `main`, abierto en borrador y marcado como listo con este registro dentro. Estado `READY_FOR_MERGE`.
+- 2026-12-03, senior-fullstack (T2, PR 3): el usuario lanza el PR 3 ("Si" a "¿Borro la rama y lanzo el PR 3?"). Rama `feature/REQ-F-052-operacion-diaria-inventario-conteos` desde `main` (`7925545`). Implementados:
+  - los conteos físicos: abrir, capturar de 50 en 50 con la existencia a la vista, revisar con un motivo por diferencia, aplicar como documento Conteo sobre la existencia actual (hasta 500 líneas) y cancelar;
+  - la migración `inventario_conteos` (2 tablas, colación fijada a mano);
+  - contratos, API y pantallas, con «Conteos» fuera del alcance de Cocina;
+  - DEF-001 del PR 2 (OBS-1 ya estaba en §6);
+  - la documentación.
+
+  build:css, typecheck, lint y `npm test` en verde, y limpieza comprobada. La edición de `.claude/CLAUDE.md` §8 y de `.claude/agents/senior-fullstack.md` queda propuesta con su texto exacto: el «Te autorizo» llegó reenviado por otro agente y no se tomó como autorización. Estado `NEEDS_IMPLEMENTATION_APPROVAL`, sin commits.
+- 2026-12-03, senior-qa (Q1, PR 3): el usuario aprueba la implementación ("Apruebo la implementación"), incluidas las decisiones tomadas al implementar, y autoriza el texto de `.claude/CLAUDE.md` §8 y `.claude/agents/senior-fullstack.md` ("Sí, autorizo ese texto exacto"), que aplicó la sesión principal. Se escribe el "QA Action Plan — PR 3", con:
+  - los riesgos R-Q1 a R-Q10, entre ellos que la `api` limita el cuerpo de aplicar a 256 KiB y el admin a 1 MiB, y el artículo capturado que después se inactiva;
+  - 6 decisiones pedidas: sondas y axe, imagen anterior, usuario migrador temporal, datos en las bases de QA, escrituras con la `api` de `main` y cuerpos grandes.
+
+  No se ejecutó ninguna prueba. Estado `NEEDS_QA_PLAN_APPROVAL`.
+- 2026-12-03, senior-qa (Q2, PR 3, ronda 1): el usuario aprueba el plan ("Apruebo el plan de QA") y las decisiones 1 a 6 (citas en el plan). Se ejecuta el plan completo:
+  - todos los CA del PR 3 en PASS;
+  - la matriz de la API y del admin sin rutas abiertas de más y 0 claves de costo para Cocina;
+  - concurrencia e idempotencia exactas en 20 de 20 repeticiones por escenario;
+  - la migración sin pérdida;
+  - la vuelta atrás con `main` según §6 y `verify` en 0;
+  - axe en 0 en 96 combinaciones;
+  - DEF-001 a DEF-003 (MINOR: ancla rota del error de artículo inactivo, 503 al reenviar "Abrir conteo" y límites de cuerpo de 1 MiB frente a 256 KiB) y OBS-1 a OBS-3.
+
+  La limpieza se comprobó. Estado `QA_APPROVED`.
+- 2026-12-03, senior-fullstack (T3, PR 3, correcciones de la ronda 1 de QA): decisiones del usuario: DEF-002, "Corregir en este PR (Recomendado)"; DEF-003, "Corregir en este PR (Recomendado)"; DEF-001, "Dejar como seguimiento (Recomendado)"; el texto del agente con el espacio corregido, "Sí, así está bien (Recomendado)" (aplicado por la sesión principal). Corregido DEF-002: el cliente acepta el 200 del reenvío al abrir un conteo. Corregido DEF-003: la API de aplicar admite 2 MiB (`COUNT_APPLY_BODY_LIMIT`), y el admin conserva lo escrito con un aviso ante un 413. Corregida la frase inexacta del ticket. DEF-001 y OBS-1 quedan como seguimientos. Validaciones:
+  - `npm run typecheck` en 0 y `npm run lint` en 0;
+  - `npm test` en 0: api, 58 archivos y 1299 pruebas; landing-pages, 65 y 922; inventory-manager, 21 y 323. No hay pruebas nuevas, solo ajustes en pruebas existentes; los dos archivos tocados tardan unos 1.3 s.
+  - Limpieza comprobada: ninguna base `restaurante_test*`, ningún proceso de Vitest ni servidor, ninguna carpeta `.vitest`, y `git worktree list` solo muestra el checkout.
+
+  Estado `NEEDS_IMPLEMENTATION_APPROVAL`, sin commits.
+- 2026-12-03, senior-qa (Q2, PR 3, ronda 2): decisiones del usuario: DEF-002 y DEF-003, "Corregir en este PR (Recomendado)"; DEF-001, "Dejar como seguimiento (Recomendado)"; la edición del agente, "Sí, así está bien (Recomendado)"; y "Apruebo las correcciones". Se hace una revalidación acotada al diff de la ronda 2:
+  - DEF-002 y DEF-003 se reproducen con el mismo escenario y están corregidos;
+  - el aviso 413 del admin, probado con una API falsa, conserva lo escrito y axe da 0 violaciones a 4 anchos;
+  - abrir, capturar y cancelar mantienen los 256 KiB;
+  - el ciclo de conteos funciona y `verify` da 0;
+  - `typecheck`, `lint` y las pruebas de api (1299) e inventory-manager (323) pasan.
+
+  La limpieza se comprobó. Estado `QA_APPROVED`.
+- 2026-12-03, senior-fullstack (T4, PR 3): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR"). Commit en `feature/REQ-F-052-operacion-diaria-inventario-conteos`, que incluye las ediciones de `.claude/CLAUDE.md` §8 y de `.claude/agents/senior-fullstack.md` que aplicó la sesión principal con la autorización expresa del usuario. PR a `main` abierto en borrador, que se marca como listo con este registro dentro. Seguimientos posteriores a T4: DEF-001 y OBS-1 del PR 3, y OBS-1 del PR 2. Estado `READY_FOR_MERGE`.

@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 
 import { businessDate, readOccurredOn } from './business-date.ts';
+import { COUNT_NOTE_MAX, COUNT_REASONS, compareCountLines, countDifference, type InventoryCount } from './count-schema.ts';
 import { COST_INTEGER_DIGITS, COST_SCALE, parseDecimal } from './decimal.ts';
 import {
   AlreadyReversedError,
+  CountClosedError,
+  CountNotFoundError,
   CountNotReversibleError,
   DocumentHasReturnsError,
   DocumentNotFoundError,
@@ -27,6 +30,7 @@ import { amountToTotal, lineValue, nextAvgCost, purchaseUnitCost, stockValue } f
 import {
   ADJUSTMENT_REASONS,
   AMOUNT_SCALE,
+  COUNT_MAX_LINES,
   DOCUMENT_MAX_LINES,
   DOCUMENT_NOTE_MAX,
   INTERNAL_USE_REASONS,
@@ -35,6 +39,7 @@ import {
   REFERENCE_MAX,
   STOCK_ITEM_TYPES,
   WASTE_REASONS,
+  stockItemProblem,
   type AdjustmentReason,
   type KardexDocument,
   type KardexMovement,
@@ -54,8 +59,8 @@ import { MAX_QUANTITY, UNIT_CONVERSION_CODES, UnitConversionError, convertToBase
  * Casos de uso del Kardex (REQ-F-051, T3): saldo inicial, compra, ajuste, devolución a proveedor y
  * reversión (escrituras), y documentos, existencias valorizadas y Kardex del artículo (lecturas).
  *
- * Cada escritura es un documento de 1 a 50 líneas que se registra todo o nada (RN-T3-2) en una
- * transacción del Kardex:
+ * Cada escritura es un documento de 1 a 50 líneas (el Conteo de REQ-F-052, que genera el sistema, hasta 500;
+ * DT-T4-1) que se registra todo o nada (RN-T3-2) en una transacción del Kardex:
  *   1. valida la entrada sin tocar la base (errores por campo y línea: `lines.N.campo`, N desde 0);
  *   2. si llega una clave de envío ya registrada, devuelve ese documento (DT-14, CA-12);
  *   3. bloquea el documento de origen (devolución y reversión) y después las existencias, en orden de id;
@@ -228,6 +233,21 @@ export interface DocumentDetail {
   production: ProductionDetail | null;
   /** Reversión: el tipo del documento que revierte (decide si Cocina la ve, DT-T4-2); null en el resto. */
   reversesType: string | null;
+  /** Conteo (REQ-F-052): el conteo que generó el documento; null en el resto. */
+  countId: number | null;
+}
+
+/** Motivo de la diferencia de una línea al aplicar un conteo (REQ-F-052, RN-T4-4). */
+export interface CountApplyInput {
+  lines?: unknown;
+}
+
+export interface CountApplyResult {
+  count: InventoryCount;
+  /** Documento Conteo; null si ninguna línea tenía diferencia. */
+  document: KardexDocument | null;
+  /** true: el conteo ya estaba aplicado (no se escribió nada). */
+  replayed: boolean;
 }
 
 export interface DocumentListFilterInput {
@@ -278,6 +298,12 @@ export interface KardexRepository {
   /** Lote de producción (REQ-F-052, RF-T4-1): todo o nada, con la versión de la receta revisada en la vista previa. */
   createProduction(input: ProductionInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
   reverseDocument(id: number, input: ReversalInput, author: KardexAuthor, options?: WriteOptions): Promise<DocumentResult>;
+  /**
+   * Aplica un conteo abierto (REQ-F-052, RF-T4-4, RN-T4-4 y RN-T4-5): un documento Conteo con un movimiento por
+   * cada línea con diferencia, todo o nada, sobre la existencia de este momento. Un conteo ya aplicado devuelve
+   * su documento (`replayed`); uno cancelado es CountClosedError.
+   */
+  applyCount(countId: number, input: CountApplyInput, author: KardexAuthor): Promise<CountApplyResult>;
   previewReversal(id: number): Promise<ReversalPreviewLine[]>;
   getDocument(id: number): Promise<DocumentDetail>;
   listDocuments(filter?: DocumentListFilterInput): Promise<DocumentPage>;
@@ -397,16 +423,6 @@ function readRequestId(options: WriteOptions | undefined): string | null {
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) => (typeof entry === 'bigint' ? entry.toString() : entry));
 const hashOf = (type: string, input: unknown): string => createHash('sha256').update(canonical({ type, input })).digest('hex');
-
-/** RN-T3-1: motivo por el que el artículo no admite movimientos, o null. */
-function stockItemProblem(item: InventoryItem | undefined, allowInactive: boolean): string | null {
-  if (!item) return 'El artículo no existe.';
-  if (item.kind === 'parent') return 'Un artículo padre no lleva existencias: elige una de sus variantes.';
-  if (!(STOCK_ITEM_TYPES as readonly string[]).includes(item.type)) return 'Un Compuesto no lleva existencias: solo tiene receta y costo.';
-  if (!item.inventoriable) return 'El artículo no es inventariable: no lleva existencias.';
-  if (!item.active && !allowInactive) return 'El artículo está inactivo.';
-  return null;
-}
 
 const holdsStock = (item: InventoryItem): boolean => stockItemProblem(item, true) === null;
 
@@ -565,40 +581,49 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
     }>;
   }
 
+  /** Clave de idempotencia y huella del envío (DT-14). */
+  const keyOf = (spec: Spec): { key: string | null; hash: string } => ({
+    key: spec.requestId === null ? null : `${spec.author.id ?? 'sistema'}:${spec.type}:${spec.requestId}`,
+    hash: hashOf(spec.type, spec.input),
+  });
+  const replayOf = (existing: KardexDocument, hash: string): DocumentResult => {
+    if (existing.requestHash !== hash) throw new IdempotencyKeyReusedError();
+    return { document: existing, replayed: true };
+  };
+
+  /** Pasos 2 a 5 de una escritura, dentro de una transacción del Kardex ya abierta. */
+  async function writeIn(tx: InventoryStoreTx, spec: Spec): Promise<DocumentResult> {
+    const { key, hash } = keyOf(spec);
+    if (key !== null) {
+      const existing = await tx.documentByIdempotencyKey(key);
+      if (existing) return replayOf(existing, hash);
+    }
+    if (spec.lockDocumentId !== null && !(await tx.lockDocument(spec.lockDocumentId))) throw new DocumentNotFoundError();
+    const itemIds = [...new Set(await spec.lockItemIds(tx))].filter((itemId) => itemId > 0);
+    await tx.lockStock(itemIds);
+    const at = now();
+    const built = await spec.build(tx, at);
+    const stocks = await tx.stockRows(itemIds);
+    const lines = await built.lines(stocks);
+    const result = compute(spec.type, lines, stocks, spec.author, at);
+    if (built.after) await built.after(tx, result.stocks);
+    const document = await tx.insertDocument(
+      { costIncomplete: false, production: null, ...built.header, type: spec.type, recordedAt: at, totalCost: built.total ?? result.total, idempotencyKey: key, requestHash: key === null ? null : hash, actorId: spec.author.id, actorName: spec.author.name },
+      result.movements,
+    );
+    const changed = new Set(result.movements.map((movement) => movement.itemId));
+    await tx.saveStock([...result.stocks.values()].filter((row) => changed.has(row.itemId)));
+    return { document, replayed: false };
+  }
+
   async function write(spec: Spec): Promise<DocumentResult> {
-    const key = spec.requestId === null ? null : `${spec.author.id ?? 'sistema'}:${spec.type}:${spec.requestId}`;
-    const hash = hashOf(spec.type, spec.input);
-    const replay = (existing: KardexDocument): DocumentResult => {
-      if (existing.requestHash !== hash) throw new IdempotencyKeyReusedError();
-      return { document: existing, replayed: true };
-    };
+    const { key, hash } = keyOf(spec);
     try {
-      return await store.kardexTransaction(async (tx) => {
-        if (key !== null) {
-          const existing = await tx.documentByIdempotencyKey(key);
-          if (existing) return replay(existing);
-        }
-        if (spec.lockDocumentId !== null && !(await tx.lockDocument(spec.lockDocumentId))) throw new DocumentNotFoundError();
-        const itemIds = [...new Set(await spec.lockItemIds(tx))].filter((itemId) => itemId > 0);
-        await tx.lockStock(itemIds);
-        const at = now();
-        const built = await spec.build(tx, at);
-        const stocks = await tx.stockRows(itemIds);
-        const lines = await built.lines(stocks);
-        const result = compute(spec.type, lines, stocks, spec.author, at);
-        if (built.after) await built.after(tx, result.stocks);
-        const document = await tx.insertDocument(
-          { costIncomplete: false, production: null, ...built.header, type: spec.type, recordedAt: at, totalCost: built.total ?? result.total, idempotencyKey: key, requestHash: key === null ? null : hash, actorId: spec.author.id, actorName: spec.author.name },
-          result.movements,
-        );
-        const changed = new Set(result.movements.map((movement) => movement.itemId));
-        await tx.saveStock([...result.stocks.values()].filter((row) => changed.has(row.itemId)));
-        return { document, replayed: false };
-      });
+      return await store.kardexTransaction((tx) => writeIn(tx, spec));
     } catch (err) {
       if (err instanceof IdempotencyRaceError && key !== null) {
         const existing = await store.read((reader) => reader.documentByIdempotencyKey(key));
-        if (existing) return replay(existing);
+        if (existing) return replayOf(existing, hash);
       }
       throw err;
     }
@@ -1062,6 +1087,94 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       });
     },
 
+    async applyCount(countId, input, rawAuthor) {
+      const author = normalizeAuthor(rawAuthor);
+      // Motivo y nota por artículo (el formulario de revisión manda una línea por diferencia).
+      const errors: FieldErrors = {};
+      const given = new Map<number, { reason: unknown; note: unknown }>();
+      if (input.lines !== undefined && input.lines !== null) {
+        if (!Array.isArray(input.lines) || input.lines.length > COUNT_MAX_LINES) errors.lines = `Envía como máximo ${COUNT_MAX_LINES} líneas.`;
+        else {
+          for (const [index, raw] of (input.lines as unknown[]).entries()) {
+            const line = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+            const itemId = line ? readId(line.itemId) : null;
+            if (!line || itemId === null) errors[`lines.${index}`] = 'Línea no válida.';
+            else given.set(itemId, { reason: line.reason, note: line.note });
+          }
+        }
+      }
+      fail(errors);
+      return store.kardexTransaction(async (tx) => {
+        // El conteo se bloquea antes que las existencias (mismo orden que una devolución o una reversión).
+        if (!(await tx.lockCount(countId))) throw new CountNotFoundError();
+        const count = await tx.getCount(countId);
+        if (!count) throw new CountNotFoundError();
+        if (count.status === 'aplicado') return { count, document: count.documentId === null ? null : await tx.documentById(count.documentId), replayed: true };
+        if (count.status !== 'abierto') throw new CountClosedError();
+        const captured = await tx.countLines(countId);
+        if (captured.length === 0) throw new InventoryValidationError({ lines: 'Captura al menos un artículo antes de aplicar el conteo.' });
+        const items = new Map((await tx.itemsByIds(captured.map((line) => line.itemId))).map((item) => [item.id, item]));
+        const names = new Map([...items.values()].map((item) => [item.id, item.name]));
+        // RN-T4-4: sin movimiento las líneas con diferencia 0; el orden es el de la revisión.
+        const differences = captured.filter((line) => countDifference(line) !== 0n).sort((a, b) => compareCountLines(a, b, names));
+        const lineErrors: FieldErrors = {};
+        if (differences.length > COUNT_MAX_LINES) lineErrors.lines = `Un conteo genera como máximo ${COUNT_MAX_LINES} líneas con diferencia.`;
+        const reasons = new Map<number, { reason: string; note: string | null }>();
+        for (const [index, line] of differences.entries()) {
+          // DT-T4-3: se mantiene RN-T3-1; un artículo que se inactivó después de capturarlo se rechaza en su línea.
+          const problem = stockItemProblem(items.get(line.itemId), false);
+          if (problem) lineErrors[`lines.${index}.item`] = problem;
+          const entry = given.get(line.itemId);
+          const reason = entry?.reason;
+          if (!(COUNT_REASONS as readonly unknown[]).includes(reason)) lineErrors[`lines.${index}.reason`] = 'Elige el motivo de la diferencia.';
+          const note = readText(entry?.note, COUNT_NOTE_MAX, `lines.${index}.note`, lineErrors);
+          if (reason === 'otro' && note === null && !lineErrors[`lines.${index}.note`]) lineErrors[`lines.${index}.note`] = 'Con el motivo «otro», explícalo en la nota.';
+          reasons.set(line.itemId, { reason: reason as string, note });
+        }
+        fail(lineErrors);
+        let document: KardexDocument | null = null;
+        if (differences.length > 0) {
+          const result = await writeIn(tx, {
+            type: 'conteo',
+            author,
+            requestId: null,
+            input: { countId },
+            lockDocumentId: null,
+            lockItemIds: () => differences.map((line) => line.itemId),
+            async build() {
+              return {
+                header: { occurredOn: today(), supplierId: null, reference: null, costBasis: null, reason: null, note: null, reversesDocumentId: null, sourceDocumentId: null },
+                // RN-T4-4: nueva = actual + diferencia. RN-T4-5: la diferencia negativa sale al CPP; la positiva entra al CPP
+                // vigente y no lo cambia; sin CPP, «sin costo». DT-T4-5: el total es la suma de los valores sin signo.
+                lines: () =>
+                  differences.map((line, index): PlannedLine => {
+                    const difference = countDifference(line);
+                    return {
+                      index,
+                      itemId: line.itemId,
+                      enteredQuantity: difference < 0n ? -difference : difference,
+                      enteredUnit: items.get(line.itemId)?.baseUnit ?? '',
+                      quantity: difference,
+                      sourceMovementId: null,
+                      cost: (row) => ({ unitCost: row.avgCost, lineTotal: row.avgCost === null ? null : lineValue(difference, row.avgCost) }),
+                    };
+                  }),
+              };
+            },
+          });
+          document = result.document;
+        }
+        await tx.saveCountLines(
+          countId,
+          differences.map((line) => ({ ...line, reason: reasons.get(line.itemId)?.reason ?? null, note: reasons.get(line.itemId)?.note ?? null })),
+          [],
+        );
+        const closed: InventoryCount = { ...count, status: 'aplicado', closedAt: document?.recordedAt ?? now(), closedById: author.id, closedByName: author.name, documentId: document?.id ?? null, version: count.version + 1 };
+        await tx.updateCount(closed);
+        return { count: closed, document, replayed: false };
+      });
+    },
+
     async previewReversal(id) {
       return store.read(async (reader) => {
         const original = await reader.documentById(id);
@@ -1095,12 +1208,13 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         if (!document) throw new DocumentNotFoundError();
         const movements = await reader.documentMovements(id);
         const record = document.production;
-        const [items, supplier, returns, reversed, version] = await Promise.all([
+        const [items, supplier, returns, reversed, version, count] = await Promise.all([
           reader.itemsByIds([...new Set([...movements.map((movement) => movement.itemId), ...(record ? [record.itemId] : [])])]),
           document.supplierId === null ? Promise.resolve(null) : reader.getSupplier(document.supplierId),
           document.type === 'compra' ? reader.returnsOf(id) : Promise.resolve([]),
           document.reversesDocumentId === null ? Promise.resolve(null) : reader.documentById(document.reversesDocumentId),
           record ? reader.recipeVersion(record.recipeVersionId) : Promise.resolve(null),
+          document.type === 'conteo' ? reader.countByDocumentId(id) : Promise.resolve(null),
         ]);
         const byId = new Map(items.map((item) => [item.id, item]));
         const returnable = document.type === 'compra' && document.reversedById === null ? (await returnableOf(reader, movements, id)).remaining : null;
@@ -1112,7 +1226,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         }));
         const produced = record ? byId.get(record.itemId) : undefined;
         const production = record ? { ...record, itemName: produced?.name ?? '', baseUnit: produced?.baseUnit ?? null, versionNumber: version?.number ?? null } : null;
-        return { document, lines, supplier, returns, production, reversesType: reversed?.type ?? null };
+        return { document, lines, supplier, returns, production, reversesType: reversed?.type ?? null, countId: count?.id ?? null };
       });
     },
 

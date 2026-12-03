@@ -55,6 +55,7 @@ const DOCUMENT_TYPES: readonly [string, string][] = [
   ['produccion', 'Producción'],
   ['merma', 'Merma'],
   ['consumo_interno', 'Consumo interno'],
+  ['conteo', 'Conteo'],
   ['reversion', 'Reversión'],
 ];
 /** Cocina (REQ-F-052, DT-T4-2) solo ve los de T4 y sus reversiones. */
@@ -89,6 +90,8 @@ const REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
   comida_personal: 'Comida del personal',
   prueba: 'Prueba',
 });
+/** Ruta del conteo que generó un documento Conteo (REQ-F-052); misma forma que `countPath` de inventory-counts.ts. */
+const countDetailPath = (id: number): string => `/inventario/conteos/${id}`;
 const COST_BASIS_LABELS: Readonly<Record<string, string>> = Object.freeze({ con_iva: 'Con IVA', sin_iva: 'Sin IVA' });
 const HISTORY_FIELDS: Readonly<Record<string, string>> = Object.freeze({ name: 'Nombre', contact: 'Contacto', active: 'Estado' });
 
@@ -678,6 +681,8 @@ export function createKardexViews({ render, join, attrs, page, notice, errorSumm
           ...(manager && document.type === 'compra' && document.reversedById === null ? [actionLink(`${documentPath(document.id)}/devolver`, 'Devolver')] : []),
           ...(reversible ? [actionLink(reversalPath(document.id), 'Revertir')] : []),
           ...(production ? [actionLink(recipeVersionPath(production.recipeVersionId), 'Ver la receta usada')] : []),
+          // REQ-F-052: el conteo que lo generó, con el motivo de cada diferencia.
+          ...(full?.countId ? [actionLink(countDetailPath(full.countId), `Ver el conteo #${full.countId}`)] : []),
           ...(document.reversedById !== null ? [actionLink(documentPath(document.reversedById), `Ver la reversión #${document.reversedById}`)] : []),
           ...(document.reversesDocumentId !== null ? [actionLink(documentPath(document.reversesDocumentId), `Ver el documento revertido #${document.reversesDocumentId}`)] : []),
         ]),

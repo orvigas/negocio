@@ -1,6 +1,7 @@
 // Inventario (REQ-F-049): catálogo de artículos, variantes, unidades, conversiones y categorías;
 // recetas multinivel versionadas, costo teórico e importación única de datos maestros (REQ-F-050);
-// proveedores, existencias y Kardex (REQ-F-051); mínimo, punto de reorden y estado de reposición (REQ-F-052).
+// proveedores, existencias y Kardex (REQ-F-051); mínimo, punto de reorden, estado de reposición, lotes de
+// producción, mermas y consumo interno (REQ-F-052).
 // Lo único que se importa desde fuera del módulo (REQ-F-037, restaurante/docs/arquitectura.md §4).
 export * from './business-date.ts';
 export * from './category-schema.ts';
@@ -15,6 +16,7 @@ export * from './kardex-schema.ts';
 export * from './kardex-verify.ts';
 export * from './master-import.ts';
 export * from './memory-inventory-store.ts';
+export * from './production.ts';
 export * from './recipe-cost.ts';
 export * from './recipe-graph.ts';
 export * from './recipe-repository.ts';

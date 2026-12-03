@@ -70,8 +70,11 @@ export function createInventoryAccess({ config, api, kit, views }: { config: Inv
    */
   const inventorySession = (ctx: Ctx, returnTo: string, onUnavailable?: () => boolean): Promise<Session | null> => sessionFor(ctx, returnTo, INVENTORY_MANAGER_ROLES, onUnavailable);
 
-  /** Pantallas de consulta abiertas también a Cocina (REQ-F-052, DT-T4-2): existencias, Por reordenar y recetas. */
-  const readSession = (ctx: Ctx, returnTo: string): Promise<Session | null> => sessionFor(ctx, returnTo, INVENTORY_ROLES);
+  /**
+   * Pantallas abiertas también a Cocina (REQ-F-052, DT-T4-2): existencias, Por reordenar, recetas, los
+   * documentos de T4 (la API los filtra) y sus formularios (lote, merma y consumo interno).
+   */
+  const readSession = (ctx: Ctx, returnTo: string, onUnavailable?: () => boolean): Promise<Session | null> => sessionFor(ctx, returnTo, INVENTORY_ROLES, onUnavailable);
 
   /** Respuestas de la API que no son de dominio: 401 -> acceso, 403, 404 y el resto -> 503. */
   function apiFailure(ctx: Ctx, result: AdminApiResult<unknown>, auth: Session, returnTo: string, section: HeaderSection = 'inventory'): void {

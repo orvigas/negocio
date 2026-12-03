@@ -87,11 +87,17 @@ import {
 import {
   inventoryKardexPaths,
   itemKardexResponseSchema,
+  kardexDocumentDetailKitchenResponseSchema,
   kardexDocumentDetailResponseSchema,
+  kardexDocumentListKitchenResponseSchema,
   kardexDocumentListResponseSchema,
+  kardexDocumentWriteKitchenResponseSchema,
   kardexDocumentWriteResponseSchema,
+  kardexOptionsKitchenResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  productionPreviewKitchenResponseSchema,
+  productionPreviewResponseSchema,
   reorderResponseSchema,
   reorderSummaryResponseSchema,
   stockKitchenResponseSchema,
@@ -102,12 +108,21 @@ import {
   type AdjustmentRequest,
   type InitialBalanceRequest,
   type ItemKardexResponse,
+  type KardexDocumentDetailKitchenResponse,
   type KardexDocumentDetailResponse,
   type KardexDocumentFilter,
+  type KardexDocumentListKitchenResponse,
   type KardexDocumentListResponse,
+  type KardexDocumentWriteAnyResponse,
   type KardexDocumentWriteResponse,
+  type KardexOptionsKitchenResponse,
   type KardexOptionsResponse,
   type KardexReversalPreviewResponse,
+  type OutflowRequest,
+  type ProductionPreviewKitchenResponse,
+  type ProductionPreviewRequest,
+  type ProductionPreviewResponse,
+  type ProductionRequest,
   type PurchaseRequest,
   type ReversalRequest,
   type StockFilter,
@@ -179,6 +194,10 @@ const apiErrorBodySchema = z.object({
       items: z.array(z.object({ itemId: z.number(), name: z.string() })).optional(),
       /** 409 `DOCUMENT_HAS_RETURNS` (REQ-F-051, DT-T3-3): devoluciones vigentes que hay que revertir antes. */
       returnIds: z.array(z.number()).optional(),
+      /** 409 `INCOMPLETE_COST_UNCONFIRMED` (REQ-F-052, D-SF-2): ingredientes sin costo, por nombre. */
+      missing: z.array(z.string()).optional(),
+      /** 409 `RECIPE_VERSION_CHANGED` (REQ-F-052): la versión vigente. */
+      currentVersionId: z.number().optional(),
     })
     // `current` cambia de forma según el código: el de un artículo o producto (versión) o el de una receta.
     .transform(({ current, ...rest }) => {
@@ -278,7 +297,8 @@ export interface AdminApiClient {
   createInventorySupplier(auth: AdminCredentials, input: SupplierCreateRequest, idempotencyKey?: string): Promise<AdminApiResult<SupplierResponse>>;
   updateInventorySupplier(auth: AdminCredentials, id: number, input: SupplierUpdateRequest): Promise<AdminApiResult<SupplierResponse>>;
   setInventorySupplierActive(auth: AdminCredentials, id: number, active: boolean, input: SupplierStatusRequest): Promise<AdminApiResult<SupplierResponse>>;
-  kardexOptions(auth: AdminCredentials): Promise<AdminApiResult<KardexOptionsResponse>>;
+  /** REQ-F-052: también Cocina, sin costos ni proveedores (`costsVisible: false`). */
+  kardexOptions(auth: AdminCredentials): Promise<AdminApiResult<KardexOptionsResponse | KardexOptionsKitchenResponse>>;
   /** 201 documento nuevo o 200 reenvío del mismo envío (`replayed: true`; clave persistente, DT-14). */
   createInitialBalance(auth: AdminCredentials, input: InitialBalanceRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>>;
   createPurchase(auth: AdminCredentials, input: PurchaseRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>>;
@@ -286,8 +306,14 @@ export interface AdminApiClient {
   createSupplierReturn(auth: AdminCredentials, purchaseId: number, input: SupplierReturnRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>>;
   previewReversal(auth: AdminCredentials, documentId: number): Promise<AdminApiResult<KardexReversalPreviewResponse>>;
   reverseDocument(auth: AdminCredentials, documentId: number, input: ReversalRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>>;
-  listKardexDocuments(auth: AdminCredentials, filter?: KardexDocumentFilter): Promise<AdminApiResult<KardexDocumentListResponse>>;
-  getKardexDocument(auth: AdminCredentials, id: number): Promise<AdminApiResult<KardexDocumentDetailResponse>>;
+  /** REQ-F-052: también Cocina, solo los documentos de T4 y sus reversiones, sin costos (`costsVisible: false`). */
+  listKardexDocuments(auth: AdminCredentials, filter?: KardexDocumentFilter): Promise<AdminApiResult<KardexDocumentListResponse | KardexDocumentListKitchenResponse>>;
+  getKardexDocument(auth: AdminCredentials, id: number): Promise<AdminApiResult<KardexDocumentDetailResponse | KardexDocumentDetailKitchenResponse>>;
+  /** Lote, merma y consumo interno (REQ-F-052): administradores, gerentes y Cocina (sin costos en su respuesta). */
+  previewProduction(auth: AdminCredentials, input: ProductionPreviewRequest): Promise<AdminApiResult<ProductionPreviewResponse | ProductionPreviewKitchenResponse>>;
+  createProduction(auth: AdminCredentials, input: ProductionRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteAnyResponse>>;
+  createWaste(auth: AdminCredentials, input: OutflowRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteAnyResponse>>;
+  createInternalUse(auth: AdminCredentials, input: OutflowRequest, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteAnyResponse>>;
   /** REQ-F-052: también Cocina, sin costos (`costsVisible: false`). */
   listStock(auth: AdminCredentials, filter?: StockFilter): Promise<AdminApiResult<StockResponse | StockKitchenResponse>>;
   /** Lista Por reordenar y resumen del aviso de la cabecera (REQ-F-052; todos los roles del inventario). */
@@ -384,6 +410,15 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
   /** Escritura de un documento del Kardex: 201 nuevo o 200 reenvío del mismo envío (REQ-F-051, DT-14). */
   const writeDocument = (auth: AdminCredentials, path: string, input: unknown, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteResponse>> =>
     request('POST', path, { auth, body: input, headers: idempotencyKey ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {}, schema: kardexDocumentWriteResponseSchema, expect: [200, 201] });
+  /** Escrituras abiertas a Cocina (REQ-F-052): la respuesta llega con o sin costos según el rol. */
+  const writeOperation = (auth: AdminCredentials, path: string, input: unknown, idempotencyKey?: string): Promise<AdminApiResult<KardexDocumentWriteAnyResponse>> =>
+    request('POST', path, {
+      auth,
+      body: input,
+      headers: idempotencyKey ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {},
+      schema: z.union([kardexDocumentWriteResponseSchema, kardexDocumentWriteKitchenResponseSchema]),
+      expect: [200, 201],
+    });
 
   return Object.freeze<AdminApiClient>({
     login: (body, clientIp) => request('POST', adminPaths.session, { body, headers: { 'x-forwarded-for': clientIp }, schema: loginResponseSchema, expect: 201 }),
@@ -458,7 +493,7 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
       request('POST', inventoryKardexPaths.suppliers, { auth, body: input, headers: idempotencyKey ? { [IDEMPOTENCY_HEADER]: idempotencyKey } : {}, schema: supplierResponseSchema, expect: 201 }),
     updateInventorySupplier: (auth, id, input) => request('PUT', inventoryKardexPaths.supplier(id), { auth, body: input, schema: supplierResponseSchema }),
     setInventorySupplierActive: (auth, id, active, input) => request('POST', inventoryKardexPaths.supplierStatus(id, active ? 'reactivar' : 'desactivar'), { auth, body: input, schema: supplierResponseSchema }),
-    kardexOptions: (auth) => request('GET', inventoryKardexPaths.options, { auth, schema: kardexOptionsResponseSchema }),
+    kardexOptions: (auth) => request('GET', inventoryKardexPaths.options, { auth, schema: z.union([kardexOptionsResponseSchema, kardexOptionsKitchenResponseSchema]) }),
     createInitialBalance: (auth, input, idempotencyKey) => writeDocument(auth, inventoryKardexPaths.initialBalances, input, idempotencyKey),
     createPurchase: (auth, input, idempotencyKey) => writeDocument(auth, inventoryKardexPaths.purchases, input, idempotencyKey),
     createAdjustment: (auth, input, idempotencyKey) => writeDocument(auth, inventoryKardexPaths.adjustments, input, idempotencyKey),
@@ -466,8 +501,16 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     previewReversal: (auth, documentId) => request('GET', inventoryKardexPaths.reversal(documentId), { auth, schema: kardexReversalPreviewResponseSchema }),
     reverseDocument: (auth, documentId, input, idempotencyKey) => writeDocument(auth, inventoryKardexPaths.reversal(documentId), input, idempotencyKey),
     listKardexDocuments: (auth, { type, supplierId, page } = {}) =>
-      request('GET', `${inventoryKardexPaths.documents}${spanishQuery([['tipo', type], ['proveedor', supplierId], ['pagina', page]])}`, { auth, schema: kardexDocumentListResponseSchema }),
-    getKardexDocument: (auth, id) => request('GET', inventoryKardexPaths.document(id), { auth, schema: kardexDocumentDetailResponseSchema }),
+      request('GET', `${inventoryKardexPaths.documents}${spanishQuery([['tipo', type], ['proveedor', supplierId], ['pagina', page]])}`, {
+        auth,
+        schema: z.union([kardexDocumentListResponseSchema, kardexDocumentListKitchenResponseSchema]),
+      }),
+    getKardexDocument: (auth, id) => request('GET', inventoryKardexPaths.document(id), { auth, schema: z.union([kardexDocumentDetailResponseSchema, kardexDocumentDetailKitchenResponseSchema]) }),
+    previewProduction: (auth, input) =>
+      request('POST', inventoryKardexPaths.productionPreview, { auth, body: input, schema: z.union([productionPreviewResponseSchema, productionPreviewKitchenResponseSchema]) }),
+    createProduction: (auth, input, idempotencyKey) => writeOperation(auth, inventoryKardexPaths.productions, input, idempotencyKey),
+    createWaste: (auth, input, idempotencyKey) => writeOperation(auth, inventoryKardexPaths.wastes, input, idempotencyKey),
+    createInternalUse: (auth, input, idempotencyKey) => writeOperation(auth, inventoryKardexPaths.internalUses, input, idempotencyKey),
     listStock: (auth, { q, categoryId, type, status, page } = {}) =>
       request('GET', `${inventoryKardexPaths.stock}${spanishQuery([['q', q], ['categoria', categoryId], ['tipo', type], ['estado', status], ['pagina', page]])}`, { auth, schema: z.union([stockResponseSchema, stockKitchenResponseSchema]) }),
     listReorder: (auth, page) => request('GET', `${inventoryKardexPaths.reorder}${spanishQuery([['pagina', page]])}`, { auth, schema: reorderResponseSchema }),

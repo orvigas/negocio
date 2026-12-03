@@ -247,6 +247,11 @@ export function createMemoryInventoryStore(): MemoryInventoryStore {
       async listDocuments(query) {
         const all = data.documents
           .filter((document) => (query.type === null || document.type === query.type) && (query.supplierId === null || document.supplierId === query.supplierId))
+          .filter((document) => {
+            if (query.scope === null) return true;
+            const reversed = document.reversesDocumentId === null ? undefined : data.documents.find((other) => other.id === document.reversesDocumentId);
+            return query.scope.includes(document.type) || (document.type === 'reversion' && reversed !== undefined && query.scope.includes(reversed.type));
+          })
           .sort((a, b) => b.id - a.id);
         const start = (query.page - 1) * query.pageSize;
         return { documents: all.slice(start, start + query.pageSize).map(withReversal), total: all.length };

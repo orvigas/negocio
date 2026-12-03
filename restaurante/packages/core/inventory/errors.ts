@@ -324,3 +324,42 @@ export class IdempotencyRaceError extends InventoryError {
     this.name = 'IdempotencyRaceError';
   }
 }
+
+/** REQ-F-052 (PV-T4-3): un conteo aplicado no se revierte; se corrige con un ajuste. */
+export class CountNotReversibleError extends InventoryError {
+  constructor() {
+    super('Un conteo aplicado no se revierte: corrige la existencia con un ajuste.');
+    this.name = 'CountNotReversibleError';
+  }
+}
+
+/** REQ-F-052 (RN-T4-1 y CA-3): el Intermedio no tiene receta vigente; no se puede registrar un lote. */
+export class NoActiveRecipeError extends InventoryError {
+  constructor() {
+    super('El artículo no tiene receta vigente: crea o reabre su receta antes de registrar un lote.');
+    this.name = 'NoActiveRecipeError';
+  }
+}
+
+/** REQ-F-052: la receta cambió entre la vista previa y el registro del lote; hay que revisarla de nuevo. */
+export class RecipeVersionChangedError extends InventoryError {
+  readonly currentVersionId: number;
+
+  constructor(currentVersionId: number) {
+    super('La receta cambió mientras revisabas el lote: revisa la vista previa con la versión vigente.');
+    this.name = 'RecipeVersionChangedError';
+    this.currentVersionId = currentVersionId;
+  }
+}
+
+/** REQ-F-052 (RN-T4-2 y D-SF-2): hay ingredientes sin costo y el lote no trae la confirmación del aviso. */
+export class IncompleteCostUnconfirmedError extends InventoryError {
+  /** Nombres de los ingredientes sin costo (nunca importes). */
+  readonly missing: string[];
+
+  constructor(missing: string[]) {
+    super('Algunos ingredientes no tienen costo: confirma que quieres registrar el lote con el costo incompleto.');
+    this.name = 'IncompleteCostUnconfirmedError';
+    this.missing = missing;
+  }
+}

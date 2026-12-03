@@ -3,6 +3,7 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import { BOT_PATH, createBotViews } from './bot.ts';
 import { createDocumentViews } from './inventory-documents.ts';
+import { createProductionViews } from './inventory-production.ts';
 import { DOCUMENTS_PATH, REORDER_PATH, STOCK_PATH, SUPPLIERS_PATH, createKardexViews } from './inventory-kardex.ts';
 import { RECIPES_PATH, createRecipeViews } from './inventory-recipes.ts';
 import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.ts';
@@ -163,8 +164,8 @@ export function createViews(renderer: Renderer) {
 
   /**
    * Secciones del inventario (REQ-F-049): artículos, categorías, recetas (REQ-F-050), existencias, documentos y
-   * proveedores (REQ-F-051), y Por reordenar (REQ-F-052). Cocina (REQ-F-052, DT-T4-2) solo ve Existencias,
-   * Por reordenar y Recetas.
+   * proveedores (REQ-F-051), y Por reordenar (REQ-F-052). Cocina (REQ-F-052, DT-T4-2) solo ve Recetas,
+   * Existencias, Por reordenar y Documentos (los de T4: lotes, mermas, consumo interno y sus reversiones).
    */
   function inventoryNav(section: HeaderSection | undefined, context: PageContext): SafeHtml {
     const link = (href: string, label: string, active: boolean) => render('partials/subnav-link', { href, label, current: active ? render('partials/aria-current', { value: 'true' }) : join([]) });
@@ -176,7 +177,8 @@ export function createViews(renderer: Renderer) {
         link(RECIPES_PATH, 'Recetas', section === 'inventory-recipes'),
         link(STOCK_PATH, 'Existencias', section === 'inventory-stock'),
         link(REORDER_PATH, 'Por reordenar', section === 'inventory-reorder'),
-        ...(manager ? [link(DOCUMENTS_PATH, 'Documentos', section === 'inventory-documents'), link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers')] : []),
+        link(DOCUMENTS_PATH, 'Documentos', section === 'inventory-documents'),
+        ...(manager ? [link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers')] : []),
       ]),
     });
   }
@@ -236,6 +238,7 @@ export function createViews(renderer: Renderer) {
     ...createRecipeViews({ render, join, attrs, page, notice, errorSummary, fieldId, displayDate }),
     ...createKardexViews({ render, join, attrs, page, notice, errorSummary, fieldId, displayDate }),
     ...createDocumentViews({ render, join, attrs, page, errorSummary, fieldId }),
+    ...createProductionViews({ render, join, attrs, page, notice, errorSummary, fieldId }),
 
     login({ next, problem }: { next: string; problem?: 'invalid' | 'locked' | 'expired' | 'unavailable' | 'closed' | undefined }): SafeHtml {
       const notices: Record<string, NoticeOptions> = {

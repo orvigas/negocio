@@ -1,4 +1,11 @@
-import { INVENTORY_UNITS, type KardexDocumentDetailResponse, type KardexOptionsResponse } from '@restaurante/contracts';
+import {
+  INVENTORY_INTERNAL_USE_REASONS,
+  INVENTORY_UNITS,
+  INVENTORY_WASTE_REASONS,
+  type KardexDocumentDetailResponse,
+  type KardexOptionsKitchenResponse,
+  type KardexOptionsResponse,
+} from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { PageContext, PageOptions } from './index.ts';
@@ -15,14 +22,33 @@ import { DOCUMENTS_PATH, documentPath, quantityWithUnit, unitCost } from './inve
  * - En móvil, un `fieldset` por línea con su leyenda «Línea N»; en escritorio, una fila.
  * - Errores por campo y línea con texto (`error-summary` con enlaces), no solo con color.
  * - La devolución muestra una fila por cada línea de la compra con lo que queda por devolver.
+ *
+ * REQ-F-052 (T4): la merma y el consumo interno reutilizan este formulario, con un solo motivo en la cabecera
+ * (PV-T4-2), y los registra también Cocina: sus opciones llegan sin costos (`costsVisible: false`).
  */
 
 export const DOCUMENT_ROWS_STEP = 10;
 export const DOCUMENT_MAX_ROWS = 50;
 
-export const DOCUMENT_KINDS = Object.freeze(['saldo-inicial', 'compra', 'ajuste'] as const);
+export const DOCUMENT_KINDS = Object.freeze(['saldo-inicial', 'compra', 'ajuste', 'merma', 'consumo-interno'] as const);
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export const isDocumentKind = (value: unknown): value is DocumentKind => typeof value === 'string' && (DOCUMENT_KINDS as readonly string[]).includes(value);
+/** Formularios que registra también Cocina (REQ-F-052, permiso `operate`); el resto es de gestión. */
+export const OPERATE_KINDS: readonly DocumentKind[] = Object.freeze(['merma', 'consumo-interno']);
+export const isOperateKind = (kind: DocumentKind): boolean => OPERATE_KINDS.includes(kind);
+/** Opciones de los formularios: con costos (administrador y gerente) o sin ellos (Cocina). */
+export type DocumentOptions = KardexOptionsResponse | KardexOptionsKitchenResponse;
+/** Motivo de la merma y del consumo interno, con su texto (REQ-F-052, P-5). */
+export const OUTFLOW_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  caducidad: 'Caducidad',
+  dano: 'Daño',
+  preparacion: 'Preparación',
+  derrame: 'Derrame',
+  comida_personal: 'Comida del personal',
+  prueba: 'Prueba',
+  otro: 'Otro',
+});
+const REASONS_OF: Readonly<Partial<Record<DocumentKind, readonly string[]>>> = Object.freeze({ merma: INVENTORY_WASTE_REASONS, 'consumo-interno': INVENTORY_INTERNAL_USE_REASONS });
 export const newDocumentPath = (kind: DocumentKind): string => `${DOCUMENTS_PATH}/nuevo/${kind}`;
 export const returnPath = (purchaseId: number): string => `${documentPath(purchaseId)}/devolver`;
 
@@ -54,6 +80,18 @@ export const KIND_CONFIG: Readonly<Record<DocumentKind, KindConfig>> = Object.fr
     parts: ['item', 'direction', 'quantity', 'unit', 'unitCost'],
     intro: 'Una salida sale al costo promedio (CPP). Una entrada entra al CPP vigente: escribe el costo unitario solo si el artículo todavía no tiene CPP.',
     button: 'Registrar ajuste',
+  },
+  merma: {
+    title: 'Registrar merma',
+    parts: ['item', 'quantity', 'unit'],
+    intro: 'Lo que se perdió (caducidad, daño, preparación o derrame). Cada línea sale al costo promedio (CPP) vigente; sin CPP, sale sin costo. Un solo motivo para todo el documento.',
+    button: 'Registrar merma',
+  },
+  'consumo-interno': {
+    title: 'Registrar consumo interno',
+    parts: ['item', 'quantity', 'unit'],
+    intro: 'Lo que consumió el personal o se usó en pruebas. Cada línea sale al costo promedio (CPP) vigente; sin CPP, sale sin costo. Un solo motivo para todo el documento.',
+    button: 'Registrar consumo interno',
   },
 });
 
@@ -111,6 +149,13 @@ export function visibleRows(values: DocumentFormValues, rows: number): number {
   return Math.min(DOCUMENT_MAX_ROWS, Math.max(DOCUMENT_ROWS_STEP, rows, needed));
 }
 
+/** CPP o costo de referencia de la opción; Cocina (REQ-F-052, CA-19) no los recibe. */
+function costHint(item: DocumentOptions['items'][number]): string {
+  if (!('avgCost' in item)) return '';
+  if (item.avgCost) return ` · CPP ${unitCost(item.avgCost)}`;
+  return item.referenceCost ? ` · referencia ${unitCost(item.referenceCost)}` : '';
+}
+
 /** Fecha `AAAA-MM-DD` desplazada `days` días (para el mínimo de la fecha del hecho: hoy − 31). */
 export function shiftDay(day: string, days: number): string {
   const time = Date.parse(`${day}T12:00:00Z`);
@@ -134,7 +179,7 @@ export interface DocumentFormView {
   rows: number;
   requestId: string;
   /** null: la API no respondió (se pinta lo escrito sin las listas). */
-  options: KardexOptionsResponse | null;
+  options: DocumentOptions | null;
   errors?: Record<string, string>;
   notices?: SafeHtml[];
   /** Fila nueva que recibe el foco tras «Añadir 10 filas» (REQ-F-054, RF-3). */
@@ -240,7 +285,7 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
       const count = visibleRows(values, rows);
       const header: SafeHtml[] = [dateInput(values.occurredOn, errors.occurredOn, today)];
       if (kind === 'compra') {
-        const suppliers = options?.suppliers ?? [];
+        const suppliers = options && 'suppliers' in options ? options.suppliers : [];
         header.push(
           select('supplierId', 'Proveedor', [option('', 'Sin proveedor', values.supplierId), ...suppliers.map((supplier) => option(String(supplier.id), supplier.name, values.supplierId))], errors.supplierId, 'Solo proveedores activos.'),
           input('reference', 'Folio', values.reference, errors.reference, { optional: true, help: 'Folio de la factura o nota; máximo 40 caracteres.', extra: [['maxlength', 40], ['autocomplete', 'off']] }),
@@ -250,8 +295,14 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
       if (kind === 'ajuste') {
         header.push(select('reason', 'Motivo', [option('', 'Elige el motivo', values.reason), option('error_captura', 'Error de captura', values.reason), option('otro', 'Otro (explícalo en la nota)', values.reason)], errors.reason));
       }
-      header.push(textarea('note', 'Nota', values.note, errors.note, kind === 'ajuste' ? 'Obligatoria con el motivo «Otro». Máximo 400 caracteres.' : 'Máximo 400 caracteres.', true));
-      const items = (options?.items ?? []).filter((item) => kind !== 'saldo-inicial' || item.initialBalanceAllowed);
+      const reasons = REASONS_OF[kind];
+      if (reasons) {
+        // PV-T4-2: un solo motivo por documento, en la cabecera.
+        header.push(select('reason', 'Motivo', [option('', 'Elige el motivo', values.reason), ...reasons.map((reason) => option(reason, reason === 'otro' ? 'Otro (explícalo en la nota)' : (OUTFLOW_REASON_LABELS[reason] ?? reason), values.reason))], errors.reason));
+      }
+      header.push(textarea('note', 'Nota', values.note, errors.note, kind === 'ajuste' || reasons ? 'Obligatoria con el motivo «Otro». Máximo 400 caracteres.' : 'Máximo 400 caracteres.', true));
+      const all: DocumentOptions['items'][number][] = options?.items ?? [];
+      const items = all.filter((item) => kind !== 'saldo-inicial' || ('initialBalanceAllowed' in item && item.initialBalanceAllowed));
       const unitNames = [...new Set([...INVENTORY_UNITS, ...items.flatMap((item) => item.units.map((unit) => unit.name))])];
       const lines = Array.from({ length: count }, (_, slot) => lineFieldset(kind, slot, values.lines[slot] ?? EMPTY_LINE, errors, slot === focusSlot));
       return documentPage(config.title, context, render('pages/inventory-document-form', {
@@ -271,7 +322,8 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
               items.map((item) =>
                 render('partials/recipe-datalist-option', {
                   value: item.name,
-                  label: `${TYPE_LABELS[item.type]} · ${item.baseUnit ?? '—'}${item.avgCost ? ` · CPP ${unitCost(item.avgCost)}` : item.referenceCost ? ` · referencia ${unitCost(item.referenceCost)}` : ''}`,
+                  // Cocina (REQ-F-052, CA-19): sus opciones no traen costos.
+                  label: `${TYPE_LABELS[item.type]} · ${item.baseUnit ?? '—'}${costHint(item)}`,
                 }),
               ),
             ),

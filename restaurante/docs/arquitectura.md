@@ -379,6 +379,16 @@ el mismo acceso (`packages/contracts/inventory-kardex.ts`):
   - `GET reorden` lista primero los Críticos y después los Por reordenar, cada grupo ordenado del mayor al menor faltante. El faltante es punto de reorden − existencia; sin punto de reorden, mínimo − existencia.
   - `GET reorden/resumen` da `{ critical, reorder }`. Con él, `inventory-manager` pinta el aviso de la cabecera.
 
+**Lotes, mermas y consumo interno (REQ-F-052, T4, PR 2).** Bajo el mismo prefijo, con permiso `operate` (administrador, gerente y Cocina), CSRF y `Idempotency-Key`:
+
+- `POST documentos/produccion/vista-previa` (no escribe) y `POST documentos/produccion` (lote). El plan es el mismo en los dos (`packages/core/inventory/production.ts`): una salida por ingrediente a su CPP (las brutas repetidas se suman y se redondean una vez), un ingrediente no inventariable aporta su costo de referencia sin movimiento y un Intermedio ingrediente sale de su propia existencia. La entrada del Intermedio es la cantidad real a Σ valores / real (4 decimales), y ese valor es el total del documento. Todo o nada, en una transacción con los artículos bloqueados en orden.
+  - La vista previa usa la receta vigente; el registro envía la `recipeVersionId` revisada y, si cambió, responde 409 `RECIPE_VERSION_CHANGED` (con `currentVersionId`). Sin receta vigente, 409 `NO_ACTIVE_RECIPE`.
+  - Con ingredientes sin costo, el registro exige `confirmIncompleteCost: true` (si no, 409 `INCOMPLETE_COST_UNCONFIRMED` con `missing`, los nombres) y el documento queda con `costIncomplete`. Lo comprueba la transacción, no solo la vista previa.
+  - Tabla `inventory_production` (Intermedio, versión de receta, tandas, cantidad esperada y real) y columna `inventory_document.cost_incomplete` (migración `inventario_produccion`).
+- `POST documentos/mermas` y `POST documentos/consumo-interno`: líneas con artículo, cantidad y unidad, y un solo motivo por documento (merma: `caducidad|dano|preparacion|derrame|otro`; consumo interno: `comida_personal|prueba|otro`; `otro` exige nota). Cada línea sale al CPP vigente (sin CPP, sin costo).
+- **Cocina** lee además `GET kardex/opciones` (sin costos ni proveedores), `GET documentos` y `GET documentos/:id`, limitados a los documentos de T4 y sus reversiones: otro `tipo` da 422 y otro documento, 403. Sus respuestas usan los esquemas estrictos `*KitchenResponseSchema` (sin `totalCost`, costos de línea ni `entry`).
+- **Reversión:** el lote, la merma y el consumo interno se revierten como los documentos de T3 (solo administrador y gerente); la reversión de un lote conserva su total. Un conteo (`conteo`) no se revierte: 409 `COUNT_NOT_REVERSIBLE`.
+
 **El bot de WhatsApp es un cliente más de `core`** (REQ-F-042). Vive dentro de `api` (`api/src/bot/`)
 y su webhook es otra entrada HTTP, en un puerto propio. Cuando exista `sales`, sus pedidos
 confirmados se guardan como ventas en lugar de solo avisar al personal.

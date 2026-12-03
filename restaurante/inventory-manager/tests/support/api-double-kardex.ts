@@ -8,6 +8,7 @@ import {
   type KardexDocument,
   type KardexDocumentDetailResponse,
   type KardexReversalPreviewResponse,
+  type ProductionPreviewResponse,
   type ReorderResponse,
   type ReorderSummaryResponse,
   type StockResponse,
@@ -46,6 +47,12 @@ export interface KardexDouble {
   busyNext: boolean;
   /** «Hoy» de las opciones de los formularios. */
   today: string;
+  /**
+   * REQ-F-052: vista previa del lote que devuelve el doble (null: 409 NO_ACTIVE_RECIPE). Las pruebas la
+   * ponen; Cocina la recibe sin costos. `currentVersionId` distinto del enviado responde 409
+   * RECIPE_VERSION_CHANGED, y con `costIncomplete` sin confirmar, 409 INCOMPLETE_COST_UNCONFIRMED.
+   */
+  production: ProductionPreviewResponse | null;
   /** Cambia un proveedor "desde otra sesión" (para el 409). */
   touchSupplier(id: number, by: string): void;
 }
@@ -69,6 +76,7 @@ export function createKardexDouble(): KardexDouble {
     conflictItems: new Set(),
     busyNext: false,
     today: '2026-11-26',
+    production: null,
     touchSupplier(id, by) {
       const found = double.suppliers.find((supplier) => supplier.id === id);
       if (found) Object.assign(found, { version: found.version + 1, updatedBy: by });
@@ -87,35 +95,102 @@ function fail(ctx: Context, status: number, code: string, message: string, more:
 const invalid = (ctx: Context, fields: Record<string, string>) => fail(ctx, 422, 'VALIDATION_FAILED', 'Los datos no son válidos: no se guardó nada.', { fields });
 const pageOf = (query: unknown): number => (typeof query === 'string' && /^[1-9]\d*$/.test(query) ? Number(query) : 1);
 
-/** true si la ruta es del Kardex (la atiende este doble). */
 /** Copia sin los campos de costo (Cocina, REQ-F-052). */
 const omit = (record: object, keys: readonly string[]): Record<string, unknown> => Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
 
+/** Tipos que Cocina ve en la lista y el detalle (REQ-F-052, DT-T4-2). */
+const KITCHEN_TYPES = ['produccion', 'merma', 'consumo_interno'];
+const kitchenDocument = (document: KardexDocument) => omit(document, ['totalCost']);
+const inKitchenScope = (double: KardexDouble, document: KardexDocument): boolean =>
+  KITCHEN_TYPES.includes(document.type) ||
+  (document.type === 'reversion' && document.reversesDocumentId !== null && KITCHEN_TYPES.includes(double.documents.get(document.reversesDocumentId)?.document.type ?? ''));
+
+/** true si la ruta es del Kardex (la atiende este doble). */
 export const isKardexPath = (path: string): boolean => /^\/(existencias|reorden|proveedores|documentos|kardex)(\/|$)/.test(path) || /^\/articulos\/\d+\/kardex$/.test(path);
 
 export function handleKardex(ctx: Context, double: KardexDouble, items: readonly InventoryItem[], user: AdminUser, path: string, record: Record<string, unknown>): void {
   const key = ctx.get(IDEMPOTENCY_HEADER);
   if (ctx.method !== 'GET' && key !== '') double.keys.push(key);
 
+  const kitchen = user.role === 'cocina';
   if (path === '/kardex/opciones' && ctx.method === 'GET') {
     const stockTypes = ['insumo', 'intermedio', 'reventa'];
-    ctx.body = {
-      items: items
-        .filter((item) => item.active && item.kind !== 'parent' && item.inventoriable && stockTypes.includes(item.type))
-        .map((item) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active, units: item.units, referenceCost: item.referenceCost, avgCost: null, initialBalanceAllowed: !double.takenItems.has(item.id) })),
-      suppliers: double.suppliers.filter((supplier) => supplier.active).map(({ id, name }) => ({ id, name })),
-      today: double.today,
-    };
+    const active = items.filter((item) => item.active && item.kind !== 'parent' && item.inventoriable && stockTypes.includes(item.type));
+    // REQ-F-052: Cocina, sin costos ni proveedores (como la API).
+    ctx.body = kitchen
+      ? { costsVisible: false, items: active.map((item) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active, units: item.units })), today: double.today }
+      : {
+          items: active.map((item) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active, units: item.units, referenceCost: item.referenceCost, avgCost: null, initialBalanceAllowed: !double.takenItems.has(item.id) })),
+          suppliers: double.suppliers.filter((supplier) => supplier.active).map(({ id, name }) => ({ id, name })),
+          today: double.today,
+        };
     return;
   }
 
-  const writeMatch = /^\/documentos\/(saldo-inicial|compras|ajustes)$/.exec(path) ?? /^\/documentos\/(\d+)\/devoluciones$/.exec(path);
+  // REQ-F-052: vista previa y registro del lote (las reglas reales están en core y se prueban en api/tests).
+  if ((path === '/documentos/produccion/vista-previa' || path === '/documentos/produccion') && ctx.method === 'POST') {
+    const save = path === '/documentos/produccion';
+    if (save) double.writes.push({ path, body: record });
+    const replayed = save && key !== '' ? replays.get(`documento:${key}`) : undefined;
+    const previous = replayed === undefined ? undefined : double.documents.get(replayed);
+    if (previous) {
+      ctx.status = 200;
+      ctx.body = kitchen ? { costsVisible: false, document: kitchenDocument(previous.document), replayed: true } : { document: previous.document, replayed: true };
+      return;
+    }
+    const fields: Record<string, string> = {};
+    if (record.itemId === 0) fields.itemId = 'Elige el Intermedio.';
+    if (typeof record.batches !== 'string' || !/^\d+(\.\d{1,3})?$/.test(record.batches) || Number(record.batches) <= 0) fields.batches = 'Escribe un número mayor que 0, con hasta 3 decimales.';
+    if (typeof record.actualQuantity !== 'string' || !/^\d+(\.\d{1,3})?$/.test(record.actualQuantity) || Number(record.actualQuantity) <= 0) fields.actualQuantity = 'Escribe un número mayor que 0, con hasta 3 decimales.';
+    if (typeof record.occurredOn !== 'string' || record.occurredOn === '' || record.occurredOn > double.today) fields.occurredOn = 'La fecha no puede ser futura.';
+    if (Object.keys(fields).length > 0) return invalid(ctx, fields);
+    const preview = double.production;
+    if (!preview) return fail(ctx, 409, 'NO_ACTIVE_RECIPE', 'El Intermedio no tiene receta vigente: no se puede registrar un lote.');
+    if (!save) {
+      ctx.body = kitchen
+        ? { costsVisible: false, ...omit(preview, ['entry', 'lines']), lines: preview.lines.map((line) => omit(line, ['unitCost', 'value'])) }
+        : preview;
+      return;
+    }
+    if (record.recipeVersionId !== preview.recipeVersion.id) return fail(ctx, 409, 'RECIPE_VERSION_CHANGED', 'La receta cambió desde la vista previa: revisa el lote con la receta vigente.', { currentVersionId: preview.recipeVersion.id });
+    if (preview.costIncomplete && record.confirmIncompleteCost !== true) return fail(ctx, 409, 'INCOMPLETE_COST_UNCONFIRMED', 'Hay ingredientes sin costo: confirma el registro con el costo incompleto.', { missing: preview.missing });
+    const document: KardexDocument = {
+      id: ++sequence,
+      type: 'produccion',
+      typeLabel: 'Producción',
+      occurredOn: String(record.occurredOn),
+      recordedAt: AT,
+      supplier: null,
+      reference: null,
+      costBasis: null,
+      reason: null,
+      note: typeof record.note === 'string' ? record.note : null,
+      totalCost: preview.entry.value,
+      reversesDocumentId: null,
+      reversedById: null,
+      sourceDocumentId: null,
+      author: user.name,
+      costIncomplete: preview.costIncomplete,
+    };
+    double.documents.set(document.id, {
+      document,
+      lines: [],
+      returns: [],
+      production: { item: preview.item, recipeVersionId: preview.recipeVersion.id, recipeVersionNumber: preview.recipeVersion.number, batches: preview.batches, expectedQuantity: preview.expectedQuantity, actualQuantity: preview.actualQuantity },
+    });
+    if (key !== '') replays.set(`documento:${key}`, document.id);
+    ctx.status = 201;
+    ctx.body = kitchen ? { costsVisible: false, document: kitchenDocument(document), replayed: false } : { document, replayed: false };
+    return;
+  }
+
+  const writeMatch = /^\/documentos\/(saldo-inicial|compras|ajustes|mermas|consumo-interno)$/.exec(path) ?? /^\/documentos\/(\d+)\/devoluciones$/.exec(path);
   if (writeMatch && ctx.method === 'POST') {
     const replayed = key !== '' ? replays.get(`documento:${key}`) : undefined;
     const previous = replayed === undefined ? undefined : double.documents.get(replayed);
     if (previous) {
       ctx.status = 200;
-      ctx.body = { document: previous.document, replayed: true };
+      ctx.body = kitchen ? { costsVisible: false, document: kitchenDocument(previous.document), replayed: true } : { document: previous.document, replayed: true };
       return;
     }
     if (double.busyNext) {
@@ -124,6 +199,10 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
     }
     const fields: Record<string, string> = {};
     if (typeof record.occurredOn !== 'string' || record.occurredOn === '' || record.occurredOn > double.today) fields.occurredOn = 'La fecha no puede ser futura.';
+    // REQ-F-052: merma y consumo interno, un motivo de su lista; «otro» exige nota.
+    const reasons = writeMatch[1] === 'mermas' ? ['caducidad', 'dano', 'preparacion', 'derrame', 'otro'] : writeMatch[1] === 'consumo-interno' ? ['comida_personal', 'prueba', 'otro'] : null;
+    if (reasons && !reasons.includes(String(record.reason))) fields.reason = 'Elige el motivo.';
+    if (reasons && record.reason === 'otro' && (typeof record.note !== 'string' || record.note.trim() === '')) fields.note = 'Con el motivo «Otro», explica en la nota qué pasó.';
     const lines = Array.isArray(record.lines) ? (record.lines as Record<string, unknown>[]) : [];
     if (lines.length === 0) fields.lines = 'Añade al menos una línea.';
     const purchase = /^\d+$/.test(writeMatch[1] ?? '') ? double.documents.get(Number(writeMatch[1])) : undefined;
@@ -145,8 +224,9 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
         items: taken.map((line) => ({ itemId: Number(line.itemId), name: items.find((item) => item.id === Number(line.itemId))?.name ?? '' })),
       });
     }
-    const type = purchase ? 'devolucion_proveedor' : writeMatch[1] === 'compras' ? 'compra' : writeMatch[1] === 'ajustes' ? 'ajuste' : 'saldo_inicial';
-    const labels: Record<string, string> = { compra: 'Compra', ajuste: 'Ajuste', saldo_inicial: 'Saldo inicial', devolucion_proveedor: 'Devolución a proveedor' };
+    const TYPES: Record<string, string> = { compras: 'compra', ajustes: 'ajuste', mermas: 'merma', 'consumo-interno': 'consumo_interno', 'saldo-inicial': 'saldo_inicial' };
+    const type = purchase ? 'devolucion_proveedor' : (TYPES[writeMatch[1] ?? ''] ?? 'saldo_inicial');
+    const labels: Record<string, string> = { compra: 'Compra', ajuste: 'Ajuste', saldo_inicial: 'Saldo inicial', devolucion_proveedor: 'Devolución a proveedor', merma: 'Merma', consumo_interno: 'Consumo interno' };
     const document: KardexDocument = {
       id: ++sequence,
       type,
@@ -163,18 +243,18 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
       reversedById: null,
       sourceDocumentId: purchase ? purchase.document.id : null,
       author: user.name,
+      costIncomplete: false,
     };
-    double.documents.set(document.id, { document, lines: [], returns: [] });
+    double.documents.set(document.id, { document, lines: [], returns: [], production: null });
     double.writes.push({ path, body: record });
     if (key !== '') replays.set(`documento:${key}`, document.id);
     ctx.status = 201;
-    ctx.body = { document, replayed: false };
+    ctx.body = kitchen ? { costsVisible: false, document: kitchenDocument(document), replayed: false } : { document, replayed: false };
     return;
   }
 
   if (path === '/existencias' && ctx.method === 'GET') {
     const estado = ctx.query.estado;
-    const kitchen = user.role === 'cocina';
     const allowed = kitchen ? ['todos', 'negativos', 'critico', 'por_reordenar'] : ['todos', 'negativos', 'sin_costo', 'critico', 'por_reordenar'];
     if (estado !== undefined && estado !== '' && !allowed.includes(String(estado))) return invalid(ctx, { estado: 'Elige un estado de la lista.' });
     const page = { ...double.stock.page, number: pageOf(ctx.query.pagina) };
@@ -256,9 +336,14 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
 
   if (path === '/documentos' && ctx.method === 'GET') {
     const tipo = ctx.query.tipo;
-    if (typeof tipo === 'string' && tipo !== '' && !['saldo_inicial', 'compra', 'devolucion_proveedor', 'ajuste', 'reversion'].includes(tipo)) return invalid(ctx, { tipo: 'Elige un tipo de la lista.' });
-    const documents = [...double.documents.values()].map((detail) => detail.document).filter((document) => !tipo || document.type === tipo).sort((a, b) => b.id - a.id);
-    ctx.body = { documents, page: { number: pageOf(ctx.query.pagina), size: 50, total: documents.length } };
+    const types = kitchen ? [...KITCHEN_TYPES, 'reversion'] : ['saldo_inicial', 'compra', 'devolucion_proveedor', 'ajuste', ...KITCHEN_TYPES, 'reversion'];
+    if (typeof tipo === 'string' && tipo !== '' && !types.includes(tipo)) return invalid(ctx, { tipo: 'Elige un tipo de la lista.' });
+    const documents = [...double.documents.values()]
+      .map((detail) => detail.document)
+      .filter((document) => (!tipo || document.type === tipo) && (!kitchen || inKitchenScope(double, document)))
+      .sort((a, b) => b.id - a.id);
+    const page = { number: pageOf(ctx.query.pagina), size: 50, total: documents.length };
+    ctx.body = kitchen ? { costsVisible: false, documents: documents.map(kitchenDocument), page } : { documents, page };
     return;
   }
 
@@ -268,7 +353,17 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
     const detail = double.documents.get(id);
     if (!detail) return fail(ctx, 404, 'DOCUMENT_NOT_FOUND', 'Documento no encontrado.');
     if (!documentMatch[2] && ctx.method === 'GET') {
-      ctx.body = detail;
+      if (!kitchen) {
+        ctx.body = detail;
+        return;
+      }
+      if (!inKitchenScope(double, detail.document)) return fail(ctx, 403, 'FORBIDDEN_ROLE', 'Tu rol no tiene permiso para esta acción.');
+      ctx.body = {
+        costsVisible: false,
+        document: kitchenDocument(detail.document),
+        lines: detail.lines.map((line) => omit(line, ['unitCost', 'lineTotal', 'avgCostBefore', 'avgCostAfter', 'returnable'])),
+        production: detail.production,
+      };
       return;
     }
     const { document } = detail;
@@ -289,7 +384,7 @@ export function handleKardex(ctx: Context, double: KardexDouble, items: readonly
     const returns = double.blockedByReturns.get(id);
     if (returns) return fail(ctx, 409, 'DOCUMENT_HAS_RETURNS', `Revierte primero las devoluciones ${returns.map((returnId) => `#${returnId}`).join(', ')}.`, { returnIds: returns });
     const reversal: KardexDocument = { ...document, id: ++sequence, type: 'reversion', typeLabel: 'Reversión', note: reason, reversesDocumentId: id, reversedById: null, sourceDocumentId: null, author: user.name };
-    double.documents.set(reversal.id, { document: reversal, lines: [], returns: [] });
+    double.documents.set(reversal.id, { document: reversal, lines: [], returns: [], production: null });
     detail.document = { ...document, reversedById: reversal.id };
     if (key !== '') replays.set(`reversion:${key}`, reversal.id);
     ctx.status = 201;

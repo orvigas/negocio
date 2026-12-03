@@ -76,7 +76,7 @@ describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
     for (const path of ['/usuarios', '/bot', '/birria/cotizador', '/molotes/productos', '/birria/pagina']) expect((await browser.get(path)).status, path).toBe(403);
   });
 
-  it('REQ-F-052 (CA-18 y CA-19): Cocina empieza en Existencias, solo ve Recetas, Existencias y Por reordenar, sin costos, y recibe 403 en lo demás', async () => {
+  it('REQ-F-052 (CA-18 y CA-19): Cocina empieza en Existencias, solo ve Recetas, Existencias, Por reordenar y Documentos, sin costos, y recibe 403 en lo demás', async () => {
     const h = await startInventory({ users: [CORA] });
     const browser = h.browser();
     expect((await browser.login(CORA)).status).toBe(303);
@@ -98,7 +98,7 @@ describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
     const page = dom(html);
     expect(navLabels(html)).toEqual(['Inventario']);
     expect(page.querySelector('.admin-header__nav a')?.getAttribute('href')).toBe('/inventario/existencias');
-    expect([...page.querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Recetas', 'Existencias', 'Por reordenar']);
+    expect([...page.querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Recetas', 'Existencias', 'Por reordenar', 'Documentos']);
     expect([...page.querySelectorAll('table th[scope="col"], table thead th')].map((cell) => cell.textContent?.trim())).toEqual(['Artículo', 'Tipo', 'Existencia', 'Mínimo', 'Punto de reorden', 'Estado']);
     expect(text(html)).toContain('Crítico');
     expect(text(html)).not.toMatch(/CPP|\$|Valor|Sin costo/);
@@ -109,7 +109,7 @@ describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
     expect(alert?.getAttribute('href')).toBe('/inventario/por-reordenar');
     expect(alert?.textContent).toContain('1 artículo en Crítico y 2 por reordenar');
     expect((await browser.get('/inventario/por-reordenar')).status).toBe(200);
-    for (const path of ['/inventario/articulos', '/inventario/categorias', '/inventario/documentos', '/inventario/proveedores', '/inventario/documentos/nuevo/ajuste', '/usuarios', '/molotes/productos']) {
+    for (const path of ['/inventario/articulos', '/inventario/categorias', '/inventario/proveedores', '/inventario/documentos/nuevo/ajuste', '/usuarios', '/molotes/productos']) {
       expect((await browser.get(path)).status, path).toBe(403);
     }
   });

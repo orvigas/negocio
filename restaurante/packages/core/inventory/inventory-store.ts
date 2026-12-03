@@ -88,6 +88,8 @@ export interface DocumentQuery {
   supplierId: number | null;
   page: number;
   pageSize: number;
+  /** REQ-F-052 (DT-T4-2): solo documentos de estos tipos y las reversiones de esos documentos; null: todos. */
+  scope: readonly string[] | null;
 }
 
 export interface CategoryWithUsage extends InventoryCategory {

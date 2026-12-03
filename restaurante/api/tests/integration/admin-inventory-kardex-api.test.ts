@@ -5,11 +5,17 @@ import {
   inventoryItemDetailResponseSchema,
   inventoryItemResponseSchema,
   itemKardexResponseSchema,
+  kardexDocumentDetailKitchenResponseSchema,
   kardexDocumentDetailResponseSchema,
+  kardexDocumentListKitchenResponseSchema,
   kardexDocumentListResponseSchema,
+  kardexDocumentWriteKitchenResponseSchema,
   kardexDocumentWriteResponseSchema,
+  kardexOptionsKitchenResponseSchema,
   kardexOptionsResponseSchema,
   kardexReversalPreviewResponseSchema,
+  productionPreviewKitchenResponseSchema,
+  productionPreviewResponseSchema,
   recipeDetailKitchenResponseSchema,
   recipeListKitchenResponseSchema,
   reorderResponseSchema,
@@ -75,6 +81,11 @@ describe('acceso (CA-21)', () => {
     { method: 'GET', path: `${I}/documentos/1/reversion` },
     { method: 'POST', path: `${I}/documentos/1/reversion`, body: { reason: 'x' } },
     { method: 'GET', path: `${I}/articulos/1/kardex` },
+    // REQ-F-052: lote, merma y consumo interno (el editor no entra; Cocina sí, con `operate`).
+    { method: 'POST', path: `${I}/documentos/produccion/vista-previa`, body: { itemId: 1, batches: '1', actualQuantity: '1', occurredOn: TODAY } },
+    { method: 'POST', path: `${I}/documentos/produccion`, body: { itemId: 1, recipeVersionId: 1, batches: '1', actualQuantity: '1', occurredOn: TODAY } },
+    { method: 'POST', path: `${I}/documentos/mermas`, body: { occurredOn: TODAY, reason: 'caducidad', lines: [] } },
+    { method: 'POST', path: `${I}/documentos/consumo-interno`, body: { occurredOn: TODAY, reason: 'prueba', lines: [] } },
     // DEF-003: con un id que no es numérico, el acceso se comprueba antes que el 404.
     { method: 'POST', path: `${I}/documentos/abc/devoluciones`, body: { occurredOn: TODAY, lines: [] } },
     { method: 'POST', path: `${I}/documentos/abc/reversion`, body: { reason: 'x' } },
@@ -284,9 +295,6 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     { method: 'POST', path: `${I}/articulos`, body: { type: 'insumo', name: 'X', baseUnit: 'kg' } },
     { method: 'GET', path: `${I}/categorias` },
     { method: 'GET', path: `${I}/proveedores` },
-    { method: 'GET', path: `${I}/kardex/opciones` },
-    { method: 'GET', path: `${I}/documentos` },
-    { method: 'GET', path: `${I}/documentos/1` },
     { method: 'POST', path: `${I}/documentos/compras`, body: purchaseBody(1) },
     { method: 'POST', path: `${I}/documentos/ajustes`, body: { occurredOn: TODAY, reason: 'otro', lines: [] } },
     { method: 'POST', path: `${I}/documentos/1/reversion`, body: { reason: 'x' } },
@@ -297,7 +305,7 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     { method: 'POST', path: `${I}/articulos/1/recetas/cerrar`, body: { baseVersionId: 1 } },
   ];
 
-  it('CA-18 y CA-20: Cocina recibe 403 FORBIDDEN_ROLE en el catálogo, los documentos, los ajustes y la edición de recetas, sin escribir nada', async () => {
+  it('CA-18 y CA-20: Cocina recibe 403 FORBIDDEN_ROLE en el catálogo, las compras, los ajustes, la reversión y la edición de recetas, sin escribir nada', async () => {
     const h = await startAdmin({ users: [KITCHEN] });
     const cora = await session(h.url, KITCHEN);
     for (const route of WRITES_AND_MANAGER_READS) {
@@ -358,5 +366,67 @@ describe('Cocina/Producción y Por reordenar (REQ-F-052)', () => {
     const recipeRaw = await (await call(h.url, `${I}/articulos/${salsa.id}/recetas`, cora)).json();
     expect(recipeDetailKitchenResponseSchema.parse(recipeRaw).current?.version.lines.map((l) => l.grossBaseQuantity)).toEqual(['1.000']);
     expect(JSON.stringify([recipesRaw, recipeRaw])).not.toMatch(/unitCost|"cost"|"total":[^\d]|missing/); // `page.total` es un número.
+  });
+
+  it('CA-19, CA-23 y CA-9: Cocina registra lotes, mermas y consumo interno sin ver costos; solo ve los documentos de T4 y no revierte; el gerente revierte el lote', async () => {
+    const h = await startAdmin({ users: [MANAGER, KITCHEN] });
+    const gema = await session(h.url, MANAGER);
+    const cora = await session(h.url, KITCHEN);
+    const { masa, categoryId } = await catalog(h, gema);
+    const bought = kardexDocumentWriteResponseSchema.parse((await post(h, gema, `${I}/documentos/compras`, purchaseBody(masa.id))).json).document; // 50 kg a $20.
+    const salsa = inventoryItemResponseSchema.parse((await post(h, gema, `${I}/articulos`, { categoryId, type: 'intermedio', name: 'Salsa ficticia', baseUnit: 'kg' })).json).item;
+    expect((await post(h, gema, `${I}/articulos/${salsa.id}/recetas`, { baseVersionId: null, yieldQuantity: '2', lines: [{ ingredientId: masa.id, quantity: '1', unit: 'kg' }] })).res.status).toBe(201);
+    const COSTS = /unitCost|"value"|"entry"|totalCost|avgCost|lastCost|lineTotal/;
+
+    const options = await call(h.url, `${I}/kardex/opciones`, cora);
+    const optionsRaw: unknown = await options.json();
+    expect(kardexOptionsKitchenResponseSchema.parse(optionsRaw).items.map((item) => item.name)).toEqual(['Masa ficticia', 'Salsa ficticia']);
+    expect(JSON.stringify(optionsRaw)).not.toMatch(/referenceCost|avgCost|suppliers/);
+
+    const lot = { itemId: salsa.id, batches: '2', actualQuantity: '3.8', occurredOn: TODAY };
+    const previewRaw = (await post(h, cora, `${I}/documentos/produccion/vista-previa`, lot)).json;
+    const preview = productionPreviewKitchenResponseSchema.parse(previewRaw);
+    expect(JSON.stringify(previewRaw)).not.toMatch(COSTS);
+    expect([preview.expectedQuantity, preview.lines.map((line) => [line.name, line.quantity, line.balanceAfter])]).toEqual(['4.000', [['Masa ficticia', '2.000', '48.000']]]);
+    expect(productionPreviewResponseSchema.parse((await post(h, gema, `${I}/documentos/produccion/vista-previa`, lot)).json).entry).toEqual({ unitCost: '10.5263', value: '40.0000' });
+
+    const key = { 'Idempotency-Key': 'lote-de-cocina-000000001' };
+    const created = await post(h, cora, `${I}/documentos/produccion`, { ...lot, recipeVersionId: preview.recipeVersion.id }, key);
+    expect(created.res.status).toBe(201);
+    expect(JSON.stringify(created.json)).not.toMatch(COSTS);
+    const produced = kardexDocumentWriteKitchenResponseSchema.parse(created.json).document;
+    const again = await post(h, cora, `${I}/documentos/produccion`, { ...lot, recipeVersionId: preview.recipeVersion.id }, key);
+    expect([again.res.status, kardexDocumentWriteKitchenResponseSchema.parse(again.json).replayed]).toEqual([200, true]);
+    const stale = await post(h, cora, `${I}/documentos/produccion`, { ...lot, recipeVersionId: preview.recipeVersion.id + 100 });
+    expect([stale.res.status, (stale.json as { error: { code: string; currentVersionId: number } }).error]).toEqual([409, expect.objectContaining({ code: 'RECIPE_VERSION_CHANGED', currentVersionId: preview.recipeVersion.id })]);
+
+    const waste = await post(h, cora, `${I}/documentos/mermas`, { occurredOn: TODAY, reason: 'derrame', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] });
+    expect(waste.res.status).toBe(201);
+    const noNote = await post(h, cora, `${I}/documentos/consumo-interno`, { occurredOn: TODAY, reason: 'otro', lines: [{ itemId: masa.id, quantity: '1', unit: 'kg' }] });
+    expect(validationErrorSchema.parse(noNote.json).error.fields).toHaveProperty('note');
+    expect((await post(h, cora, `${I}/documentos/consumo-interno`, { occurredOn: TODAY, reason: 'comida_personal', lines: [{ itemId: masa.id, quantity: '0.5', unit: 'kg' }] })).res.status).toBe(201);
+
+    // Documentos: Cocina solo ve los de T4 (no la compra), sin total; el detalle del lote, sin costos.
+    const listRaw: unknown = await (await call(h.url, `${I}/documentos`, cora)).json();
+    expect(kardexDocumentListKitchenResponseSchema.parse(listRaw).documents.map((d) => d.type)).toEqual(['consumo_interno', 'merma', 'produccion']);
+    expect(JSON.stringify(listRaw)).not.toMatch(COSTS);
+    expect((await call(h.url, `${I}/documentos?tipo=compra`, cora)).status).toBe(422);
+    const detailRaw: unknown = await (await call(h.url, `${I}/documentos/${produced.id}`, cora)).json();
+    const detail = kardexDocumentDetailKitchenResponseSchema.parse(detailRaw);
+    expect(JSON.stringify(detailRaw)).not.toMatch(COSTS);
+    expect([detail.production?.item.name, detail.production?.expectedQuantity, detail.production?.actualQuantity, detail.production?.recipeVersionNumber]).toEqual(['Salsa ficticia', '4.000', '3.800', 1]);
+    const purchaseDetail = await call(h.url, `${I}/documentos/${bought.id}`, cora);
+    expect([purchaseDetail.status, (await purchaseDetail.json()).error.code]).toEqual([403, 'FORBIDDEN_ROLE']);
+
+    // CA-9: Cocina no revierte; el gerente sí, y la reversión del lote aparece en la lista de Cocina.
+    for (const [method, body] of [['GET', undefined], ['POST', { reason: 'Error' }]] as const) {
+      const res = await call(h.url, `${I}/documentos/${produced.id}/reversion`, cora, { method, body });
+      expect(res.status, method).toBe(403);
+    }
+    const reversal = await post(h, gema, `${I}/documentos/${produced.id}/reversion`, { reason: 'Lote duplicado' });
+    expect(reversal.res.status).toBe(201);
+    const after = kardexDocumentListKitchenResponseSchema.parse(await (await call(h.url, `${I}/documentos`, cora)).json());
+    expect(after.documents.map((d) => d.type)).toEqual(['reversion', 'consumo_interno', 'merma', 'produccion']);
+    expect(h.inventoryStore.state.documents.filter((d) => d.type === 'produccion')).toHaveLength(1);
   });
 });

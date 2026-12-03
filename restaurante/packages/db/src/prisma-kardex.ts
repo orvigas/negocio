@@ -27,7 +27,7 @@ import type { Prisma } from './generated/prisma/client.ts';
 
 type Tx = Prisma.TransactionClient;
 
-const DOCUMENT_INCLUDE = { reversedBy: { select: { id: true } } } as const satisfies Prisma.InventoryDocumentInclude;
+const DOCUMENT_INCLUDE = { reversedBy: { select: { id: true } }, production: true } as const satisfies Prisma.InventoryDocumentInclude;
 type DocumentRow = Prisma.InventoryDocumentGetPayload<{ include: typeof DOCUMENT_INCLUDE }>;
 type MovementRow = Prisma.InventoryMovementGetPayload<object>;
 type StockDbRow = Prisma.InventoryStockGetPayload<object>;
@@ -75,6 +75,16 @@ const toDocument = (row: DocumentRow): KardexDocument => ({
   requestHash: row.requestHash,
   actorId: row.actorId,
   actorName: row.actorName,
+  costIncomplete: row.costIncomplete,
+  production: row.production
+    ? {
+        itemId: row.production.itemId,
+        recipeVersionId: row.production.recipeVersionId,
+        batches: signed(row.production.batches, QUANTITY_SCALE),
+        expectedQuantity: signed(row.production.expectedQuantity, QUANTITY_SCALE),
+        actualQuantity: signed(row.production.actualQuantity, QUANTITY_SCALE),
+      }
+    : null,
   reversedById: row.reversedBy?.id ?? null,
 });
 
@@ -159,6 +169,8 @@ export function kardexReaderOn(client: Tx): KardexReader {
       const where: Prisma.InventoryDocumentWhereInput = {};
       if (query.type !== null) where.type = query.type;
       if (query.supplierId !== null) where.supplierId = query.supplierId;
+      // REQ-F-052 (DT-T4-2): los tipos del alcance y las reversiones de documentos de esos tipos.
+      if (query.scope !== null) where.OR = [{ type: { in: [...query.scope] } }, { type: 'reversion', reverses: { is: { type: { in: [...query.scope] } } } }];
       const [total, rows] = await Promise.all([
         client.inventoryDocument.count({ where }),
         client.inventoryDocument.findMany({ where, include: DOCUMENT_INCLUDE, orderBy: { id: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize }),
@@ -235,6 +247,20 @@ export function kardexTxOn(tx: Tx): KardexTx {
             requestHash: document.requestHash,
             actorId: document.actorId,
             actorName: document.actorName,
+            costIncomplete: document.costIncomplete,
+            ...(document.production
+              ? {
+                  production: {
+                    create: {
+                      itemId: document.production.itemId,
+                      recipeVersionId: document.production.recipeVersionId,
+                      batches: formatDecimal(document.production.batches, QUANTITY_SCALE),
+                      expectedQuantity: formatDecimal(document.production.expectedQuantity, QUANTITY_SCALE),
+                      actualQuantity: formatDecimal(document.production.actualQuantity, QUANTITY_SCALE),
+                    },
+                  },
+                }
+              : {}),
           },
           include: DOCUMENT_INCLUDE,
         });

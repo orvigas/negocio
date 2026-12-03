@@ -2,9 +2,11 @@
 
 ## Estado
 
-QA_APPROVED
+IN_PROGRESS
 
-PR 1, ronda 2 de QA (2026-12-02): QA aprueba el PR 1 (ver "QA Report — PR 1", ronda 2). DEF-001 y DEF-002 están corregidos y verificados, y CA-22 se da por cumplido por decisión del usuario. Siguiente paso: senior-fullstack hace el commit y abre el PR hacia `main`. El PR 1 (reorden y rol Cocina) sigue sin commits en `feature/REQ-F-052-operacion-diaria-inventario`; ver "Implementation Result". Los PR 2 y 3 no han empezado. Technical Action Plan aprobado por el usuario el 2026-12-02 ("Apruebo el plan"), con D-SF-1 a D-SF-7. La hoja de ruta v6 ya está registrada en REQ-F-049 (autorizado por el usuario con "Sí, registrarla").
+PR 1 (reorden y rol Cocina) mergeado. El usuario mergeó el PR #213 (https://github.com/orvigas/negocio/pull/213) en `main` con el merge `02860bc` (2026-12-03 00:13:22 UTC). La cabeza del PR era el commit `7a3921e`, con el CI en `pass`: `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)`, `verificacion` y `cambios`.
+
+El ticket sigue en `in-progress/` hasta el merge del PR 3. El PR 2 (lotes, mermas y consumo interno) está pendiente de que el usuario lo pida, y saldrá de `main` actualizado con el sufijo `-lotes`. Technical Action Plan aprobado por el usuario el 2026-12-02 ("Apruebo el plan"), con D-SF-1 a D-SF-7.
 
 ## Aprobación
 
@@ -1698,3 +1700,5 @@ Versión inicial aprobada. Sustituye al borrador v0 (no persistido) e incorpora 
 - 2026-12-02, senior-qa (Q2, PR 1, ronda 1): el usuario aprueba el plan ("Apruebo el plan de QA") y las decisiones 1 a 5 (citas en el plan). Se ejecuta el plan completo. Todo pasa salvo CA-22, que queda BLOCKED por REQUIREMENT_AMBIGUITY-1 (el costo unitario del ingrediente y el detalle de la versión no tienen ninguna presentación de costo). Además: DEF-001 (MINOR, `/inventario` lleva a Cocina a "Sin permiso") y DEF-002 (TRIVIAL, textos que mencionan costos a Cocina). La limpieza se comprobó. Estado `NEEDS_USER_DECISION`.
 - 2026-12-02, senior-fullstack (T3, PR 1): decisiones del usuario sobre CA-22 ("A: darlo por cumplido (Recomendado)" y "A: sigue sin costos (Recomendado)") registradas. Corregidos DEF-001 (`/inventario` lleva a Cocina a Existencias) y DEF-002 (la introducción de Recetas y el 422 de `estado` no le mencionan costos a Cocina). typecheck, lint y las pruebas de api e inventory-manager en verde. Estado `NEEDS_IMPLEMENTATION_APPROVAL`, sin commits.
 - 2026-12-02, senior-qa (Q2, PR 1, ronda 2): el usuario aprueba las correcciones ("Apruebo las correcciones"). DEF-001 y DEF-002 se reprodujeron con el mismo escenario de la ronda 1 y están corregidos. CA-22 se da por cumplido por las decisiones "A" y "A" del usuario. Regresión acotada al diff: `build:css`, `typecheck`, `lint` y las pruebas de api (1286) e inventory-manager (317) en verde, y axe con 0 violaciones en 16 combinaciones. La limpieza se comprobó. Estado `QA_APPROVED`.
+- 2026-12-02, senior-fullstack (T4, PR 1): el usuario autoriza el commit y el PR ("Sí, autorizo commit y PR"). Commit `7a3921e`. PR #213 (https://github.com/orvigas/negocio/pull/213), abierto como borrador y marcado como listo cuando terminó su ejecución. CI en `pass`: `calidad`, `docker`, `auditoria`, `pruebas` 1/2 y 2/2, y `verificacion`.
+- 2026-12-03, senior-fullstack (T5, PR 1): el usuario mergea el PR #213 (merge `02860bc`, 00:13:22 UTC). El registro de READY_FOR_MERGE (`3363c29`) llegó a la rama después del merge y no entró en `main`; este registro lo sustituye, con la decisión del usuario "(a) PR de documentación aparte (Recomendado)". El ticket sigue en `in-progress/` (`IN_PROGRESS`) hasta el PR 3, y el PR 2 está pendiente.

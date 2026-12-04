@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DoubleUser } from '../support/api-double.ts';
-import { ANA, CORA, ELI, GEMA, dom, startInventory } from '../support/browser.ts';
+import { ANA, CORA, ELI, GEMA, dom, formFields, startInventory } from '../support/browser.ts';
 
 /**
  * Reportes del inventario en el admin (REQ-F-053, PR 1) contra el doble de /api/v1/admin/inventario/reportes,
@@ -103,6 +103,31 @@ describe('filtros y tablas (CA-12, CA-15)', () => {
     expect(dom(await missing.text()).querySelector('select[name="articulo"]')?.getAttribute('aria-invalid')).toBe('true');
   });
 
+  it('sin las listas de los filtros, los datos se muestran con un aviso y el filtro aplicado se conserva al reenviar (REQ-F-055, R-2)', async () => {
+    const { h, browser } = await as(GEMA);
+    h.api.inventory.reports.optionsUnavailable = true;
+    for (const [path, name, label] of [
+      [`/inventario/reportes/kardex?desde=2026-12-01&articulo=${ITEM.id}`, 'articulo', 'Artículo elegido'],
+      ['/inventario/reportes/compras?desde=2026-12-01&proveedor=2', 'proveedor', 'Proveedor elegido'],
+    ] as const) {
+      const res = await browser.get(path);
+      expect(res.status, path).toBe(200);
+      const html = await res.text();
+      const page = dom(html);
+      expect(page.body.textContent, path).toContain('No se pudieron cargar las listas de los filtros.');
+      const select = page.querySelector<HTMLSelectElement>(`select[name="${name}"]`);
+      expect([select?.value, select?.selectedOptions[0]?.textContent], path).toEqual([new URL(path, h.url).searchParams.get(name), label]);
+      // «Filtrar» sin cambiar nada: el formulario reenviado conserva el filtro.
+      const again = new URLSearchParams(formFields(html, 'form[method="get"]'));
+      expect(again.get(name), path).toBe(new URL(path, h.url).searchParams.get(name));
+      expect((await browser.get(`${new URL(path, h.url).pathname}?${again.toString()}`)).status, path).toBe(200);
+      expect(h.api.inventory.reports.queries.filter((entry) => entry.path !== '/reportes/opciones').at(-1)?.query[name], path).toBe(new URL(path, h.url).searchParams.get(name));
+    }
+    // CA-3: un filtro no aplicado se queda en «Todos».
+    const page = dom(await (await browser.get('/inventario/reportes/compras?desde=2026-12-01&proveedor=2')).text());
+    expect(page.querySelector<HTMLSelectElement>('select[name="articulo"]')?.value).toBe('');
+  });
+
   it('valorización: detalle y subtotales por categoría y por tipo, con «Sin costo» en texto', async () => {
     const { h, browser } = await as(ANA);
     h.api.inventory.reports.responses.valuation = {
@@ -175,7 +200,8 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
         { item: { ...ITEM, id: 52, name: 'Sal sin costo', inventoriable: true }, production: amount('0.000', '0.00'), waste: { quantity: '1.000', value: null, noCostLines: 1 }, internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: null, total: { quantity: '1.000', value: null, noCostLines: 1 } },
         { item: { ...ITEM, inventoriable: true }, production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), sale: null, total: amount('4.500', '90.00') },
       ],
-      totals: { production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), total: amount('4.500', '90.00') },
+      // El pie suma «Sal sin costo»: la merma y el total llevan su línea sin costo junto al importe (DEF-004).
+      totals: { production: amount('3.000', '60.00'), waste: amount('2.000', '20.00', 1), internalUse: { quantity: '0.000', value: null, noCostLines: 1 }, differences: amount('-0.500', '-10.00'), total: amount('5.500', '90.00', 1) },
     };
     const res = await browser.get('/inventario/reportes/consumo?desde=2026-11-01&hasta=2026-11-30&categoria=1');
     expect(res.status).toBe(200);
@@ -190,7 +216,15 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
     expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('Sin datos (llega con Ventas)');
     expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('−0.5 kg');
     expect(text(html)).toContain('No lleva existencias: su consumo es 0.');
-    expect(page.querySelector('.report-table tfoot')?.textContent?.replace(/\s+/g, ' ')).toContain('$90.00');
+    const foot = [...page.querySelectorAll('.report-table tfoot th, .report-table tfoot td')].map((td) => td.textContent?.replace(/\s+/g, ' ').trim());
+    // Pie: rótulo, producción, merma, consumo interno, venta, total y diferencias (REQ-F-055, R-1).
+    expect(foot[2]).toContain('$20.00');
+    expect(foot[2]).toContain('1 línea sin costo');
+    expect(foot[3]).toContain('Sin costo');
+    expect(foot[3]).not.toContain('línea');
+    expect(foot[5]).toContain('$90.00');
+    expect(foot[5]).toContain('1 línea sin costo');
+    expect(foot[6]).not.toContain('sin costo');
   });
 
   it('un filtro inválido muestra el error en su campo y ningún dato (422)', async () => {

@@ -50,7 +50,7 @@ interface CountViewHelpers {
   join: Renderer['join'];
   attrs: (entries: [string, string | number | boolean | undefined][]) => SafeHtml;
   page: (options: PageOptions) => SafeHtml;
-  errorSummary: (errors: Record<string, string>, fields: readonly { name: string; label: string }[]) => SafeHtml | null;
+  errorSummary: (errors: Record<string, string>, fields: readonly { name: string; label: string; target?: string }[]) => SafeHtml | null;
   fieldId: (name: string) => string;
   displayDate: (iso: string | null) => string;
 }
@@ -91,17 +91,50 @@ export function createCountViews({ render, join, attrs, page, errorSummary, fiel
     };
   }
 
-  /** Resumen de errores con un enlace a cada campo de cada línea (`lines.N.parte`). */
-  function summaryOf(errors: Record<string, string>, labelOf: (index: number) => string): SafeHtml | null {
+  /**
+   * Resumen de errores con un enlace a cada campo de cada línea (`lines.N.parte`). El error del artículo
+   * (`lines.N.item`) no tiene control propio: enlaza al control junto al que se muestra (REQ-F-055, R-4).
+   */
+  function summaryOf(errors: Record<string, string>, labelOf: (index: number) => string, itemTarget: 'reason' | 'quantity' = 'quantity'): SafeHtml | null {
     return errorSummary(
       errors,
       Object.keys(errors).flatMap((key) => {
         if (key === 'categoryId') return [{ name: key, label: 'Categoría' }];
         if (key === 'lines') return [{ name: key, label: 'Líneas' }];
         const match = /^lines\.(\d+)\.(\w+)$/.exec(key);
-        return match ? [{ name: key, label: `${labelOf(Number(match[1]))}, ${PART_LABELS[match[2] ?? ''] ?? match[2]}` }] : [];
+        if (!match) return [];
+        const label = `${labelOf(Number(match[1]))}, ${PART_LABELS[match[2] ?? ''] ?? match[2]}`;
+        return [match[2] === 'item' ? { name: key, label, target: `lines.${match[1]}.${itemTarget}` } : { name: key, label }];
       }),
     );
+  }
+
+  /** Mensajes de un control: primero el del artículo de su línea (si lo hay) y después el suyo. */
+  const lineError = (errors: Record<string, string>, slot: number, part: string): string | undefined => [errors[`lines.${slot}.item`], errors[`lines.${slot}.${part}`]].filter(Boolean).join(' ') || undefined;
+
+  /**
+   * DT-5 (REQ-F-055): al volver a pintar la captura, la hoja puede haber perdido artículos (p. ej. uno que se
+   * inactivó). Lo escrito y los errores se emparejan por artículo, no por posición; el error de un artículo
+   * que ya no está en la hoja va al resumen como texto, sin enlace.
+   */
+  function captureByItem(entries: InventoryCountSheetResponse['entries'], values: CaptureRowValues[] | undefined, errors: Record<string, string>) {
+    const sent = new Map((values ?? []).map((row) => [row.itemId, row]));
+    const sentOf = (itemId: number): CaptureRowValues | undefined => sent.get(String(itemId));
+    if (!values) return { sentOf, errors };
+    const slotOf = new Map(entries.map((entry, slot) => [String(entry.item.id), slot]));
+    const shown: Record<string, string> = {};
+    let gone = 0;
+    for (const [key, message] of Object.entries(errors)) {
+      const match = /^lines\.(\d+)\.(\w+)$/.exec(key);
+      if (!match) {
+        shown[key] = message;
+        continue;
+      }
+      const slot = slotOf.get(values[Number(match[1])]?.itemId ?? '');
+      if (slot === undefined) shown[`gone.${(gone += 1)}`] = `Un artículo que ya no está en esta página: ${message}`;
+      else shown[`lines.${slot}.${match[2]}`] = message;
+    }
+    return { sentOf, errors: shown };
   }
 
   /** Datos del conteo (cabecera de las pantallas). */
@@ -225,17 +258,18 @@ export function createCountViews({ render, join, attrs, page, errorSummary, fiel
     },
 
     /** Captura de una página (50 artículos): existencia de ahora, cantidad contada y unidad. */
-    inventoryCountCapture({ context, data, values, errors = {}, notices = [] }: { context: PageContext; data: InventoryCountSheetResponse; values?: CaptureRowValues[]; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+    inventoryCountCapture({ context, data, values, errors: sentErrors = {}, notices = [] }: { context: PageContext; data: InventoryCountSheetResponse; values?: CaptureRowValues[]; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
       const { count, entries } = data;
+      const { sentOf, errors } = captureByItem(entries, values, sentErrors);
       const pages = Math.max(1, Math.ceil(data.page.total / data.page.size));
       const title = `Capturar el conteo #${count.id}`;
       const lines = entries.map((entry, slot) => {
         const unit = entry.item.baseUnit;
-        const sent = values?.[slot];
+        const sent = sentOf(entry.item.id);
         const quantity = sent ? sent.quantity : entry.line ? trimDecimal(entry.line.enteredQuantity) : '';
         const chosenUnit = sent ? sent.unit : (entry.line?.enteredUnit ?? unit ?? '');
         const units = [...new Set([...(unit ? [unit] : []), ...entry.item.units.map((packaging) => packaging.name)])];
-        const quantityField = describe(`lines.${slot}.quantity`, null, errors[`lines.${slot}.quantity`] ?? errors[`lines.${slot}.item`]);
+        const quantityField = describe(`lines.${slot}.quantity`, null, lineError(errors, slot, 'quantity'));
         const unitField = describe(`lines.${slot}.unit`, null, errors[`lines.${slot}.unit`]);
         return render('partials/kardex-line', {
           id: fieldId(`lines.${slot}`),
@@ -284,7 +318,7 @@ export function createCountViews({ render, join, attrs, page, errorSummary, fiel
       const lines = differences.map((line, slot) => {
         const unit = line.item.baseUnit;
         const sent = values?.get(line.item.id);
-        const reasonField = describe(`lines.${slot}.reason`, null, errors[`lines.${slot}.reason`] ?? errors[`lines.${slot}.item`]);
+        const reasonField = describe(`lines.${slot}.reason`, null, lineError(errors, slot, 'reason'));
         const noteField = describe(`lines.${slot}.note`, 'Obligatoria con el motivo «Otro». Máximo 400 caracteres.', errors[`lines.${slot}.note`]);
         return render('partials/kardex-line', {
           id: fieldId(`lines.${slot}`),
@@ -304,7 +338,7 @@ export function createCountViews({ render, join, attrs, page, errorSummary, fiel
           ]),
         });
       });
-      const summary = summaryOf(errors, (index) => differences[index]?.item.name ?? `Línea ${index + 1}`);
+      const summary = summaryOf(errors, (index) => differences[index]?.item.name ?? `Línea ${index + 1}`, 'reason');
       return countPage(title, context, render('pages/inventory-count-form', {
         backHref: countPath(count.id),
         backLabel: `Volver al conteo #${count.id}`,

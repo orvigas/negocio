@@ -7,8 +7,11 @@ import { IDEMPOTENCY_HEADER, type AdminUser, type InventoryCount, type Inventory
  * las pantallas. Las reglas reales (existencia teórica, diferencias, documento Conteo) están en core y se prueban
  * en api/tests. Reglas mínimas para la interfaz: un solo conteo abierto (409 `COUNT_ALREADY_OPEN` con `countId`),
  * 422 por línea (cantidad con coma o vacía sin unidad, motivo vacío, «otro» sin nota), 409 `COUNT_CLOSED` y
- * captura de 50 en 50 sobre los artículos del doble. Cocina nunca llega aquí (403 en `api-double-inventory.ts`).
+ * captura de 50 en 50 sobre los artículos del doble y un artículo inactivo rechazado en `lines.N.item` al capturar o
+ * aplicar (REQ-F-055). Cocina nunca llega aquí (403 en `api-double-inventory.ts`).
  */
+
+const INACTIVE_ITEM = 'El artículo se inactivó: reactívalo para contarlo o cancela el conteo.';
 
 export interface CountDouble {
   counts: InventoryCount[];
@@ -117,6 +120,10 @@ export function handleCounts(ctx: Context, double: CountDouble, items: readonly 
         lines.delete(itemId);
         return;
       }
+      if (items.find((item) => item.id === itemId)?.active === false) {
+        errors[`lines.${index}.item`] = INACTIVE_ITEM;
+        return;
+      }
       if (!/^\d{1,10}(\.\d{1,3})?$/.test(quantity)) {
         errors[`lines.${index}.quantity`] = 'Escribe un número sin signo, con punto decimal (p. ej. 24 o 0.355).';
         return;
@@ -142,6 +149,7 @@ export function handleCounts(ctx: Context, double: CountDouble, items: readonly 
     differences.forEach((line, index) => {
       const given = sent.get(line.item.id);
       const reason = typeof given?.reason === 'string' ? given.reason : '';
+      if (!line.item.active) errors[`lines.${index}.item`] = INACTIVE_ITEM;
       if (!['consumo_no_registrado', 'merma_no_registrada', 'error_captura', 'otro'].includes(reason)) errors[`lines.${index}.reason`] = 'Elige el motivo de la diferencia.';
       else if (reason === 'otro' && (typeof given?.note !== 'string' || given.note.trim() === '')) errors[`lines.${index}.note`] = 'Con el motivo «otro», explícalo en la nota.';
     });

@@ -11,7 +11,7 @@ import { CountAlreadyOpenError, CountClosedError, CountNotFoundError, InventoryV
 import { normalizeAuthor, type InventoryAuthor } from './inventory-repository.ts';
 import type { InventoryStore, InventoryStoreReader, InventoryStoreTx } from './inventory-store.ts';
 import type { InventoryItem } from './item-schema.ts';
-import { COUNT_MAX_LINES } from './kardex-schema.ts';
+import { COUNT_INACTIVE_ITEM, COUNT_MAX_LINES } from './kardex-schema.ts';
 import type { CountApplyInput, CountApplyResult, KardexRepository } from './kardex-repository.ts';
 import { readId } from './text.ts';
 import { UNIT_CONVERSION_CODES, UnitConversionError, convertToBase } from './units.ts';
@@ -256,7 +256,7 @@ export function createCountRepository({ store, kardex, now = () => new Date() }:
           const item = byId.get(line.itemId);
           // DT-T4-3: solo artículos activos con existencias del alcance del conteo.
           if (!item || !countableItem(item, count.categoryId)) {
-            errors[`lines.${line.index}.item`] = item && !item.active ? 'El artículo está inactivo: no se cuenta.' : 'El artículo no entra en este conteo.';
+            errors[`lines.${line.index}.item`] = item && !item.active ? COUNT_INACTIVE_ITEM : 'El artículo no entra en este conteo.';
             continue;
           }
           let base: bigint;

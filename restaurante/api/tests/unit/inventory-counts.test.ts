@@ -73,8 +73,13 @@ describe('conteos físicos (REQ-F-052, RF-T4-4, RN-T4-4 y RN-T4-5)', () => {
     // DT-T4-3: un artículo de otra categoría o inactivo no se captura.
     expect(await fieldsOf(counts.capture(count.id, { lines: [{ itemId: res.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('lines.0.item');
     await inventory.deactivateItem(queso.id, { version: (await inventory.getItem(queso.id)).item.version }, ANA);
-    expect(await fieldsOf(counts.capture(count.id, { lines: [{ itemId: queso.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('lines.0.item');
+    // REQ-F-055 (R-4): el mensaje dice cómo seguir.
+    expect(await fieldsOf(counts.capture(count.id, { lines: [{ itemId: queso.id, quantity: '1', unit: 'kg' }] }, ANA))).toHaveProperty('lines.0.item', 'El artículo se inactivó: reactívalo para contarlo o cancela el conteo.');
     expect((await counts.sheet(count.id)).entries.map((entry) => entry.item.name)).toEqual(['Masa de maíz']);
+
+    // DT-T4-3 y REQ-F-055 (R-4): un artículo capturado que se inactivó antes de aplicar se rechaza en su línea, con la salida.
+    await inventory.deactivateItem(masa.id, { version: (await inventory.getItem(masa.id)).item.version }, ANA);
+    expect(await fieldsOf(counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'error_captura' }] }, ANA))).toEqual({ 'lines.0.item': 'El artículo se inactivó: reactívalo para contarlo o cancela el conteo.' });
   });
 
   it('CA-15: toda diferencia exige un motivo de la lista, señalado en su línea; «otro» exige nota; nada se escribe hasta que todo es válido', async () => {
@@ -88,6 +93,9 @@ describe('conteos físicos (REQ-F-052, RF-T4-4, RN-T4-4 y RN-T4-5)', () => {
     expect(await fieldsOf(counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'error_captura' }] }, ANA))).toEqual({ 'lines.1.reason': 'Elige el motivo de la diferencia.' });
     expect(await fieldsOf(counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'caducidad' }, { itemId: queso.id, reason: 'error_captura' }] }, ANA))).toHaveProperty('lines.0.reason');
     expect(await fieldsOf(counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'otro' }, { itemId: queso.id, reason: 'error_captura' }] }, ANA))).toEqual({ 'lines.0.note': 'Con el motivo «otro», explícalo en la nota.' });
+    // REQ-F-055 (R-5): `lines` que no es una lista da el error de tipo; más de 500 líneas, el del tope.
+    expect(await fieldsOf(counts.apply(count.id, { lines: 'x' }, ANA))).toEqual({ lines: 'Las líneas deben enviarse como una lista.' });
+    expect(await fieldsOf(counts.apply(count.id, { lines: Array.from({ length: 501 }, () => ({ itemId: masa.id })) }, ANA))).toEqual({ lines: 'Envía como máximo 500 líneas.' });
     expect([store.state.documents.length, (await counts.get(count.id)).count.status]).toEqual([documents, 'abierto']);
 
     const done = await counts.apply(count.id, { lines: [{ itemId: masa.id, reason: 'otro', note: 'Se cayó un costal' }, { itemId: queso.id, reason: 'error_captura' }] }, ANA);

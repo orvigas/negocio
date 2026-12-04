@@ -398,9 +398,10 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
       const actorId = readOptionalId(filter.actorId, 'actorId', 'Elige un usuario de la lista.', errors);
       const documentId = readOptionalId(filter.documentId, 'documentId', 'Escribe el número del documento (un entero positivo).', errors);
       const page = readPage(filter.page, errors);
-      fail(errors);
+      // R-3 (REQ-F-055): sin ids válidos que comprobar, los errores de formato se informan sin leer la base.
+      if (itemId === null && categoryId === null && actorId === null && documentId === null) fail(errors);
       return store.read(async (reader) => {
-        // CA-12: un id que no existe es un error en su campo, sin datos parciales.
+        // CA-12: un id que no existe es un error en su campo, sin datos parciales; junto con los de formato (R-3).
         const [item, category, authors, document] = await Promise.all([
           itemId === null ? null : reader.getItem(itemId),
           categoryId === null ? null : reader.getCategory(categoryId),
@@ -490,7 +491,7 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
       const supplierId = readOptionalId(filter.supplierId, 'supplierId', 'Elige un proveedor de la lista.', errors);
       const itemId = readOptionalId(filter.itemId, 'itemId', 'Elige un artículo de la lista.', errors);
       const page = readPage(filter.page, errors);
-      fail(errors);
+      if (supplierId === null && itemId === null) fail(errors);
       return store.read(async (reader) => {
         const [supplier, item] = await Promise.all([supplierId === null ? null : reader.getSupplier(supplierId), itemId === null ? null : reader.getItem(itemId)]);
         if (supplierId !== null && !supplier) errors.supplierId = 'El proveedor no existe.';
@@ -514,9 +515,11 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
     async priceHistory(itemId, filter = {}) {
       const errors: FieldErrors = {};
       const range = readDateRange(filter, today(), errors);
-      fail(errors);
       return store.read(async (reader) => {
         const item = await reader.getItem(itemId);
+        // R-3 (REQ-F-055): con errores de fecha, el artículo que falta va en su campo; solo, sigue siendo 404.
+        if ((!item || !holdsStock(item)) && Object.keys(errors).length > 0) errors.itemId = 'El artículo no existe o no lleva existencias.';
+        fail(errors);
         if (!item || !holdsStock(item)) throw new ItemNotFoundError();
         const [purchases, names] = await Promise.all([reader.itemPurchases(itemId), supplierNames(reader)]);
         // Orden cronológico: fecha del hecho y después orden de registro.
@@ -555,7 +558,7 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
       const reason = isBlank(filter.reason) ? null : filter.reason;
       if (reason !== null && !(WASTE_REASONS as readonly unknown[]).includes(reason)) errors.reason = 'Elige un motivo de la lista.';
       const actorId = readOptionalId(filter.actorId, 'actorId', 'Elige un usuario de la lista.', errors);
-      fail(errors);
+      if (itemId === null && categoryId === null && actorId === null) fail(errors);
       return store.read(async (reader) => {
         const [item, category, authors] = await Promise.all([
           itemId === null ? null : reader.getItem(itemId),
@@ -609,9 +612,10 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
       const errors: FieldErrors = {};
       const range = readDateRange(filter, today(), errors);
       const categoryId = readOptionalId(filter.categoryId, 'categoryId', 'Elige una categoría de la lista.', errors);
-      fail(errors);
+      if (categoryId === null) fail(errors);
       return store.read(async (reader) => {
-        if (categoryId !== null && !(await reader.getCategory(categoryId))) fail({ categoryId: 'La categoría no existe.' });
+        if (categoryId !== null && !(await reader.getCategory(categoryId))) errors.categoryId = 'La categoría no existe.';
+        fail(errors);
         const base = { from: range.from, to: range.to, reason: null, itemId: null, categoryId, actorId: null, keyInputOnly: true };
         const [production, waste, internalUse, adjustments, counts] = await Promise.all([
           signedSums(reader, { ...base, documentType: 'produccion' }, ['negative']),

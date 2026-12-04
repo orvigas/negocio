@@ -203,10 +203,12 @@ export function createViews(renderer: Renderer) {
    * título y añade párrafos cuando el rechazo tiene su propia explicación (ciclo o profundidad de una
    * receta; REQ-F-054, RF-1 d): así hay una sola alerta con el foco.
    */
-  function errorSummary(errors: Record<string, string>, fields: readonly { name: string; label: string }[], heading?: { title: string; paragraphs?: string[] }): SafeHtml | null {
+  function errorSummary(errors: Record<string, string>, fields: readonly { name: string; label: string; target?: string }[], heading?: { title: string; paragraphs?: string[] }): SafeHtml | null {
     const entries = Object.entries(errors);
     if (entries.length === 0) return null;
     const labelOf = new Map(fields.map((field) => [field.name, field.label]));
+    // `target`: el control junto al que se muestra el error, si no es el del propio campo (REQ-F-055, R-4).
+    const targetOf = new Map(fields.map((field) => [field.name, field.target ?? field.name]));
     return notice({
       tone: 'error',
       title: heading?.title ?? 'No se guardó nada: revisa los campos marcados.',
@@ -215,7 +217,7 @@ export function createViews(renderer: Renderer) {
         items: join(
           entries.map(([name, message]) => {
             const label = labelOf.get(name);
-            return label === undefined ? render('partials/error-summary-text', { message }) : render('partials/error-summary-item', { id: fieldId(name), label, message });
+            return label === undefined ? render('partials/error-summary-text', { message }) : render('partials/error-summary-item', { id: fieldId(targetOf.get(name) ?? name), label, message });
           }),
         ),
       }),

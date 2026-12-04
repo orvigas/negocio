@@ -27,6 +27,8 @@ export interface ReportDouble {
   queries: { path: string; query: Record<string, string> }[];
   /** La próxima petición de un reporte (no de las opciones) responde 503 `DATABASE_UNAVAILABLE`. */
   unavailableNext: boolean;
+  /** Las opciones de los filtros responden 503 (el reporte sí responde; REQ-F-055, R-2). */
+  optionsUnavailable: boolean;
 }
 
 const RANGE = { from: '2026-12-01', to: '2026-12-03' };
@@ -48,6 +50,7 @@ export const createReportDouble = (): ReportDouble => ({
   },
   queries: [],
   unavailableNext: false,
+  optionsUnavailable: false,
 });
 
 export const isReportPath = (path: string): boolean => path.startsWith('/reportes/');
@@ -62,6 +65,7 @@ export function handleReports(ctx: Context, double: ReportDouble, path: string):
   const query = Object.fromEntries(Object.entries(ctx.query).map(([key, value]) => [key, String(value)]));
   double.queries.push({ path, query });
   if (path === '/reportes/opciones') {
+    if (double.optionsUnavailable) return fail(ctx, 503, 'DATABASE_UNAVAILABLE', 'El servicio no está disponible.');
     ctx.body = double.options;
     return;
   }

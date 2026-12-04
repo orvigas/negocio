@@ -163,13 +163,28 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
   const dateInput = (name: string, label: string, value: string, error: string | undefined, today: string) => input(name, label, value, error, DATE_HELP, [['type', 'date'], ...(today ? ([['max', today]] as [string, string][]) : [])]);
   /** Valor de una celda de Mermas o Consumo: «Sin costo» si todas sus líneas carecen de costo, nunca $0.00 (RN-T5-5). */
   const costCell = (value: string | null) => (value === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(signedMoney(value), RIGHT));
+  /** «N líneas sin costo» junto a un importe (RN-T5-5); un valor sin ninguna línea con costo ya dice «Sin costo». */
+  const noCostNote = (amount: { value: string | null; noCostLines: number }): SafeHtml[] =>
+    amount.value !== null && amount.noCostLines > 0 ? [state(amount.noCostLines === 1 ? '1 línea sin costo' : `${amount.noCostLines} líneas sin costo`, 'no-cost')] : [];
+  /** Celda de un total de Consumo: importe (o «Sin costo») y, si hay, sus líneas sin costo (DEF-004). */
+  const totalCell = (amount: { value: string | null; noCostLines: number }) =>
+    amount.value === null ? costCell(null) : cellHtml(join([render('partials/report-text', { text: signedMoney(amount.value) }), ...noCostNote(amount)]), RIGHT);
+  /**
+   * Sin las listas de los filtros (la API de opciones no respondió), un filtro aplicado sigue seleccionado con
+   * una etiqueta genérica para no perderlo al reenviar el formulario (REQ-F-055, R-2). Solo ids con formato válido.
+   */
+  const chosen = (options: ReportOptionsResponse | null, current: string, label: string) => (options === null && /^[1-9]\d{0,9}$/.test(current) ? [option(current, label, current)] : []);
+  const optionsNotice = (options: ReportOptionsResponse | null) =>
+    options === null ? [notice({ tone: 'warning', title: 'No se pudieron cargar las listas de los filtros.', paragraphs: ['Los filtros aplicados se conservan. Para elegir otros, vuelve a cargar la página más tarde.'] })] : [];
   /** «Sin costo (falta 1)» o «Sin costo (faltan N)», como la lista de recetas. */
   const missingText = (count: number) => (count === 1 ? 'Sin costo (falta 1)' : `Sin costo (faltan ${count})`);
   const perUnit = (cost: string, unit: string | null) => `${unitCost(cost)}${unit ? ` por ${unit}` : ''}`;
   const categorySelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined) =>
-    select('categoria', 'Categoría', [option('', 'Todas', current), ...(options?.categories ?? []).map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, current))], error);
+    select('categoria', 'Categoría', [option('', 'Todas', current), ...chosen(options, current, 'Categoría elegida'), ...(options?.categories ?? []).map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, current))], error);
   const itemSelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined, all: string) =>
-    select('articulo', 'Artículo', [option('', all, current), ...(options?.items ?? []).map((item) => option(String(item.id), item.active ? item.name : `${item.name} (inactivo)`, current))], error);
+    select('articulo', 'Artículo', [option('', all, current), ...chosen(options, current, 'Artículo elegido'), ...(options?.items ?? []).map((item) => option(String(item.id), item.active ? item.name : `${item.name} (inactivo)`, current))], error);
+  const authorSelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined) =>
+    select('usuario', 'Usuario', [option('', 'Todos', current), ...chosen(options, current, 'Usuario elegido'), ...(options?.authors ?? []).map((author) => option(String(author.id), author.name, current))], error);
 
   /** Resumen y paginación (como las listas del inventario; OBS-12 c: una página fuera de rango ofrece la última). */
   function listing(info: { number: number; size: number; total: number }, nouns: [string, string], empty: string, rows: SafeHtml | null, hrefFor: (page: number) => string) {
@@ -198,7 +213,17 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
   const filterNotice = (errors: Record<string, string>) => (Object.keys(errors).length > 0 ? [notice({ tone: 'error', title: 'Revisa los filtros: no se muestran datos.', paragraphs: Object.values(errors) })] : []);
   const backActions = () => join([actionLink(REPORTS_PATH, 'Todos los reportes')]);
 
-  function listPage(context: PageContext, title: string, intro: string, action: string, filterLabel: string, filters: SafeHtml, errors: Record<string, string>, parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml }): SafeHtml {
+  function listPage(
+    context: PageContext,
+    title: string,
+    intro: string,
+    action: string,
+    filterLabel: string,
+    filters: SafeHtml,
+    errors: Record<string, string>,
+    parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml },
+    notices: SafeHtml[] = [],
+  ): SafeHtml {
     return reportPage(
       title,
       context,
@@ -206,7 +231,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         title,
         intro,
         actions: backActions(),
-        notices: join(filterNotice(errors)),
+        notices: join([...filterNotice(errors), ...notices]),
         action,
         filterLabel,
         filters,
@@ -252,7 +277,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         itemSelect(options, filter.articulo, errors.articulo, 'Todos'),
         categorySelect(options, filter.categoria, errors.categoria),
         select('tipo', 'Tipo de movimiento', [option('', 'Todos', filter.tipo), ...INVENTORY_MOVEMENT_TYPES.map((type) => option(type, MOVEMENT_LABELS[type] ?? type, filter.tipo))], errors.tipo),
-        select('usuario', 'Usuario', [option('', 'Todos', filter.usuario), ...(options?.authors ?? []).map((author) => option(String(author.id), author.name, filter.usuario))], errors.usuario),
+        authorSelect(options, filter.usuario, errors.usuario),
         input('documento', 'Número de documento', filter.documento, errors.documento, null, [['inputmode', 'numeric'], ['autocomplete', 'off'], ['maxlength', 10]]),
       ]);
       const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
@@ -305,6 +330,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         filters,
         errors,
         parts,
+        optionsNotice(options),
       );
     },
 
@@ -376,7 +402,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
       const filters = join([
         dateInput('desde', 'Desde (fecha del hecho)', filter.desde || data?.range.from || '', errors.desde, today),
         dateInput('hasta', 'Hasta (fecha del hecho)', filter.hasta || data?.range.to || '', errors.hasta, today),
-        select('proveedor', 'Proveedor', [option('', 'Todos', filter.proveedor), ...(options?.suppliers ?? []).map((supplier) => option(String(supplier.id), supplier.active ? supplier.name : `${supplier.name} (inactivo)`, filter.proveedor))], errors.proveedor),
+        select('proveedor', 'Proveedor', [option('', 'Todos', filter.proveedor), ...chosen(options, filter.proveedor, 'Proveedor elegido'), ...(options?.suppliers ?? []).map((supplier) => option(String(supplier.id), supplier.active ? supplier.name : `${supplier.name} (inactivo)`, filter.proveedor))], errors.proveedor),
         itemSelect(options, filter.articulo, errors.articulo, 'Todos'),
       ]);
       const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
@@ -411,6 +437,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         filters,
         errors,
         parts,
+        optionsNotice(options),
       );
     },
 
@@ -459,6 +486,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         filters,
         errors,
         parts,
+        optionsNotice(options),
       );
     },
 
@@ -471,7 +499,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         itemSelect(options, filter.articulo, errors.articulo, 'Todos'),
         categorySelect(options, filter.categoria, errors.categoria),
         select('motivo', 'Motivo', [option('', 'Todos', filter.motivo), ...INVENTORY_WASTE_REASONS.map((reason) => option(reason, OUTFLOW_REASON_LABELS[reason] ?? reason, filter.motivo))], errors.motivo),
-        select('usuario', 'Usuario', [option('', 'Todos', filter.usuario), ...(options?.authors ?? []).map((author) => option(String(author.id), author.name, filter.usuario))], errors.usuario),
+        authorSelect(options, filter.usuario, errors.usuario),
       ]);
       const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
       if (data) {
@@ -526,6 +554,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         filters,
         errors,
         parts,
+        optionsNotice(options),
       );
     },
 
@@ -544,11 +573,10 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
             join([
               render('partials/report-text', { text: `${signed && !value.quantity.startsWith('-') && !/^0+\.0+$/.test(value.quantity) ? '+' : ''}${quantityWithUnit(value.quantity, unit)}` }),
               value.value === null ? state('Sin costo', 'no-cost') : render('partials/report-text', { text: signedMoney(value.value) }),
-              ...(value.value !== null && value.noCostLines > 0 ? [state(value.noCostLines === 1 ? '1 línea sin costo' : `${value.noCostLines} líneas sin costo`, 'no-cost')] : []),
+              ...noCostNote(value),
             ]),
             RIGHT,
           );
-        const money_ = (value: ReportAmount) => costCell(value.value);
         parts.summary = data.rows.length === 1 ? '1 insumo clave.' : `${data.rows.length} insumos clave.`;
         parts.results =
           data.rows.length > 0
@@ -567,7 +595,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
                     amount(row.differences, row.item.baseUnit, true),
                   ]),
                 ),
-                [headText('Total (valor)'), money_(data.totals.production), money_(data.totals.waste), money_(data.totals.internalUse), cell('—', RIGHT), money_(data.totals.total), money_(data.totals.differences)],
+                [headText('Total (valor)'), totalCell(data.totals.production), totalCell(data.totals.waste), totalCell(data.totals.internalUse), cell('—', RIGHT), totalCell(data.totals.total), totalCell(data.totals.differences)],
               )
             : render('partials/empty', { text: 'No hay insumos clave. Márcalos en la ficha del artículo («Insumo clave»).' });
         parts.extra = render('partials/inventory-paragraph', {
@@ -583,6 +611,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         filters,
         errors,
         parts,
+        optionsNotice(options),
       );
     },
 

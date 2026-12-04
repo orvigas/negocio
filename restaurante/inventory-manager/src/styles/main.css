@@ -57,4 +57,13 @@
     outline: 2px solid var(--color-maiz);
     outline-offset: 2px;
   }
+
+  /* Botón nativo del calendario de un campo de fecha (REQ-F-055, R-6): con el foco en él, el input no
+     cumple :focus ni :focus-visible, pero sí :focus-within; Chrome no admite :focus sobre el pseudoelemento.
+     Mismo indicador que el resto de los controles. */
+  input[type="date"]:focus-within:not(:focus)::-webkit-calendar-picker-indicator {
+    outline: 2px solid var(--color-maiz);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
 }

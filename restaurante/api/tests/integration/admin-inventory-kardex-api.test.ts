@@ -556,8 +556,9 @@ describe('reportes del inventario (REQ-F-053, PR 1)', () => {
     expect([waste.rows, waste.total]).toEqual([[], { value: '0.00', noCostLines: 0 }]);
     const consumption = consumptionReportResponseSchema.parse(await (await call(h.url, `${I}/reportes/consumo?desde=${TODAY}&hasta=${TODAY}`, ana)).json());
     expect([consumption.rows, consumption.totals.total]).toEqual([[], { quantity: '0.000', value: '0.00', noCostLines: 0 }]);
+    // REQ-F-055 (R-3): los errores de formato y la categoría que no existe, en la misma respuesta.
     const badWaste = await call(h.url, `${I}/reportes/mermas?motivo=robo&usuario=abc&categoria=999`, ana);
-    expect([badWaste.status, Object.keys(validationErrorSchema.parse(await badWaste.json()).error.fields ?? {}).sort()]).toEqual([422, ['motivo', 'usuario']]);
+    expect([badWaste.status, Object.keys(validationErrorSchema.parse(await badWaste.json()).error.fields ?? {}).sort()]).toEqual([422, ['categoria', 'motivo', 'usuario']]);
     const sheets = costSheetListResponseSchema.parse(await (await call(h.url, `${I}/reportes/escandallos?fecha=${TODAY}`, ana)).json());
     expect([sheets.date, sheets.type, sheets.entries]).toEqual([null, 'compuesto', []]);
     const badSheets = await call(h.url, `${I}/reportes/escandallos?tipo=insumo&fecha=2099-01-01`, ana);

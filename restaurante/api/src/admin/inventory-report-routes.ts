@@ -1,6 +1,8 @@
 import {
   INVENTORY_ERROR_CODES,
   consumptionReportResponseSchema,
+  costSheetDetailResponseSchema,
+  costSheetListResponseSchema,
   kardexReportResponseSchema,
   priceHistoryResponseSchema,
   purchaseReportResponseSchema,
@@ -19,6 +21,8 @@ import {
   movementTypeLabel,
   type InventoryItem,
   type KardexDocument,
+  type RecipeCost,
+  type RecipeVersion,
   type ReportAmount,
   type ReportRepository,
   type ValuationGroup,
@@ -42,6 +46,8 @@ import { createResponder, validationFailed } from './responses.ts';
  *   GET /precios/:id?desde=&hasta=                                       -> evolución del precio de compra del artículo
  *   GET /mermas?desde=&hasta=&articulo=&categoria=&motivo=&usuario=      -> mermas por motivo y artículo (fecha del hecho)
  *   GET /consumo?desde=&hasta=&categoria=                                -> consumo de los insumos clave por tipo (fecha del hecho)
+ *   GET /escandallos?fecha=&tipo=&pagina=                                -> escandallos de hoy o al cierre de un día pasado
+ *   GET /escandallos/:id?fecha=                                          -> escandallo de un artículo, por ingrediente
  *
  * Orden: sesión (401) -> permiso (403) -> id (404) -> filtros (422) -> datos (503 si la base no responde).
  * Los logs no llevan filtros, nombres, cantidades ni costos.
@@ -55,6 +61,8 @@ export interface InventoryReportRoutes {
   prices: Handler;
   waste: Handler;
   consumption: Handler;
+  costSheets: Handler;
+  costSheet: Handler;
 }
 
 /** Claves de core -> parámetros de la query (los `fields` de un 422 usan los nombres de la query). */
@@ -80,6 +88,15 @@ const money = (value: bigint): string => formatDecimal(value, AMOUNT_SCALE);
 const reportItem = (item: InventoryItem) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active });
 /** Valor de una celda: null si todas sus líneas son sin costo («Sin costo», nunca 0; RN-T5-5). */
 const costMoney = (amount: { value: bigint; noCostLines: number; lines: number }): string | null => (amount.lines > 0 && amount.noCostLines === amount.lines ? null : money(amount.value));
+const versionDto = (version: RecipeVersion) => ({ id: version.id, number: version.number, validFrom: version.validFrom.toISOString() });
+const costDto = (version: RecipeVersion, recipe: RecipeCost) => ({
+  yieldQuantity: quantity(version.yieldQuantity),
+  total: cost(recipe.total),
+  unitCost: cost(recipe.unitCost),
+  missing: recipe.missing.map((entry) => ({ itemId: entry.itemId, name: entry.name, path: entry.path })),
+});
+/** Un ingrediente que ya no existe (los artículos no se borran): se muestra con un nombre genérico. */
+const UNKNOWN_INGREDIENT = { name: '(artículo desconocido)', kind: 'simple', type: 'insumo', baseUnit: null, active: false } as const;
 const amountDto = (amount: ReportAmount) => ({ quantity: quantity(amount.quantity), value: costMoney(amount), noCostLines: amount.noCostLines });
 const groupDto = (group: ValuationGroup) => ({ ...group, positiveValue: money(group.positiveValue), negativeValue: money(group.negativeValue) });
 
@@ -270,6 +287,47 @@ export function createInventoryReportRoutes({ access, reports, timeZone, logger 
             differences: amountDto(report.totals.differences),
             total: amountDto(report.totals.total),
           },
+        });
+      });
+    },
+
+    async costSheets(ctx) {
+      await run(ctx, async () => {
+        const report = await reports.costSheets({ date: queryValue(ctx.query.fecha), type: queryValue(ctx.query.tipo), page: queryValue(ctx.query.pagina) });
+        send(ctx, costSheetListResponseSchema, {
+          date: report.date,
+          type: report.type,
+          entries: report.entries.map((entry) => ({ item: reportItem(entry.item), version: versionDto(entry.version), ...costDto(entry.version, entry.cost) })),
+          page: report.page,
+        });
+      });
+    },
+
+    async costSheet(ctx) {
+      await run(ctx, async () => {
+        const id = routeId(ctx, itemNotFound);
+        const report = await reports.costSheet(id, { date: queryValue(ctx.query.fecha) });
+        const ingredients = new Map(report.ingredients.map((item) => [item.id, item]));
+        send(ctx, costSheetDetailResponseSchema, {
+          date: report.date,
+          item: reportItem(report.item),
+          current:
+            report.current === null
+              ? null
+              : {
+                  version: versionDto(report.current.version),
+                  ...costDto(report.current.version, report.current.cost),
+                  lines: report.current.cost.lines.map((line) => {
+                    const ingredient = ingredients.get(line.ingredientId);
+                    return {
+                      ingredient: ingredient ? reportItem(ingredient) : { id: line.ingredientId, ...UNKNOWN_INGREDIENT },
+                      grossQuantity: quantity(line.grossBaseQuantity),
+                      unitCost: cost(line.unitCost),
+                      source: line.source,
+                      cost: cost(line.cost),
+                    };
+                  }),
+                },
         });
       });
     },

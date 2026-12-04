@@ -3,7 +3,7 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { trimDecimal } from './inventory.ts';
-import { shiftDay } from './inventory-documents.ts';
+import { occurredOnHelp, shiftDay } from './inventory-documents.ts';
 import { DOCUMENTS_PATH, PRODUCTION_PATH, quantityWithUnit, unitCost } from './inventory-kardex.ts';
 import { money, recipeVersionPath } from './inventory-recipes.ts';
 
@@ -121,7 +121,7 @@ export function createProductionViews({ render, join, attrs, page, notice, error
         }),
         input('batches', FIELD_LABELS.batches ?? 'Tandas', values.batches, errors.batches, 'Cuántas veces se hizo la receta (mayor que 0, hasta 3 decimales; p. ej. 2 o 0.5).', [['inputmode', 'decimal'], ['autocomplete', 'off'], ['maxlength', 20], ['required', true]]),
         input('actualQuantity', FIELD_LABELS.actualQuantity ?? 'Cantidad real obtenida', values.actualQuantity, errors.actualQuantity, 'Lo que realmente salió, en la unidad base del Intermedio (mayor que 0, hasta 3 decimales).', [['inputmode', 'decimal'], ['autocomplete', 'off'], ['maxlength', 20], ['required', true]]),
-        input('occurredOn', FIELD_LABELS.occurredOn ?? 'Fecha del hecho', values.occurredOn, errors.occurredOn, today ? `Hoy o hasta 31 días atrás (desde el ${shiftDay(today, -31)}); nunca una fecha futura.` : 'Hoy o hasta 31 días atrás; nunca una fecha futura.', [
+        input('occurredOn', FIELD_LABELS.occurredOn ?? 'Fecha del hecho', values.occurredOn, errors.occurredOn, occurredOnHelp(today), [
           ['type', 'date'],
           ['required', true],
           ...(today ? ([['max', today], ['min', shiftDay(today, -31)]] as [string, string][]) : []),

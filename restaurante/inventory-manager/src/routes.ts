@@ -177,6 +177,8 @@ export function createRouter({
   router.get('/inventario/reportes/precios', reports.prices);
   router.get('/inventario/reportes/mermas', reports.waste);
   router.get('/inventario/reportes/consumo', reports.consumption);
+  router.get('/inventario/reportes/escandallos', reports.costSheets);
+  router.get('/inventario/reportes/escandallos/:id', reports.costSheet);
   // REQ-F-051 (PR 3b): formularios con líneas (y la merma y el consumo interno de REQ-F-052); antes que /documentos/:id.
   router.get('/inventario/documentos/nuevo/:tipo', documents.newDocument);
   router.post('/inventario/documentos/nuevo/:tipo', documents.createDocument);

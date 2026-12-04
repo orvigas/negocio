@@ -53,6 +53,8 @@ describe('compra (RF-3) con bloques de filas (PV-T3-4)', () => {
     expect(page.querySelector('#f-occurredOn')?.getAttribute('type')).toBe('date');
     expect(page.querySelector('#f-occurredOn')?.getAttribute('max')).toBe(TODAY);
     expect(page.querySelector('#f-occurredOn')?.getAttribute('min')).toBe('2026-10-26');
+    // OBS-32 (REQ-F-053, CA-16): la ayuda dice el formato del control y el mínimo en ese formato, nunca AAAA-MM-DD.
+    expect(page.querySelector('#f-occurredOn-help')?.textContent).toBe('Formato dd/mm/aaaa. Hoy o hasta 31 días atrás (desde el 26/10/2026); nunca una fecha futura.');
     expect([...page.querySelectorAll('#f-supplierId option')].map((option) => option.textContent)).toEqual(['Sin proveedor', 'Molino ficticio']);
     expect(text(html)).toContain('Con IVA');
 

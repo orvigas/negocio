@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ADMIN_API_PREFIX } from './admin.ts';
 import { INVENTORY_ITEM_KINDS, INVENTORY_ITEM_TYPES, INVENTORY_UNITS, costText } from './inventory.ts';
 import { kardexDocumentSchema, kardexMovementSchema } from './inventory-kardex.ts';
+import { INVENTORY_COST_SOURCES, missingCostSchema } from './inventory-recipes.ts';
 
 /**
  * Contrato de los reportes del inventario (REQ-F-053, T5) en `/api/v1/admin/inventario/reportes`: solo
@@ -13,7 +14,8 @@ import { kardexDocumentSchema, kardexMovementSchema } from './inventory-kardex.t
  *   `usuario`, `documento`, `proveedor`, `motivo`, `fecha` y `pagina`. Un filtro inválido o un id que no existe es un
  *   422 `VALIDATION_FAILED` con `fields` por parámetro (sin datos parciales). Los parámetros desconocidos se
  *   ignoran.
- * - Kardex filtrable y valorización usan la fecha de registro; compras, precios, mermas y consumo, la fecha del hecho.
+ * - Kardex filtrable y valorización usan la fecha de registro; compras, precios, mermas y consumo, la fecha del hecho;
+ *   los escandallos, hoy o el cierre de un día pasado.
  * - Cantidades con 3 decimales, costos con 4 y valores e importes con 2 (ya redondeados una vez: los
  *   subtotales y totales son la suma de las filas, DT-T3-8). Un costo que falta es `null`, nunca 0.
  */
@@ -28,6 +30,8 @@ export const inventoryReportPaths = Object.freeze({
   prices: (itemId: number) => `${REPORTS_PREFIX}/precios/${itemId}`,
   waste: `${REPORTS_PREFIX}/mermas`,
   consumption: `${REPORTS_PREFIX}/consumo`,
+  costSheets: `${REPORTS_PREFIX}/escandallos`,
+  costSheet: (itemId: number) => `${REPORTS_PREFIX}/escandallos/${itemId}`,
 });
 
 const id = z.number().int().positive();
@@ -133,6 +137,36 @@ export const consumptionReportResponseSchema = z.object({
   totals: z.object({ production: amountSchema, waste: amountSchema, internalUse: amountSchema, differences: amountSchema, total: amountSchema }),
 });
 export type ConsumptionReportResponse = z.infer<typeof consumptionReportResponseSchema>;
+
+/** Tipos que lista el escandallo (RF-T5-8). */
+export const COST_SHEET_TYPES = Object.freeze(['compuesto', 'intermedio'] as const);
+const costSheetVersion = z.object({ id, number: id, validFrom: z.string() });
+const unsignedQuantity = z.string().regex(/^\d+\.\d{3}$/);
+/** Costo de una receta (RN-T5-6): total y por unidad base con 4 decimales, o null con los ingredientes que lo impiden. */
+const costSheetCost = { yieldQuantity: unsignedQuantity, total: costText.nullable(), unitCost: costText.nullable(), missing: z.array(missingCostSchema) };
+
+/** Escandallos (RF-T5-8): `date` null es hoy (el costo de la pantalla de la receta, CA-10). */
+export const costSheetListResponseSchema = z.object({
+  date: businessDay.nullable(),
+  type: z.enum(COST_SHEET_TYPES),
+  entries: z.array(z.object({ item: reportItemSchema, version: costSheetVersion, ...costSheetCost })),
+  page,
+});
+export type CostSheetListResponse = z.infer<typeof costSheetListResponseSchema>;
+
+/** Escandallo de un artículo por ingrediente. `current` null: no tenía receta vigente en esa fecha. */
+export const costSheetDetailResponseSchema = z.object({
+  date: businessDay.nullable(),
+  item: reportItemSchema,
+  current: z
+    .object({
+      version: costSheetVersion,
+      ...costSheetCost,
+      lines: z.array(z.object({ ingredient: reportItemSchema, grossQuantity: unsignedQuantity, unitCost: costText.nullable(), source: z.enum(INVENTORY_COST_SOURCES), cost: costText.nullable() })),
+    })
+    .nullable(),
+});
+export type CostSheetDetailResponse = z.infer<typeof costSheetDetailResponseSchema>;
 
 /** Query de las mermas. */
 export interface WasteReportFilter {

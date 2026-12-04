@@ -70,11 +70,11 @@ export function businessDayStart(date: string, timeZone: string): Date {
 
 /** Valida la fecha del hecho contra `today` (`AAAA-MM-DD` del negocio). Devuelve la fecha o el mensaje. */
 export function readOccurredOn(raw: unknown, today: string): { value: string } | { error: string } {
-  if (typeof raw !== 'string' || raw.trim() === '') return { error: 'Escribe la fecha (AAAA-MM-DD).' };
+  if (typeof raw !== 'string' || raw.trim() === '') return { error: 'Escribe la fecha.' };
   const value = raw.trim();
   const day = dayNumber(value);
   const todayNumber = dayNumber(today);
-  if (day === null || todayNumber === null) return { error: 'Escribe una fecha válida (AAAA-MM-DD).' };
+  if (day === null || todayNumber === null) return { error: 'Escribe una fecha válida.' };
   if (day > todayNumber) return { error: 'La fecha no puede ser futura.' };
   if (todayNumber - day > OCCURRED_ON_WINDOW_DAYS) return { error: `La fecha puede ser de hasta ${OCCURRED_ON_WINDOW_DAYS} días atrás.` };
   return { value };

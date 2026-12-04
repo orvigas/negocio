@@ -375,3 +375,71 @@ describe('consumo de insumos clave (REQ-F-053, RF-T5-6)', () => {
     expect(view(december.rows.find((row) => row.item.id === salsa.id)?.production ?? { quantity: 1n, value: 1n })).toEqual(['0.000', '0.00']);
   });
 });
+
+describe('escandallos (REQ-F-053, RF-T5-8 y RN-T5-6)', () => {
+  /** Taco (Compuesto): 0.1 kg de masa a CPP y 0.05 kg de gas (no inventariable, referencia), rinde 1 pza. */
+  async function costSetup() {
+    const { at, clock, store, inventory, reports, abarrotes } = await setup();
+    const recipes = createRecipeRepository({ store, now: () => clock.now });
+    const kardex = createKardexRepository({ store, timeZone: TZ, now: () => clock.now });
+    at('2026-11-02');
+    const harina = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Harina', baseUnit: 'kg' }, ANA);
+    const gas = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Gas', baseUnit: 'kg', inventoriable: false, referenceCost: '10' }, ANA);
+    const salsa = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Salsa', baseUnit: 'kg' }, ANA);
+    const taco = await inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Taco', baseUnit: 'pza' }, ANA);
+    const quesadilla = await inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Quesadilla', baseUnit: 'pza' }, ANA);
+    await kardex.createPurchase({ occurredOn: '2026-11-02', lines: [{ itemId: harina.id, quantity: '10', unit: 'kg', amount: '200.00' }] }, ANA); // CPP 20
+    at('2026-11-03');
+    const line = (ingredientId: number, quantity: string) => ({ ingredientId, quantity, unit: 'kg', wastePercent: '0' });
+    const v1 = await recipes.saveVersion(taco.id, { baseVersionId: null, yieldQuantity: '1', lines: [line(harina.id, '0.1'), line(gas.id, '0.05')] }, ANA);
+    await recipes.saveVersion(quesadilla.id, { baseVersionId: null, yieldQuantity: '1', lines: [line(salsa.id, '0.2')] }, ANA);
+    // Después del 10/11: el CPP sube a 30, el gas pasa a 20 y el Taco lleva 0.2 kg; la Torta nace el 20/11.
+    at('2026-11-20');
+    await kardex.createPurchase({ occurredOn: '2026-11-20', lines: [{ itemId: harina.id, quantity: '10', unit: 'kg', amount: '400.00' }] }, ANA);
+    await inventory.updateItem(gas.id, { version: gas.version, name: gas.name, categoryId: abarrotes.id, baseUnit: 'kg', referenceCost: '20' }, LUIS);
+    const v2 = await recipes.saveVersion(taco.id, { baseVersionId: v1.version.id, yieldQuantity: '1', lines: [line(harina.id, '0.2'), line(gas.id, '0.05')] }, ANA);
+    const torta = await inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Torta', baseUnit: 'pza' }, ANA);
+    await recipes.saveVersion(torta.id, { baseVersionId: null, yieldQuantity: '1', lines: [line(harina.id, '0.3')] }, ANA);
+    at('2026-12-03');
+    return { reports, recipes, harina, gas, salsa, taco, quesadilla, torta, v1, v2 };
+  }
+
+  it('CA-10: el escandallo de hoy coincide con la pantalla de la receta, con 4 decimales', async () => {
+    const { reports, recipes, taco, torta, v2 } = await costSetup();
+    const today = await reports.costSheets();
+    expect(today.date).toBeNull();
+    expect(today.entries.map((entry) => entry.item.name)).toEqual(['Quesadilla', 'Taco', 'Torta']);
+    for (const entry of today.entries) {
+      const screen = (await recipes.getRecipe(entry.item.id)).current?.cost;
+      expect([c4(entry.cost.total), c4(entry.cost.unitCost)], entry.item.name).toEqual([c4(screen?.total ?? null), c4(screen?.unitCost ?? null)]);
+    }
+    const detail = await reports.costSheet(taco.id);
+    expect([detail.current?.version.id, c4(detail.current?.cost.unitCost ?? null)]).toEqual([v2.version.id, '7.0000']); // 0.2 × 30 + 0.05 × 20
+    expect((await reports.costSheets({ date: '2026-12-03' })).date).toBeNull();
+    expect((await reports.costSheet(torta.id)).current?.cost.unitCost).toBe(90000n);
+  });
+
+  it('CA-11: a una fecha usa la versión, el CPP y el costo de referencia de entonces; sin costo, los ingredientes que lo impiden; sin receta, no aparece', async () => {
+    const { reports, harina, gas, salsa, taco, quesadilla, torta, v1 } = await costSetup();
+    const past = await reports.costSheets({ date: '2026-11-10' });
+    expect(past.date).toBe('2026-11-10');
+    expect(past.entries.map((entry) => [entry.item.name, entry.version.number, c4(entry.cost.total), c4(entry.cost.unitCost), entry.cost.missing.map((missing) => missing.name)])).toEqual([
+      ['Quesadilla', 1, null, null, ['Salsa']],
+      ['Taco', 1, '2.5000', '2.5000', []],
+    ]);
+    const detail = await reports.costSheet(taco.id, { date: '2026-11-10' });
+    expect(detail.current?.version.id).toBe(v1.version.id);
+    expect(detail.current?.cost.lines.map((line) => [line.ingredientId, q3(line.grossBaseQuantity), c4(line.unitCost), line.source, c4(line.cost)])).toEqual([
+      [harina.id, '0.100', '20.0000', 'cpp', '2.0000'],
+      [gas.id, '0.050', '10.0000', 'referencia', '0.5000'],
+    ]);
+    expect(detail.ingredients.map((item) => item.name).sort()).toEqual(['Gas', 'Harina']);
+    expect((await reports.costSheet(torta.id, { date: '2026-11-10' })).current).toBeNull();
+    expect((await reports.costSheet(quesadilla.id, { date: '2026-11-10' })).current?.cost.missing.map((missing) => missing.itemId)).toEqual([salsa.id]);
+    // Antes de la primera receta no hay escandallos.
+    expect((await reports.costSheets({ date: '2026-11-02' })).entries).toEqual([]);
+    expect((await reports.costSheets({ date: '2026-11-10', type: 'intermedio' })).entries).toEqual([]);
+    expect(await fieldsOf(reports.costSheets({ date: '2099-01-01', type: 'insumo', page: '0' }))).toEqual({ date: 'La fecha no puede ser futura.', type: 'Elige un tipo de la lista.', page: expect.any(String) as unknown });
+    await expect(reports.costSheet(harina.id)).rejects.toBeInstanceOf(ItemNotFoundError);
+  });
+});

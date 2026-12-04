@@ -104,6 +104,8 @@ import {
 } from './inventory-recipes.ts';
 import {
   consumptionReportResponseSchema,
+  costSheetDetailResponseSchema,
+  costSheetListResponseSchema,
   inventoryReportPaths,
   kardexReportResponseSchema,
   priceHistoryResponseSchema,
@@ -112,6 +114,8 @@ import {
   valuationReportResponseSchema,
   wasteReportResponseSchema,
   type ConsumptionReportResponse,
+  type CostSheetDetailResponse,
+  type CostSheetListResponse,
   type KardexReportFilter,
   type KardexReportResponse,
   type PriceHistoryResponse,
@@ -378,6 +382,8 @@ export interface AdminApiClient {
   priceHistory(auth: AdminCredentials, itemId: number, filter?: { from?: string; to?: string }): Promise<AdminApiResult<PriceHistoryResponse>>;
   wasteReport(auth: AdminCredentials, filter?: WasteReportFilter): Promise<AdminApiResult<WasteReportResponse>>;
   consumptionReport(auth: AdminCredentials, filter?: { from?: string; to?: string; categoryId?: string }): Promise<AdminApiResult<ConsumptionReportResponse>>;
+  costSheets(auth: AdminCredentials, filter?: { date?: string; type?: string; page?: string }): Promise<AdminApiResult<CostSheetListResponse>>;
+  costSheet(auth: AdminCredentials, itemId: number, filter?: { date?: string }): Promise<AdminApiResult<CostSheetDetailResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -598,5 +604,8 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
       request('GET', `${inventoryReportPaths.waste}${spanishQuery([['desde', from], ['hasta', to], ['articulo', itemId], ['categoria', categoryId], ['motivo', reason], ['usuario', actorId]])}`, { auth, schema: wasteReportResponseSchema }),
     consumptionReport: (auth, { from, to, categoryId } = {}) =>
       request('GET', `${inventoryReportPaths.consumption}${spanishQuery([['desde', from], ['hasta', to], ['categoria', categoryId]])}`, { auth, schema: consumptionReportResponseSchema }),
+    costSheets: (auth, { date, type, page } = {}) =>
+      request('GET', `${inventoryReportPaths.costSheets}${spanishQuery([['fecha', date], ['tipo', type], ['pagina', page]])}`, { auth, schema: costSheetListResponseSchema }),
+    costSheet: (auth, itemId, { date } = {}) => request('GET', `${inventoryReportPaths.costSheet(itemId)}${spanishQuery([['fecha', date]])}`, { auth, schema: costSheetDetailResponseSchema }),
   });
 }

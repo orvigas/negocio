@@ -2,7 +2,7 @@
 
 ## Estado
 
-READY_FOR_MERGE (PR 2 de 3): commit `f792d12` y PR #219 (https://github.com/orvigas/negocio/pull/219) hacia `main`, pendiente de que el CI quede en verde y de que el usuario lo revise y lo mergee. DEF-004 (MINOR) queda como observación abierta, por decisión del usuario. El PR 1 (#218) está mergeado en `main` (`173a279`).
+READY_FOR_MERGE (PR 3 de 3, el último del ticket): commit `51969bb` y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, pendiente de que el CI quede en verde y de que el usuario lo revise y lo mergee. El PR 1 (#218, `173a279`) y el PR 2 (#219, `844d370`) están mergeados en `main`. Tras el merge del PR #220, el cierre (T5) mueve este ticket a `done/` y corrige en REQ-F-049 los enlaces a `in-progress/REQ-F-053`.
 
 ## Aprobación
 
@@ -876,6 +876,127 @@ Archivos de la corrección:
 - `inventory-manager/src/views/inventory-reports.ts`
 - las 4 pruebas citadas arriba
 
+### PR 3: escandallos y cierre
+
+#### Rama
+
+`feature/REQ-F-053-reportes-inventario-escandallos`, creada desde `main` (`844d370`). Sin commit ni PR.
+
+#### Cambios realizados
+
+- **Escandallos (RF-T5-8, RN-T5-6, DT-T5-10).**
+  - Dominio (`report-repository.ts`): `costSheets({ date, type, page })` y `costSheet(itemId, { date })`.
+  - Hoy (fecha vacía u hoy) usa `loadCostCatalog`, el mismo cálculo de la pantalla de la receta. Se exportó la función privada `loadCatalog` de `recipe-repository.ts` con ese nombre. CA-10 se cumple por construcción.
+  - Un día pasado construye un `CostCatalog` al cierre de ese día (hora del negocio) y lo pasa a la misma calculadora `createCostCalculator`, con el mismo orden de costeo y la misma explosión. El catálogo lleva:
+    - las versiones vigentes en ese instante;
+    - el CPP del último movimiento anterior;
+    - por artículo, el costo de referencia, el inventariable y el tipo de esa fecha: el `before` del primer cambio posterior del historial;
+    - nada de los artículos creados después;
+    - los nombres actuales.
+  - Lista: Compuestos y, con `tipo=intermedio`, Intermedios, con versión, costo total, rendimiento y costo por unidad base (4 decimales), 50 por página. Detalle: por ingrediente, con cantidad bruta, costo unitario, fuente e importe.
+  - «Sin costo» indica cuántos ingredientes lo impiden (lista) y cuáles (detalle).
+  - Un platillo sin receta en esa fecha no aparece en la lista, y su detalle lo dice.
+- **Store** (`inventory-store.ts`, en memoria y Prisma): `recipeVersionsAt(at)` (`valid_from < at` y `valid_to` nula o `>= at`) e `itemChangesSince(at)` (historial de artículos con `at >= at`, en orden). Sin índices nuevos: es una consulta de cientos de filas, como prevé DT-T5-10.
+- **API.**
+  - `GET /api/v1/admin/inventario/reportes/escandallos?fecha=&tipo=&pagina=` y `GET .../escandallos/:id?fecha=`, con permiso `manage`.
+  - Un filtro inválido da 422 en su parámetro.
+  - Un artículo que no es Compuesto ni Intermedio, o que no existe, da 404.
+  - Contratos: `costSheetListResponseSchema`, `costSheetDetailResponseSchema` y 2 métodos del cliente.
+- **Admin:** pantallas «Escandallos» (`/inventario/reportes/escandallos` y `/inventario/reportes/escandallos/:id`), con formulario GET, tablas con `caption` y `th`, y sin JavaScript. El índice «Reportes» las enlaza antes de «Por reordenar».
+- **OBS-32 (RF-T5-9, DT-T5-15).**
+  - La ayuda de la fecha del hecho de los documentos y del lote dice «Formato dd/mm/aaaa. Hoy o hasta 31 días atrás (desde el dd/mm/aaaa); nunca una fecha futura.».
+  - `dayText` y `DATE_HELP` quedan en un solo lugar (`views/inventory-kardex.ts`); antes había dos copias de `dayText`.
+  - `readOccurredOn` deja de citar `AAAA-MM-DD`: «Escribe la fecha.» y «Escribe una fecha válida.».
+  - Los reportes ya decían «Formato dd/mm/aaaa.».
+- **Cierre de E1 (RF-T5-10, CA-18).**
+  - `restaurante/docs/arquitectura.md`:
+    - árbol de `core/inventory` y módulo `report-*`;
+    - sección «Reportes del inventario (REQ-F-053, T5)»;
+    - T4, T5 y la hoja de ruta v7 en el paso 5.
+  - REQ-F-049: hoja de ruta v7 (T1, T2, T3 → T4 → T5 → E2), estado `DONE`, alcance de T2 y T5, y tabla de épicas. El ticket pasó de `in-progress/` a `done/` con `git mv`.
+  - `.claude/CLAUDE.md` §8: una sola línea nueva sobre los reportes del inventario (administrador y gerente) y la marca «Insumo clave», según P-T1-4. Nada más en ese archivo (`git diff --stat`: 1 inserción).
+
+#### Lista de revisión manual (la hace el usuario; no bloquea)
+
+- **OBS-31.** El `datalist` de artículos de los formularios del Kardex, en un teléfono real (iOS Safari y Android Chrome): que se pueda elegir un artículo escribiendo parte del nombre.
+- **VoiceOver (Y3 de T2).** Una muestra con VoiceOver en macOS o iOS:
+  - la tabla de un reporte (se anuncian `caption` y encabezados);
+  - el formulario de filtros con un error (se anuncia el mensaje del campo);
+  - la receta de un platillo.
+- **OBS-5 (con OBS-32).** La máscara de `input type=date` depende del idioma del navegador. Con el navegador en español, comprobar que el control muestra dd/mm/aaaa, como dice la ayuda. En inglés puede mostrar `dd/mm/yyyy` o `mm/dd/yyyy`; la ayuda no lo puede controlar.
+
+#### Criterios de aceptación
+
+- **CA-10. Cumplido.** En `api/tests/unit/inventory-reports.test.ts` («escandallos»), cada escandallo de hoy da el mismo total y costo por unidad que `recipes.getRecipe` (4 decimales). La prueba sobre MySQL lo repite (`landing-pages/tests/integration/prisma-inventory-reports.test.ts`).
+- **CA-11. Cumplido.**
+  - Al 10/11 usa la versión 1 y no la 2 del 20/11, el CPP 20 y no el 30 posterior, y el costo de referencia 10 y no el 20 editado después: 2.5000 por pieza.
+  - La Quesadilla dice «Sin costo» con la Salsa que lo impide.
+  - La Torta, creada después, no aparece.
+  - Sobre MySQL, una versión guardada a las 23:30 del 10/11 cuenta en ese cierre, y los cambios de las 00:10 del 11/11 no.
+- **CA-16. Cumplido.**
+  - Las ayudas de fecha del inventario dicen «Formato dd/mm/aaaa.», y la de la fecha del hecho da el mínimo en ese formato. Lo prueba `inventory-manager/tests/integration/inventory-kardex-forms.test.ts`.
+  - Ningún mensaje de validación de fecha cita `AAAA-MM-DD`.
+  - Lo que depende del idioma del navegador queda en la lista de revisión manual (OBS-5).
+- **CA-18. Cumplido.** REQ-F-049 registra la hoja de ruta v7 y está en `done/`. `arquitectura.md` y `.claude/CLAUDE.md` describen los reportes sin inventar funciones.
+- **CA-1, CA-12, CA-14, CA-15 y CA-17 en las pantallas nuevas.**
+  - Cocina y el editor reciben 403; sin sesión, 401.
+  - Un filtro inválido da 422.
+  - Consultar no escribe documentos (prueba sobre MySQL).
+  - Las tablas tienen `caption` y `th`.
+  - Con la API caída, 503 (la prueba de CA-17 del admin recorre todas las rutas del índice).
+  - axe, el teclado y la lectura a 360 px quedan para el QA en navegador.
+
+#### Validaciones ejecutadas
+
+- `npm run build:css`: 0.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0 (967 archivos sin datos privados; ESLint sin avisos).
+- `npm test`: 0.
+  - api: 59 archivos, 1314 pruebas.
+  - landing-pages: 66 archivos, 925 pruebas.
+  - inventory-manager: 22 archivos, 335 pruebas.
+- Limpieza:
+  - en el MySQL local no queda ninguna base `restaurante_test*` (solo `restaurante` y `restaurante_shadow`);
+  - no quedan procesos de Vitest;
+  - `git worktree list` muestra solo el principal;
+  - el scratchpad está vacío.
+
+#### Archivos afectados
+
+- Dominio: `packages/core/inventory/{report-repository,recipe-repository,inventory-store,memory-inventory-store,business-date}.ts`.
+- Datos: `packages/db/src/prisma-inventory-store.ts`.
+- Contratos: `packages/contracts/{inventory-reports,admin-client}.ts`.
+- API: `api/src/admin/{inventory-report-routes,router}.ts`.
+- Admin: `inventory-manager/src/{routes.ts,controllers/inventory-reports.ts,views/inventory-reports.ts,views/inventory-kardex.ts,views/inventory-documents.ts,views/inventory-production.ts,views/inventory-recipes.ts}`.
+- Pruebas funcionales:
+  - `api/tests/unit/inventory-reports.test.ts`: CA-10 y CA-11;
+  - `api/tests/integration/admin-inventory-kardex-api.test.ts`: permisos, 422 y 404 de las rutas nuevas;
+  - `landing-pages/tests/integration/prisma-inventory-reports.test.ts`: escandallos sobre MySQL, con el límite del día;
+  - `inventory-manager/tests/integration/inventory-reports.test.ts`: pantallas;
+  - `inventory-manager/tests/integration/inventory-kardex-forms.test.ts`: ayuda de OBS-32.
+- Doble: `inventory-manager/tests/support/api-double-reports.ts`.
+- Documentación:
+  - `restaurante/docs/arquitectura.md`;
+  - `.claude/docs/done/REQ-F-049-epica-inventario-catalogo-articulos.md` (movido desde `in-progress/`);
+  - `.claude/CLAUDE.md` (1 línea).
+
+#### Corrección tras el QA (ronda 1, `QA_APPROVED`)
+
+- **DEF-005.** El usuario eligió "A: corregir solo la línea 51 (Recomendado)". Se corrigió la ruta de REQ-F-049 en la línea 51 de `.claude/docs/done/REQ-F-050-recetas-multinivel-costo-teorico.md`, que ahora apunta a `done/`. La línea 1206 de REQ-F-051 se deja como historial.
+- **Siguen abiertas:** OBS-33, OBS-34, DEF-004, OBS-1 a OBS-4, OBS-6 y OBS-7.
+
+#### Riesgos o pendientes
+
+- **R-1, reconstrucción con el historial.** Depende de que toda escritura de `referenceCost`, `inventoriable` y `type` deje historial. Lo hacen el catálogo y la importación, y lo prueba CA-11 sobre MySQL.
+- **Rendimiento.** No medí el escandallo histórico con volumen sintético. Hace 4 consultas: versiones vigentes, historial de artículos desde el cierre, artículos y último movimiento anterior. El historial crece con el tiempo y se lee desde la fecha consultada hasta hoy.
+- **Enlaces.** REQ-F-049 enlaza a REQ-F-053 en `in-progress/`. Hay que actualizar ese enlace cuando REQ-F-053 pase a `done/` (T5 de este ticket).
+- **Observaciones abiertas, que no toca este PR:**
+  - DEF-004 (MINOR, PR 2): la fila «Total (valor)» de Consumo no muestra «N líneas sin costo» cuando solo faltan algunas.
+  - OBS-1, OBS-2, OBS-3, OBS-4, OBS-6 y OBS-7 (PR 1).
+
+  OBS-5 queda atendida en la lista de revisión manual.
+- **NotebookLM.** No se consultó en esta sesión.
+
 ## QA Action Plan
 
 ### PR 1: movimientos y valor (ronda 1)
@@ -1303,6 +1424,207 @@ Las del PR 1 no se extienden a este PR.
 1. **Sondas y axe-core.** Escribir y ejecutar sondas en `scratchpad/q053pr2/`, fuera del repositorio, y borrarlas al terminar. Descargar `axe-core` 4.10.2 con `npm pack` al scratchpad, sin tocar ningún `package.json`. Sin esto, axe correría sobre jsdom y CA-15 quedaría parcial.
 2. **Copia de `main`** con `git archive` en el scratchpad, para RG-2, RG-3 y RG-4, sin construir imágenes de Docker. Sin ella, RG-2 y RG-4 quedarían como revisión estática.
 3. **Base de rendimiento** `restaurante_test_qa053pr2_perf`, con unos 60 000 movimientos sintéticos de todos los tipos, borrada al terminar, para R-1 y R-2. Sin ella, R-1 y R-2 se harían sobre la base funcional, con poco volumen.
+
+### PR 3: escandallos, OBS-32 y cierre de E1 (ronda 1)
+
+Diseñado por senior-qa el 2026-12-03. Partí de:
+
+- la implementación aprobada por el usuario con "Aprobar e ir a QA";
+- la rama `feature/REQ-F-053-reportes-inventario-escandallos`, sin commit, sobre `main` `844d370`, con 27 archivos cambiados (781 inserciones y 44 borrados), incluido el `git mv` de REQ-F-049;
+- el "Implementation Result → PR 3";
+- `git diff --stat` de `business-date.ts`, `recipe-repository.ts`, `arquitectura.md` y `.claude/CLAUDE.md`;
+- `grep` de los enlaces a REQ-F-049.
+
+NotebookLM no expone herramientas en la sesión, así que no lo consulté.
+
+#### Objetivo
+
+Comprobar con evidencia ejecutada:
+
+- los escandallos de hoy y a una fecha (CA-10 y CA-11), su API y sus pantallas, con CA-1, CA-12, CA-14, CA-15 y CA-17 aplicados a lo nuevo;
+- las ayudas de fecha dd/mm/aaaa (CA-16);
+- el cierre de E1 (CA-18);
+- que no haya regresiones en recetas, documentos, lotes, Kardex y en los reportes del PR 1 y del PR 2.
+
+#### Requisito bajo prueba
+
+- RF-T5-8, RN-T5-6 y DT-T5-10: escandallos.
+- RF-T5-9 y DT-T5-15: OBS-32.
+- RF-T5-10: cierre de E1, con la línea de `.claude/CLAUDE.md` §8 autorizada en P-T1-4.
+- RN-T5-5, RN-T5-7, RN-T5-8 y RN-T5-10: «Sin costo», solo lectura, precisión y permisos.
+
+#### Criterios de aceptación → pruebas
+
+| CA | Pruebas |
+| --- | --- |
+| CA-10 | E-1, E-2 |
+| CA-11 | E-3 a E-9, L-1 a L-3 |
+| CA-1 / RN-T5-10 (escandallos) | A-1 |
+| CA-12 (escandallos) | N-1 a N-3 |
+| CA-14 | W-1 |
+| CA-15 | X-1 a X-4 |
+| CA-16 | F-1 a F-4 |
+| CA-17 | A-2 |
+| CA-18 | D-1 a D-4 |
+| Regresión | RG-1 a RG-6 |
+| Rendimiento | R-1, R-2 |
+
+#### Riesgos identificados
+
+- **QR-1. Reconstrucción por historial.** Para un día pasado, el costo de referencia, el inventariable y el tipo salen del `before` del primer cambio posterior del historial. Fallaría si:
+  - un camino de escritura no deja historial (alta, edición, importación maestra, reactivación, herencia de una variante);
+  - un cambio posterior toca otros campos y no el que interesa;
+  - hay varios cambios después de la fecha;
+  - el artículo se creó después de la fecha.
+
+  Se prueba con cadenas de varios cambios (E-5) y contra la importación maestra (E-6).
+- **QR-2. CPP «del último movimiento anterior».** Se decide por `MAX(id)` con `recorded_at` anterior al cierre (OBS-6). Casos a probar:
+  - un movimiento registrado después del cierre, con fecha del hecho anterior: no cuenta;
+  - una reversión;
+  - un artículo sin movimientos hasta la fecha, que usa la referencia o queda «Sin costo».
+- **QR-3. Límite del día.** El cierre es el inicio del día siguiente en `BUSINESS_TIMEZONE`, sobre `recorded_at` (UTC). Debe contar lo de las 23:30 y no lo de las 00:10, tanto en la versión de receta como en el CPP y en el historial. También hay que probar el último día de un mes.
+- **QR-4. Versiones de receta en el límite.** La condición es `valid_from < at` y `valid_to` nula o `>= at`. Casos a probar:
+  - una versión que se cierra exactamente al cierre;
+  - el mismo platillo con dos versiones el mismo día;
+  - un platillo cuya receta se creó después: no aparece en la lista y su detalle lo dice.
+- **QR-5. Explosión multinivel a una fecha.** Un Intermedio con receta propia dentro de un Compuesto debe usar su versión y sus costos de esa fecha, no los de hoy.
+- **QR-6. Nombres actuales.** Es una decisión documentada, no un defecto: solo se registra lo que se ve.
+- **QR-7. Rendimiento.** Son 4 consultas sin índices nuevos y no se midieron, y el historial y las versiones crecen con el tiempo.
+- **QR-8. Cambio de mensajes de `readOccurredOn`.** Puede afectar a toda la creación de documentos, lotes y conteos que valida la fecha del hecho, en la API y en el admin.
+- **QR-9. Enlaces a REQ-F-049.** Al pasar a `done/`, quedan rutas `in-progress/REQ-F-049` como texto en `done/REQ-F-050` (línea 51) y `done/REQ-F-051` (línea 1206). El desarrollo declaró solo el enlace de REQ-F-049 a REQ-F-053. D-4 lo revisa.
+
+#### Pruebas funcionales
+
+Las cifras se comprueban con un cálculo independiente: SQL sobre `inventory_recipe_version`, sus líneas, `inventory_movement` e historial de artículos, más un costeo hecho en la sonda, sin usar `createCostCalculator`.
+
+- **E-1 (CA-10).** Para cada Compuesto e Intermedio con receta de la base de QA, el escandallo de hoy, en lista y en detalle, coincide con la pantalla y la API de la receta: costo total, rendimiento, costo por unidad base (4 decimales), fuente e importe por ingrediente.
+- **E-2.** «Hoy» explícito (`fecha=<hoy>`) y fecha vacía dan respuestas idénticas.
+- **E-3 (CA-11, versión).** Una receta con versión 1 y una versión 2 posterior: a una fecha anterior a la v2 se usa la v1 (número de versión, líneas y rendimiento). El día de la v2, se usa la v2.
+- **E-4 (CA-11, CPP).** Un ingrediente con compras antes y después de la fecha usa el CPP del último movimiento hasta el cierre. Variantes:
+  - una compra registrada después del cierre con fecha del hecho anterior: no cuenta;
+  - una reversión antes del cierre;
+  - un lote del Intermedio antes del cierre.
+- **E-5 (CA-11, referencia y tipo).** Un insumo sin movimientos, con costo de referencia editado tres veces después de la fecha (10 → 20 → 15), usa el 10. Un cambio de inventariable posterior se reconstruye igual. Si cambia un campo sin costo (nombre), la referencia no cambia.
+- **E-6 (QR-1).** Un costo de referencia cambiado por la importación maestra (`master-import`) después de la fecha se reconstruye bien. También se comprueba que cada camino de escritura del costo deja historial: alta, edición, importación y reactivación.
+- **E-7 (CA-11, Sin costo).** Un ingrediente sin CPP ni referencia a esa fecha:
+  - la lista dice «Sin costo (falta N)» con N correcto;
+  - el detalle nombra los ingredientes que lo impiden, también a través de un Intermedio;
+  - nunca muestra 0.
+- **E-8 (CA-11, ausente).** Un Compuesto creado después de la fecha, o con receta posterior, no aparece en la lista. Su detalle a esa fecha lo dice y responde 200 o 404, según lo documentado.
+- **E-9 (QR-5).** Un Compuesto con un Intermedio con receta, donde la receta y el CPP del Intermedio cambiaron después de la fecha, explota con los de la fecha.
+- **E-10.** Filtro `tipo=intermedio`, paginación de 50 (con más de 50 recetas en la base de rendimiento) y orden.
+
+#### Límite del día (QR-3)
+
+Con reloj controlado y `BUSINESS_TIMEZONE=America/Mexico_City`:
+
+- **L-1.** Una versión de receta guardada a las 23:30 del 10/11 cuenta en el cierre del 10/11. Una de las 00:10 del 11/11, no.
+- **L-2.** Lo mismo para una compra (CPP) y para una edición del costo de referencia.
+- **L-3.** El cierre del 30/11 frente a un cambio del 01/12 a las 00:10, y el cierre del 31/12 frente al 01/01.
+
+#### Pruebas negativas y casos límite
+
+- **N-1 (CA-12, lista).** Fecha futura, mal escrita y del 30/02; `tipo` desconocido; `pagina` 0, negativa o no numérica. Todas dan 422 en su campo, sin datos parciales y sin 500. Una página mayor que la última da lista vacía o 422, según lo documentado.
+- **N-2 (detalle).** Un id inexistente, un Insumo, una Reventa, un padre y un id no numérico dan 404. Una `fecha` inválida en el detalle da 422.
+- **N-3.** Fechas límite: una fecha anterior a cualquier receta da una lista vacía con un mensaje claro, y el día de hoy coincide con E-1.
+
+#### Permisos, API caída y escritura
+
+- **A-1 (CA-1).** Lista y detalle, en la API y en el admin:
+  - administrador y gerente: 200;
+  - Cocina/Producción y editor: 403 `FORBIDDEN_ROLE` sin datos;
+  - sin sesión: 401 en la API y 303 a `/acceso?next=…` en el admin.
+
+  En el índice «Reportes», el enlace «Escandallos» aparece solo para administrador y gerente.
+- **A-2 (CA-17).** Admin con la API caída: lista y detalle dan 503 con el mensaje común, sin detalles internos.
+- **W-1 (CA-14).** `CHECKSUM TABLE` del inventario igual antes y después de consultar lista y detalle con varias fechas, e `inventory:verify` sin diferencias.
+
+#### Accesibilidad, responsive y UX (CA-15)
+
+- **X-1.** axe-core 4.10.2 por CDP a 360 y 1280 px en: lista (hoy, una fecha pasada, `tipo=intermedio`, vacía y 422); detalle (con costo, «Sin costo», a una fecha y 404); e índice «Reportes».
+- **X-2.** Un `h1`, sin desbordamiento horizontal (las tablas se desplazan dentro de su contenedor), `caption` y `th` y nombres de región únicos (el caso de DEF-001 del PR 1).
+- **X-3.** Con teclado, recorrido por Tab de lista y detalle con foco visible. Sin JavaScript, el formulario GET y las tablas funcionan.
+- **X-4.** Capturas por CDP a 360 y 1280 px, coherentes con las pantallas de recetas y de reportes existentes. No hay definición propia en `_stich_source_/`: se aplica el sistema visual del admin.
+
+#### OBS-32 (CA-16)
+
+- **F-1.** La ayuda de la fecha del hecho dice «Formato dd/mm/aaaa. Hoy o hasta 31 días atrás (desde el dd/mm/aaaa); nunca una fecha futura.», con el mínimo correcto según el reloj del negocio, en:
+  - los documentos nuevos: saldo inicial, compra, merma, consumo interno y ajuste, y la devolución si tiene fecha;
+  - el lote de producción.
+- **F-2.** Los reportes con fecha (Kardex, Valorización, Compras, Mermas, Consumo y Escandallos) dicen «Formato dd/mm/aaaa.», y los conteos, si tienen fecha.
+- **F-3.** Ningún mensaje de validación de fecha, en la API ni en el admin, cita `AAAA-MM-DD`: fecha vacía, mal escrita, futura y fuera de la ventana, al crear documentos y lotes.
+- **F-4.** El control `input type=date` con el navegador en español muestra dd/mm/aaaa. Si Claude in Chrome lo permite, se comprueba; si no, sigue en la lista de revisión manual (OBS-5).
+
+#### Documentación y cierre (CA-18)
+
+- **D-1.** `git diff -- .claude/CLAUDE.md`: exactamente una línea añadida en §8, la autorizada en P-T1-4, sin ningún otro cambio.
+- **D-2.** `restaurante/docs/arquitectura.md`: lo que describe (árbol de `core/inventory`, módulo `report-*`, sección de reportes, rutas, permisos, T4, T5 y la hoja de ruta v7) se contrasta con las rutas y módulos reales (CodeGraph y `routes.ts`). No debe describir nada que no exista.
+- **D-3.** REQ-F-049 está en `done/` (`git status`: rename) y en ningún otro sitio. Estado `DONE`, la hoja de ruta v7, el alcance de T2 y T5 y la tabla de épicas.
+- **D-4.** Todos los enlaces Markdown relativos de REQ-F-049, REQ-F-053 y `arquitectura.md` resuelven a un archivo existente. Las rutas `in-progress/REQ-F-049` citadas como texto en `done/REQ-F-050` y `done/REQ-F-051` se listan (QR-9). Solo el enlace a REQ-F-053, ya declarado, queda pendiente hasta su cierre.
+
+#### Regresión
+
+- **RG-1.** `npm run build:css`, `typecheck`, `lint` y `npm test` completos.
+- **RG-2.** Reportes del PR 1 y del PR 2 (Kardex, Valorización actual y al cierre, Compras, Precios, Mermas, Consumo y Opciones) idénticos byte a byte entre la `api` de `main` (copia por `git archive`) y la de la rama, sobre la misma base. El arreglo cambió `report-repository.ts`, `inventory-store.ts` y las rutas.
+- **RG-3.** La pantalla y la API de la receta (`getRecipe`, lista de recetas y costo) idénticas a `main`, porque `loadCatalog` se exportó y se tocó.
+- **RG-4 (QR-8).** Crear documentos y lotes con fecha válida funciona igual que en `main`. Las respuestas de error solo cambian en el texto de los dos mensajes de `readOccurredOn`.
+- **RG-5.** Las pantallas que comparten `dayText` y `DATE_HELP` (documentos, lote, Kardex y reportes) muestran las fechas igual que en `main`, salvo la ayuda nueva.
+- **RG-6.** DEF-004 y OBS-1 a OBS-4, 6 y 7 se comprueban solo por regresión: siguen como estaban y no empeoran.
+
+#### Rendimiento
+
+- **R-1 (QR-7).** Base de rendimiento con unos 60 000 movimientos, unos 200 Compuestos e Intermedios con varias versiones de receta, y unos 3 000 cambios en el historial de artículos, con `ANALYZE TABLE`. Se mide:
+  - el tiempo medio de 5 ejecuciones de la lista (hoy, una fecha pasada y `tipo=intermedio`) y del detalle (hoy y a una fecha);
+  - el `EXPLAIN` de las 4 consultas: versiones vigentes, historial desde la fecha, último movimiento anterior y artículos.
+
+  Objetivo orientativo: menos de 300 ms. Si no se cumple, es un hallazgo y no bloquea.
+- **R-2.** 10 peticiones simultáneas de lista y detalle a una fecha, con el pool de 5. No debe haber errores, `P2024` ni 503, y se registra la latencia máxima.
+
+#### Pruebas automatizadas
+
+- Existentes: toda la suite (RG-1).
+- Sondas temporales en `scratchpad/q053pr3/`, fuera del repositorio:
+  - escenario con reloj controlado;
+  - cálculo independiente;
+  - cuadre;
+  - CDP y axe;
+  - rendimiento.
+
+  No se añade ninguna prueba al repositorio. Si una sonda encuentra un defecto sin cobertura, el QA Report propone la prueba más barata para que la escriba `senior-fullstack`.
+
+#### Pruebas en navegador
+
+- CDP con Chrome sin interfaz para axe, teclado, sin JavaScript y capturas.
+- Claude in Chrome solo para F-4 y una revisión visual corta, si responde. Si no responde, F-4 queda en revisión manual: no bloquea, porque CA-16 ya excluye lo que depende del idioma (OBS-5).
+
+#### Evidencia requerida
+
+- Salidas de los comandos.
+- Tablas del cuadre, con el valor esperado y el obtenido.
+- `git diff` de `.claude/CLAUDE.md`.
+- Lista de enlaces.
+- axe por pantalla y ancho.
+- Tiempos y `EXPLAIN`.
+- Resultado de la comparación con `main`.
+
+#### Criterios de aprobación
+
+- CA-10, CA-11, CA-16 y CA-18 pasan con evidencia, y CA-1, CA-12, CA-14, CA-15 y CA-17 pasan en lo nuevo.
+- Sin defectos BLOCKER ni CRITICAL, y cada MAJOR con decisión del usuario.
+- `npm test`, `typecheck`, `lint` y `build:css` en verde.
+- RG-2 a RG-5 sin diferencias no explicadas.
+
+#### Entorno y limpieza
+
+- Bases `restaurante_test_qa053pr3_*`.
+- Puertos 3101 a 3107 y CDP en el 9301.
+- Al terminar, compruebo y declaro: bases, procesos y puertos, worktrees, scratchpad y pestañas.
+
+#### Autorizaciones que pido (las de los PR 1 y 2 no se heredan)
+
+1. **Sondas y axe-core.** Sondas en `scratchpad/q053pr3/`, borradas al terminar, y `axe-core` 4.10.2 con `npm pack` en el scratchpad, sin tocar ningún `package.json`. Sin esto, X-1 se haría sobre jsdom y CA-15 quedaría parcial.
+2. **Copia de `main`** con `git archive` en el scratchpad, sin Docker, para RG-2 a RG-5. Sin ella, la regresión contra `main` quedaría como revisión estática.
+3. **Base de rendimiento** `restaurante_test_qa053pr3_perf`, con unos 60 000 movimientos, unos 200 platillos con recetas versionadas y unos 3 000 cambios de historial, borrada al terminar. Sin ella, R-1 y R-2 se harían con poco volumen.
 
 ## QA Report
 
@@ -1853,6 +2175,229 @@ QA_APPROVED. DEF-004 (MINOR) no bloquea. El usuario decide si se corrige antes d
 - Hoy, la fila «Total (valor)» de Consumo muestra solo el importe cuando a algunas líneas les falta costo, sin el aviso «N líneas sin costo».
 - Propuesta: añadir el aviso y ampliar la aserción de las filas «Sal sin costo» de `inventory-manager/tests/integration/inventory-reports.test.ts` para que compruebe también el pie de la tabla.
 
+### PR 3: ronda 1 (2026-12-04, senior-qa)
+
+Rama `feature/REQ-F-053-reportes-inventario-escandallos`, sin commit, sobre `main` `844d370`. Plan aprobado por el usuario ("Aprobar el plan"), con las 3 autorizaciones concedidas solo para este PR: sondas y axe-core, copia de `main` y base de rendimiento. NotebookLM no expone herramientas en esta sesión, así que no se consultó.
+
+#### Entorno
+
+- MySQL 8.4 de pruebas (`restaurante-mysql-dev-1`, puerto 3307).
+- Base funcional `restaurante_test_qa053pr3_main`:
+  - migrada y con la semilla de desarrollo;
+  - 4 usuarios QA: administrador, gerente, Cocina y editor de Molotes;
+  - escenario con reloj controlado (`scenario.ts`, repositorios de `core` con el store de Prisma y `America/Mexico_City`).
+- Base de rendimiento `restaurante_test_qa053pr3_perf`:
+  - 60 009 movimientos;
+  - 200 Compuestos y 50 Intermedios, con 3 versiones de receta cada uno (753 versiones y 6 007 líneas);
+  - 3 036 cambios en el historial de artículos;
+  - `ANALYZE TABLE` aplicado.
+- Servidores:
+  - `api` de la rama en el 3101 (webhook 3105) y admin de la rama en el 3102;
+  - `api` de `main` (copia por `git archive` con su cliente Prisma) en el 3103 (webhook 3106) y admin de `main` en el 3104;
+  - `api` de rendimiento en el 3107 (webhook 3108);
+  - `api` desechable para A-2 en el 3109 (webhook 3110);
+  - Chrome sin interfaz con CDP en el 9301, y axe-core 4.10.2 por `npm pack` (sha256 `9ea2d2d6917da998…`).
+
+#### Pruebas ejecutadas
+
+| Prueba | Acción | Resultado |
+| --- | --- | --- |
+| RG-1 | `npm run build:css`, `typecheck`, `lint` y `npm test` | 0 en los cuatro. lint revisó 967 archivos sin avisos. Tests: api 59 archivos/1314, landing-pages 66/925, inventory-manager 22/335 |
+| E-1 a E-9, L-1 a L-3 | Cálculo independiente (`calc.ts`): SQL sobre versiones, líneas, movimientos e historial, más un costeo propio con BigInt, sin `createCostCalculator`. Se comparan lista (con todas sus páginas) y detalle por ingrediente, hoy y en 12 fechas (31/12/2025, 04, 05, 09, 10, 11, 16, 19, 24 y 30/11, y 01 y 03/12) | 194 comprobaciones, 0 fallos. Se repitió tras las compras de RG-4 (194/0) y tras la edición de E-5 (54/0) |
+| E-1 (CA-10) | Para cada Compuesto e Intermedio con receta (10), escandallo de hoy (lista y detalle) frente a `GET articulos/:id/recetas`: versión, total, costo por unidad, faltantes y, por línea, ingrediente, cantidad bruta, costo unitario, fuente e importe | 10 iguales, 0 distintos (3 ejecuciones) |
+| E-2 | `fecha=<hoy>` frente a fecha vacía, Compuestos e Intermedios | Respuestas idénticas (`date` null en ambas) |
+| E-10 | `tipo=intermedio`; paginación de 50 en la base de rendimiento (201 Compuestos: 5 páginas) | Correcto; `calc.ts` recorrió todas las páginas: 759 comprobaciones, 0 fallos |
+| N-1 a N-3 | Filtros inválidos en la API | Ver CA-12 |
+| A-1 | 5 roles × lista y detalle, hoy y a una fecha, en la API y en el admin, más el índice | Ver CA-1 |
+| A-2 | Admin con la `api` caída, después de iniciar sesión | 503 en lista y detalle |
+| W-1 | `CHECKSUM TABLE ... EXTENDED` de 7 tablas del inventario antes y después de consultar, más `inventory:verify` | Iguales; `inventory_verify_ok artículos=36 movimientos=17 documentos=14` |
+| X-1 a X-4 | CDP a 360 y 1280 px en 14 pantallas | Ver Accesibilidad |
+| F-1 a F-3 | Ayudas de fecha de los 6 formularios de alta y de los 7 reportes; mensajes de compra, merma y vista previa del lote en la rama y en `main` | Ver CA-16 |
+| F-4 | Claude in Chrome (Chrome del usuario, en español): «Nueva compra» y Escandallos | El control muestra `04/12/2026` y `10/11/2026` (dd/mm/aaaa) |
+| D-1 a D-4 | `git diff`, contraste con `router.ts` y `routes.ts`, revisión de los enlaces | Ver CA-18 |
+| RG-2, RG-3 | 18 respuestas de la API, rama frente a `main`, sobre la misma base | 18/18 idénticas byte a byte |
+| RG-4, RG-5 | Alta de compra válida en ambas; HTML del admin en 17 pantallas, rama frente a `main` (sin CSRF ni `requestId`) | Ver Regresión |
+| R-1, R-2 | Tiempos y `EXPLAIN` en la base de rendimiento | Ver Performance |
+
+#### Criterios de aceptación
+
+- **CA-10: PASS.**
+  - E-1: los 10 escandallos de hoy coinciden con la API de la receta en todos los campos.
+  - E-2: `fecha=hoy` es idéntico a la fecha vacía.
+- **CA-11: PASS.** Valores de la API (y de la pantalla) que confirman el cálculo independiente:
+  - E-3 (versión):
+    - QA Pizza al 19/11 usa la v1 (0.5 de Harina) y hoy la v2 (0.6).
+    - QA Masa preparada al 17/11 usa la v1 (2 kg) y el día de la v2, 18/11, la v2 (3 kg).
+  - E-4 (CPP):
+    - Harina al cierre del 10/11 vale $25.0001: (200 + 300) / 20.
+    - Ese valor no incluye la compra de las 00:10 del 11/11 ni la compra registrada el 15/11 con fecha del hecho 08/11.
+    - La compra del 09/11 y su reversión dejan el CPP en 20 antes de la compra de las 23:30.
+    - El lote del 12/11 (Intermedio) no altera la lectura.
+  - E-5 (referencia):
+    - QA Queso, editado a 20 el 15/11, renombrado y editado a 15 el 16/11, vale $10.0000 al 10/11 y $15.0000 al 19/11. El cambio de nombre no movió la referencia.
+    - Inventariable: QA Chile se cambió hoy a no inventariable con referencia 8. Hoy, QA Salsa roja vale $4.7000 (Chile a $8.0000 por referencia). Al 03/12 queda «Sin costo» (Chile sin CPP ni referencia), como era.
+  - E-6: la importación maestra solo crea artículos (los que ya existen se omiten o chocan: no puede cambiar un costo después). Todos los artículos de la base (38) tienen su `create` en el historial, también los de la semilla, y la reactivación no toca los campos de costo. Con esto queda cubierto QR-1.
+  - E-7: QA Quesadilla al 10/11 muestra «Sin costo (falta 1)» en la lista. El detalle nombra «QA Chile (en QA Quesadilla → QA Salsa roja → QA Chile)» y no muestra 0 en ninguna celda.
+  - E-8:
+    - QA Torta (creada el 25/11) no aparece en la lista del 10/11. Su detalle da 200 con «QA Torta no tenía receta vigente al cierre del 10/11/2026.» (`current: null`, según el contrato).
+    - QA Molote, con la receta cerrada el 02/12: 200 sin receta el 02/12 y hoy, y v1 hasta el 01/12.
+  - E-9: QA Pizza al 10/11 explota QA Masa preparada con su v1 y el CPP de esa fecha ($50.0002 = 2 × 25.0001), no con los de hoy ($160.0002).
+  - L-1: QA Sope, con la v1 de las 23:30 del 10/11 y la v2 de las 00:10 del 11/11: al 10/11, v1 ($25.0001); al 11/11, v2 ($73.3334).
+  - L-2:
+    - Compra: la de las 23:30 cuenta y la de las 00:10 no (E-4).
+    - Referencia: QA Sal pasó a 6 a las 23:30 y a 7 a las 00:10. QA Molote al 10/11 vale 7.0000 (Sal 6) y al 30/11, 8.0000 (Sal 7).
+  - L-3:
+    - Fin de mes: Comino pasó a 2 el 01/12 a las 00:10. QA Molote vale 8.0000 al 30/11 y 9.0000 al 01/12.
+    - Fin de año: QA Hoja pasó a 2 el 01/01/2026 a las 00:10. QA Tamal vale 1.0000 al 31/12/2025 y 2.0000 al 01/01/2026.
+- **CA-1 / RN-T5-10 (escandallos): PASS.**
+  - API: administrador y gerente 200; Cocina y editor 403 `FORBIDDEN_ROLE` sin datos; sin sesión 401. Igual en lista, detalle, hoy y a una fecha.
+  - Admin: administrador y gerente 200, Cocina y editor 403, y sin sesión 303 a `/acceso?next=…` con la query completa.
+  - El enlace «Escandallos» del índice aparece a administrador y gerente; Cocina recibe 403 en el índice.
+- **CA-12 (escandallos): PASS.**
+  - Lista: fecha futura → 422 «La fecha no puede ser futura.». `2026-02-30`, `04/12/2026` y `ayer` → 422 «Escribe una fecha válida.».
+  - `tipo` platillo, insumo o reventa → 422 «Elige un tipo de la lista.». `pagina` 0, -1 o abc → 422.
+  - Sin datos parciales en ningún 422.
+  - Una página mayor que la última da 200 con lista vacía y `page.total` (6). Es coherente con los reportes del PR 1.
+  - Un parámetro desconocido se ignora (contrato).
+  - Detalle: id inexistente, Insumo, no inventariable, Reventa, padre, `abc`, `0`, `-1` y `1.5` → 404 `ITEM_NOT_FOUND`. Una fecha inválida o futura → 422.
+  - N-3: el 01/01/2020 da una lista vacía con `total: 0`, y la pantalla lo dice.
+  - Admin: la fecha futura da 422 con el resumen de error, y el id inexistente da 404.
+- **CA-14: PASS.** Checksums idénticos antes y después de consultar, e `inventory:verify` sin diferencias.
+- **CA-15: PASS.** Ver Accesibilidad y Responsive.
+- **CA-16: PASS.**
+  - F-1: saldo inicial, compra, ajuste, merma, consumo interno y lote dicen «Formato dd/mm/aaaa. Hoy o hasta 31 días atrás (desde el 03/11/2026); nunca una fecha futura.», con `min=2026-11-03` y `max=2026-12-04`. La devolución no tiene campo de fecha.
+  - F-2: Kardex, Valorización, Compras, Mermas, Consumo, Escandallos y Precios dicen «Formato dd/mm/aaaa.». Los conteos no tienen fecha.
+  - F-3:
+    - Rama: «Escribe la fecha.», «Escribe una fecha válida.», «La fecha no puede ser futura.» y «La fecha puede ser de hasta 31 días atrás.», en compra, merma y lote.
+    - `main` decía «… (AAAA-MM-DD).» en los dos primeros.
+    - No queda `AAAA-MM-DD` en ningún mensaje de `api/src`, `packages` ni `inventory-manager/src`, solo en comentarios y en el esquema generado.
+  - F-4: PASS en Chrome en español (dd/mm/aaaa). OBS-5 sale de la lista manual para Chrome; otros navegadores siguen sin comprobar.
+- **CA-17: PASS.** Con la `api` caída, lista y detalle dan 503 «Servicio no disponible. No se pudo conectar con el sistema…», sin puerto, `ECONNREFUSED` ni traza.
+- **CA-18: PASS, con DEF-005 (TRIVIAL).**
+  - D-1: `git diff --numstat -- .claude/CLAUDE.md` da `1 0`: solo la línea de §8 sobre los reportes.
+  - D-2: `arquitectura.md` coincide con lo real:
+    - las 9 rutas de `router.ts` (opciones, kardex, valorización, compras, `precios/:id`, mermas, consumo, `escandallos` y `escandallos/:id`);
+    - las del admin en `routes.ts`;
+    - los 4 módulos citados existen;
+    - los permisos (`manage`, 403 `FORBIDDEN_ROLE`) son los observados.
+  - D-3: `git status` muestra `RM in-progress/REQ-F-049… -> done/REQ-F-049…`. El estado es `DONE`, con la «Hoja de ruta … (v7)» y T5 descrito.
+  - D-4:
+    - Todos los enlaces Markdown relativos de REQ-F-049, REQ-F-053, `arquitectura.md`, `.claude/CLAUDE.md` y `restaurante/README.md` resuelven.
+    - Los 5 enlaces rotos de toda `.claude/docs` son ejemplos de texto en tickets antiguos ya cerrados (REQ-F-030, 047 y 048) que este PR no toca.
+    - Los enlaces de REQ-F-049 a `../in-progress/REQ-F-053-…` (líneas 5, 39, 119, 136 y 2338) son válidos hoy y quedan pendientes del cierre de REQ-F-053, como estaba declarado.
+    - QR-9: ver DEF-005.
+
+#### Defectos encontrados
+
+### DEF-005
+- Severidad: TRIVIAL
+- Criterio de aceptación afectado: CA-18 (cierre de la documentación), solo como texto.
+- Descripción: dos tickets cerrados citan como texto la ruta vieja de REQ-F-049, que ya está en `done/`.
+- Pasos para reproducir: `grep -rn "in-progress/REQ-F-049" .claude/docs/done/`.
+- Resultado esperado: ninguna referencia de los tickets cerrados apunta a una ruta que ya no existe.
+- Resultado actual:
+  - `.claude/docs/done/REQ-F-050-recetas-multinivel-costo-teorico.md:51` dice «… está en REQ-F-049 (`.claude/docs/in-progress/REQ-F-04…`».
+  - `.claude/docs/done/REQ-F-051-kardex-compras-cpp-existencias.md:1206` lista `.claude/docs/in-progress/REQ-F-049-epica-inventario-catalogo-articulos.md`.
+  - Son texto entre comillas invertidas, no enlaces. La línea 1206 de REQ-F-051 forma parte de un registro histórico de archivos tocados.
+- Evidencia: la salida del grep anterior. El revisor de enlaces no los cuenta como rotos porque no son enlaces.
+- Impacto: quien lea esos tickets busca el archivo en la carpeta equivocada. No afecta a ningún comportamiento.
+- Recomendación: que el usuario decida si se actualiza la línea 51 de REQ-F-050 (es una referencia viva al marco de la épica) y se deja la 1206 de REQ-F-051 como historial. No hace falta ninguna prueba: es documentación.
+
+#### Observaciones (no bloquean)
+
+- **OBS-33 (rendimiento, QR-7).**
+  - `EXPLAIN` de versiones vigentes: `type=ALL` sobre `inventory_recipe_version` (753 filas, sin índice que use `valid_from`/`valid_to` sin `item_id`).
+  - `EXPLAIN` del historial desde la fecha: `type=ALL` con filesort sobre `inventory_change` (3 082 filas): no hay índice por `at`.
+  - Con este volumen cuestan unos 50 ms por petición, muy por debajo del objetivo. Crecen de forma lineal con el historial y las versiones.
+  - Si el historial llega a cientos de miles de filas, un índice `(entity, at)` lo resolvería. Hoy no hace falta.
+- **OBS-34 (accesibilidad, no es de este PR).**
+  - Al recorrer con Tab el campo de fecha en Chrome, la cuarta parada es el botón nativo del calendario dentro de `input type=date`, sin contorno visible (`:focus-visible` falso).
+  - Ocurre igual en la Valorización de la rama y en la de `main` (puerto 3104): viene del control nativo y existía antes.
+  - El resto de paradas tiene foco visible.
+
+#### Regresión
+
+- RG-2 y RG-3: las 18 respuestas de la `api` son idénticas byte a byte entre `main` y la rama sobre la misma base.
+  - Respuestas comparadas: Kardex (rango y artículo), Valorización (actual y al 10/11), Compras, Precios, Mermas, Consumo, Opciones, Existencias, lista de recetas (y `tipo=intermedio`), receta de 3 artículos, «usado en» e ingredientes.
+  - `/inventario/por-reordenar` da 404 en ambas.
+  - `main` no tiene escandallos (404).
+- RG-4:
+  - Una compra válida da 201 en ambas.
+  - Los errores de fecha de compra, merma y vista previa del lote son iguales salvo los dos mensajes de `readOccurredOn`: vacío y mal escrito sin «(AAAA-MM-DD)».
+  - Los mensajes de fecha futura, fuera de ventana y los demás campos no cambian.
+- RG-5: HTML del admin, rama frente a `main`:
+  - 14 de 17 pantallas idénticas: documentos, documento, Kardex del artículo, Existencias, los 6 reportes, recetas y receta.
+  - Las 3 distintas solo difieren en:
+    - la ayuda nueva de la fecha de «Nueva compra» y del lote (`03/11/2026` en lugar de `2026-11-03`, con «Formato dd/mm/aaaa.»);
+    - el enlace «Escandallos» con su texto en el índice;
+    - el `requestId` aleatorio.
+- RG-6: DEF-004 y OBS-1 a OBS-4, 6 y 7 siguen como estaban. El HTML de Consumo y Mermas es idéntico a `main`, y las respuestas de la API también.
+
+#### Responsive
+
+- A 360 y 1280 px no hay desbordamiento horizontal en las 14 pantallas (`scrollWidth = innerWidth`).
+- A 360 px, las tablas se desplazan dentro de su contenedor (alcanzable con Tab), como en los reportes del PR 1 y del PR 2.
+- Capturas revisadas (lista a 360, detalle a 1280 y «Sin costo» a 360): coherentes con el sistema visual del admin. No hay definición propia en `_stich_source_/`.
+
+#### Accesibilidad
+
+- axe-core 4.10.2 da 0 violaciones en las 28 combinaciones de pantalla y ancho:
+  - lista: hoy, 10/11, intermedios, vacía y 422;
+  - detalle: hoy, 10/11, «Sin costo», sin receta y 404;
+  - el índice, «Nueva compra», «Nueva merma» y el lote.
+- Un `h1` por pantalla, cada tabla con `caption` y `th`, sin nombres de región duplicados y sin errores en la consola.
+- Teclado: el recorrido completo de lista y detalle tiene foco visible en enlaces, campo, selector, botones y región de la tabla. La única excepción es OBS-34, que ya estaba en `main`.
+- El aviso «Sin costo» nombra el ingrediente y su ruta con texto, no solo con color.
+- Sin JavaScript, el formulario GET envía `?fecha=2026-11-10&tipo=` y muestra «Escandallos de los Compuestos al cierre del 10/11/2026».
+
+#### UX/UI
+
+- Las pantallas dicen qué se usa a una fecha («la versión de receta vigente entonces, el CPP del último movimiento hasta ese día y el costo de referencia de esa fecha. Los nombres son los actuales.»).
+- «Sin costo (falta N)» nunca aparece como 0.
+- El detalle muestra la fuente de cada línea (CPP, Referencia o Receta).
+- Los nombres actuales en fechas pasadas (QA Queso fresco al 10/11) son la decisión documentada QR-6, no un defecto.
+
+#### Performance
+
+Base de rendimiento, 5 ejecuciones por caso:
+
+| Caso | Media (ms) | Máximo (ms) |
+| --- | --- | --- |
+| Lista hoy | 46 | 60 |
+| Lista al 10/11 | 51 | 54 |
+| Intermedios al 15/03 | 55 | 58 |
+| Página 4 al 30/09 | 52 | 53 |
+| Detalle hoy | 40 | 45 |
+| Detalle al 10/11 | 53 | 55 |
+| Valorización (control del PR 1) | 28 | 30 |
+
+- R-2: 10 peticiones simultáneas con fechas distintas tardaron 337 ms en total, todas 200, sin `P2024` ni 503.
+- `EXPLAIN`: ver OBS-33. El último movimiento anterior usa `inventory_movement_item_id_recorded_at_idx` (rango, `Using index`). La consulta de artículos es por clave primaria.
+- Objetivo orientativo (< 300 ms): se cumple con holgura.
+
+#### SEO
+
+No aplica: es un admin interno.
+
+#### Pendientes de revisión manual
+
+- VoiceOver (OBS-31), como en los PR anteriores.
+- OBS-5 en navegadores distintos de Chrome (Safari y Firefox) con el idioma en español. En Chrome quedó comprobado (F-4).
+
+#### Limpieza
+
+Se declara en el resultado devuelto a la sesión principal, después de comprobarla.
+
+#### Resultado final
+
+QA_APPROVED.
+
+- Pasan con evidencia CA-10, CA-11, CA-16 y CA-18, y en lo nuevo CA-1, CA-12, CA-14, CA-15 y CA-17.
+- Sin defectos BLOCKER, CRITICAL ni MAJOR. DEF-005 (TRIVIAL, solo texto en tickets cerrados) no bloquea.
+- RG-2 a RG-5 sin diferencias no explicadas.
+- `npm test`, `typecheck`, `lint` y `build:css` en verde.
+- No se añadió ninguna prueba al repositorio.
+
 ## Historial de cambios
 
 ### Versión 1
@@ -1917,3 +2462,30 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
   - Nuevo DEF-004 (MINOR, no bloquea): la fila de totales de Consumo no muestra el aviso «N líneas sin costo».
   - Limpieza comprobada. NotebookLM no expone herramientas en la sesión.
 - 2026-12-03, senior-fullstack: DEF-004 se anota como observación abierta ("A: anotar y seguir (Recomendado)"). Commit `f792d12` (`feat: añade la marca de insumo clave y los reportes de mermas y consumo del inventario`) y PR #219 (https://github.com/orvigas/negocio/pull/219) hacia `main`, abierto como borrador. Estado: `READY_FOR_MERGE`. El CI se valida al marcar el PR como listo, y su resultado se registra en el cierre (T5), porque no se suben commits después de `gh pr ready`.
+- 2026-12-03, senior-fullstack: CI del PR #219 con el PR ya listo (ejecución 47250226346, commit `5abba5a`): `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)`, `cambios`, `verificacion` y GitGuardian en `pass`. `deploy`, `publish`, `validado` y `vigente` quedan en `skipping`, lo normal en un PR.
+- 2026-12-03, senior-fullstack: el usuario confirma el merge del PR 2 ("mergeado"): PR #219, merge commit `844d370`.
+  - Se borraron la rama local y la remota `feature/REQ-F-053-reportes-inventario-mermas-consumo`.
+  - Solo queda el worktree principal.
+  - El PR 3 se trabaja en la rama `feature/REQ-F-053-reportes-inventario-escandallos`, creada desde `main` (`844d370`).
+- 2026-12-03, senior-fullstack: implementa el PR 3:
+  - escandallos de hoy y a una fecha (CA-10 y CA-11);
+  - OBS-32 en las ayudas y en los mensajes de fecha (CA-16);
+  - cierre de E1 (CA-18): `arquitectura.md`, REQ-F-049 en `done/` con la hoja de ruta v7, y la línea autorizada de `.claude/CLAUDE.md` §8;
+  - la lista de revisión manual (OBS-31, VoiceOver y OBS-5).
+
+  `build:css`, `typecheck`, `lint` y `npm test` en 0, sin commit. Estado: `NEEDS_IMPLEMENTATION_APPROVAL`.
+- 2026-12-03 — senior-qa — Q1 del PR 3: QA Action Plan registrado. Estado: **NEEDS_QA_PLAN_APPROVAL**.
+  - Cubre: escandallos contra cálculo independiente; límite del día; permisos de 5 roles; 422 y 404; OBS-32 en documentos, lote y reportes; axe a 360 y 1280 px; rendimiento con volumen; regresión del PR 1, del PR 2 y de la receta contra `main`; documentación y enlaces de REQ-F-049.
+  - Riesgo nuevo QR-9: rutas `in-progress/REQ-F-049` citadas como texto en `done/REQ-F-050` y `done/REQ-F-051`.
+  - Pide 3 autorizaciones: sondas y axe, copia de `main` y base de rendimiento.
+  - Sin ejecutar pruebas. NotebookLM no expone herramientas en la sesión.
+- 2026-12-04 — senior-qa — PR 3, ronda 1 (Q2): ejecuta el QA Action Plan aprobado ("Aprobar el plan", con las 3 autorizaciones).
+  - Resultado: QA_APPROVED.
+  - Cálculo independiente de escandallos: 194 comprobaciones en la base funcional y 759 en la de rendimiento, 0 fallos. CA-10: 10/10 iguales a la API de la receta.
+  - Límites del día, de fin de mes y de fin de año correctos.
+  - OBS-32 comprobado en la API, en el admin y en Chrome.
+  - Regresión frente a `main`: 18/18 respuestas de la API idénticas y 14/17 pantallas idénticas, más 3 con diferencias esperadas.
+  - axe: 0 violaciones en 28 combinaciones. Rendimiento: unos 50 ms por petición.
+  - Nuevos: DEF-005 (TRIVIAL, QR-9), OBS-33 (sin índice por fecha en el historial y las versiones) y OBS-34 (foco del calendario nativo, ya en `main`).
+  - Sin pruebas nuevas en el repositorio. NotebookLM no expone herramientas en la sesión.
+- 2026-12-04, senior-fullstack: corrige DEF-005 ("A: corregir solo la línea 51 (Recomendado)"). Commit `51969bb` (`feat: añade los escandallos del inventario y cierra la épica de inventario`) y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, abierto como borrador. Estado: `READY_FOR_MERGE`. El resultado del CI con el PR listo se registra en el cierre (T5), porque no se suben commits después de `gh pr ready`.

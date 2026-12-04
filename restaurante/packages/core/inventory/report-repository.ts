@@ -1,12 +1,15 @@
 import { addDays, businessDate, businessDayStart } from './business-date.ts';
 import type { InventoryCategory } from './category-schema.ts';
-import { divideRounded } from './decimal.ts';
+import { COST_INTEGER_DIGITS, COST_SCALE, divideRounded, parseDecimal } from './decimal.ts';
 import { InventoryValidationError, ItemNotFoundError, type FieldErrors } from './errors.ts';
 import type { InventoryStore, InventoryStoreReader, MovementSumQuery } from './inventory-store.ts';
-import type { InventoryItem } from './item-schema.ts';
+import { ITEM_TYPES, type InventoryItem, type ItemType } from './item-schema.ts';
 import { stockValue } from './kardex-math.ts';
 import { stockTotals, valuedStock, type StockPage } from './kardex-repository.ts';
 import { KARDEX_PAGE_SIZE, MOVEMENT_TYPES, WASTE_REASONS, stockItemProblem, type KardexDocument, type KardexMovement } from './kardex-schema.ts';
+import { createCostCalculator, type RecipeCost } from './recipe-cost.ts';
+import { loadCostCatalog } from './recipe-repository.ts';
+import type { RecipeVersion } from './recipe-schema.ts';
 import { readDateRange, readValuationDate, type DateRange } from './report-schema.ts';
 import type { Supplier } from './supplier-schema.ts';
 import { readId } from './text.ts';
@@ -198,6 +201,33 @@ export interface ConsumptionReport {
   totals: { production: ReportAmount; waste: ReportAmount; internalUse: ReportAmount; differences: ReportAmount; total: ReportAmount };
 }
 
+/** Tipos que lista el escandallo (RF-T5-8): los Compuestos y, con el filtro, los Intermedios. */
+export const COST_SHEET_TYPES: readonly ItemType[] = Object.freeze(['compuesto', 'intermedio']);
+
+export interface CostSheetEntry {
+  /** Nombre actual; tipo, costo de referencia e inventariable, los de la fecha (DT-T5-10). */
+  item: InventoryItem;
+  version: RecipeVersion;
+  cost: RecipeCost;
+}
+
+export interface CostSheetPage {
+  /** null: hoy (el camino de la pantalla de la receta). */
+  date: string | null;
+  type: ItemType;
+  entries: CostSheetEntry[];
+  page: { number: number; size: number; total: number };
+}
+
+export interface CostSheetDetail {
+  date: string | null;
+  item: InventoryItem;
+  /** null: no tenía receta vigente en esa fecha. */
+  current: { version: RecipeVersion; cost: RecipeCost } | null;
+  /** Ingredientes de la versión, con su nombre y unidad actuales. */
+  ingredients: InventoryItem[];
+}
+
 export interface ReportRepository {
   options(): Promise<ReportOptions>;
   kardex(filter?: KardexReportFilterInput): Promise<KardexReport>;
@@ -209,6 +239,10 @@ export interface ReportRepository {
   waste(filter?: WasteReportFilterInput): Promise<WasteReport>;
   /** Consumo de los insumos clave (RF-T5-6) por fecha del hecho, en columnas por tipo (DT-T5-8). */
   consumption(filter?: { from?: unknown; to?: unknown; categoryId?: unknown }): Promise<ConsumptionReport>;
+  /** Escandallos (RF-T5-8): recetas vigentes hoy o al cierre de un día pasado, con su costo (RN-T5-6). */
+  costSheets(filter?: { date?: unknown; type?: unknown; page?: unknown }): Promise<CostSheetPage>;
+  /** Escandallo de un artículo, por ingrediente, hoy o al cierre de un día pasado. */
+  costSheet(itemId: number, filter?: { date?: unknown }): Promise<CostSheetDetail>;
 }
 
 const isBlank = (raw: unknown): boolean => raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
@@ -291,6 +325,47 @@ const asOutflow = (sum: { quantity: bigint; value: bigint; noCostLines: number; 
 /** Neto con signo (diferencias), valor redondeado una vez. */
 const asNet = (sum: { quantity: bigint; value: bigint; noCostLines: number; lines: number } | undefined): ReportAmount =>
   sum ? { quantity: sum.quantity, value: divideRounded(sum.value, 100n), noCostLines: sum.noCostLines, lines: sum.lines } : ZERO;
+
+/** Campos del artículo que cambian su costo y se reconstruyen con el historial (DT-T5-10, PV-T5-5). */
+const COST_FIELDS = ['referenceCost', 'inventoriable', 'type'] as const;
+
+/** Valor del historial (`itemSnapshot`) de un campo de costo, o undefined si no es válido. */
+function historicValue(field: (typeof COST_FIELDS)[number], value: unknown): Partial<InventoryItem> | undefined {
+  if (field === 'inventoriable') return typeof value === 'boolean' ? { inventoriable: value } : undefined;
+  if (field === 'type') return (ITEM_TYPES as readonly unknown[]).includes(value) ? { type: value as ItemType } : undefined;
+  if (value === null) return { referenceCost: null };
+  const parsed = parseDecimal(value, { scale: COST_SCALE, integerDigits: COST_INTEGER_DIGITS });
+  return parsed.ok ? { referenceCost: parsed.value } : undefined;
+}
+
+/**
+ * Catálogo de costeo al cierre de un día (DT-T5-10): versiones vigentes en ese instante, CPP del último movimiento
+ * anterior y, por artículo, el costo de referencia, el inventariable y el tipo de esa fecha (el `before` del primer
+ * cambio posterior; sin cambios, el actual). Un artículo creado después no existía. El nombre es el actual.
+ */
+async function costCatalogAt(reader: InventoryStoreReader, end: Date) {
+  const [versions, changes] = await Promise.all([reader.recipeVersionsAt(end), reader.itemChangesSince(end)]);
+  const ids = [...new Set(versions.flatMap((version) => [version.itemId, ...version.lines.map((line) => line.ingredientId)]))];
+  const [found, last] = await Promise.all([reader.itemsByIds(ids), reader.lastMovementsBefore(end, ids)]);
+  const restored = new Map<number, Partial<InventoryItem>>();
+  for (const change of changes) {
+    const fields = restored.get(change.entityId) ?? {};
+    for (const entry of change.changes) {
+      const field = COST_FIELDS.find((name) => name === entry.field);
+      if (field === undefined || field in fields) continue;
+      Object.assign(fields, historicValue(field, entry.before));
+    }
+    restored.set(change.entityId, fields);
+  }
+  const items = new Map<number, InventoryItem>();
+  for (const item of found) {
+    if (item.createdAt.getTime() >= end.getTime()) continue;
+    items.set(item.id, { ...item, ...restored.get(item.id) });
+  }
+  const cpp = new Map<number, bigint>();
+  for (const movement of last) if (movement.avgCostAfter !== null) cpp.set(movement.itemId, movement.avgCostAfter);
+  return { current: versions, items, recipes: new Map(versions.map((version) => [version.itemId, version])), cpp };
+}
 
 export function createReportRepository({ store, timeZone, now = () => new Date() }: { store: InventoryStore; timeZone: string; now?: () => Date }): ReportRepository {
   if (!store) throw new TypeError('createReportRepository requiere un store');
@@ -567,6 +642,44 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
           rows,
           totals: { production: sum((row) => row.production), waste: sum((row) => row.waste), internalUse: sum((row) => row.internalUse), differences: sum((row) => row.differences), total: sum((row) => row.total) },
         };
+      });
+    },
+
+    async costSheets(filter = {}) {
+      const errors: FieldErrors = {};
+      const date = readValuationDate(filter.date, today(), errors);
+      const type = isBlank(filter.type) ? 'compuesto' : filter.type;
+      if (!(COST_SHEET_TYPES as readonly unknown[]).includes(type)) errors.type = 'Elige un tipo de la lista.';
+      const page = readPage(filter.page, errors);
+      fail(errors);
+      return store.read(async (reader) => {
+        const catalog = date === null ? await loadCostCatalog(reader) : await costCatalogAt(reader, endOf(date));
+        const calculator = createCostCalculator(catalog);
+        const entries: CostSheetEntry[] = [];
+        for (const version of catalog.current) {
+          const item = catalog.items.get(version.itemId);
+          if (item && item.type === type) entries.push({ item, version, cost: calculator.recipeCost(version) });
+        }
+        entries.sort((a, b) => byName(a.item, b.item));
+        const start = (page - 1) * KARDEX_PAGE_SIZE;
+        return { date, type: type as ItemType, entries: entries.slice(start, start + KARDEX_PAGE_SIZE), page: { number: page, size: KARDEX_PAGE_SIZE, total: entries.length } };
+      });
+    },
+
+    async costSheet(itemId, filter = {}) {
+      const errors: FieldErrors = {};
+      const date = readValuationDate(filter.date, today(), errors);
+      fail(errors);
+      return store.read(async (reader) => {
+        const item = await reader.getItem(itemId);
+        if (!item || !(COST_SHEET_TYPES as readonly string[]).includes(item.type)) throw new ItemNotFoundError();
+        const catalog = date === null ? await loadCostCatalog(reader) : await costCatalogAt(reader, endOf(date));
+        const version = catalog.recipes.get(itemId);
+        const shown = catalog.items.get(itemId);
+        if (!version || !shown) return { date, item, current: null, ingredients: [] };
+        const cost = createCostCalculator(catalog).recipeCost(version);
+        const ingredients = await reader.itemsByIds(version.lines.map((line) => line.ingredientId));
+        return { date, item: shown, current: { version, cost }, ingredients };
       });
     },
   });

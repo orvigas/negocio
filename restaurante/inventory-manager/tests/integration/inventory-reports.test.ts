@@ -10,7 +10,7 @@ import { ANA, CORA, ELI, GEMA, dom, startInventory } from '../support/browser.ts
  * están en api/tests. Datos ficticios.
  */
 
-const REPORT_PATHS = ['/inventario/reportes', '/inventario/reportes/kardex', '/inventario/reportes/valorizacion', '/inventario/reportes/compras', '/inventario/reportes/precios', '/inventario/reportes/mermas', '/inventario/reportes/consumo'];
+const REPORT_PATHS = ['/inventario/reportes', '/inventario/reportes/kardex', '/inventario/reportes/valorizacion', '/inventario/reportes/compras', '/inventario/reportes/precios', '/inventario/reportes/mermas', '/inventario/reportes/consumo', '/inventario/reportes/escandallos'];
 const AT = '2026-12-02T10:00:00-06:00';
 const ITEM = { id: 41, name: 'Masa ficticia', kind: 'simple' as const, type: 'insumo' as const, baseUnit: 'kg' as const, active: true };
 
@@ -202,6 +202,68 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
       expect(page.querySelector('input[name="hasta"]')?.getAttribute('aria-invalid'), path).toBe('true');
       expect(page.querySelector('.report-table'), path).toBeNull();
     }
+  });
+});
+
+describe('escandallos (REQ-F-053, PR 3)', () => {
+  const TACO = { id: 60, name: 'Taco ficticio', kind: 'simple' as const, type: 'compuesto' as const, baseUnit: 'pza' as const, active: true };
+  const version = { id: 7, number: 1, validFrom: '2026-11-03T18:00:00.000Z' };
+
+  it('lista: fecha y tipo llegan a la API; costo total, rendimiento y costo por unidad con 4 decimales; «Sin costo» con cuántos faltan; enlace al detalle con la fecha', async () => {
+    const { h, browser } = await as(GEMA);
+    h.api.inventory.reports.responses.costSheets = {
+      date: '2026-11-10',
+      type: 'compuesto',
+      entries: [
+        { item: { ...TACO, id: 61, name: 'Quesadilla ficticia' }, version, yieldQuantity: '1.000', total: null, unitCost: null, missing: [{ itemId: 9, name: 'Salsa ficticia', path: ['Quesadilla ficticia', 'Salsa ficticia'] }] },
+        { item: TACO, version, yieldQuantity: '1.000', total: '2.5000', unitCost: '2.5000', missing: [] },
+      ],
+      page: { number: 1, size: 50, total: 2 },
+    };
+    const res = await browser.get('/inventario/reportes/escandallos?fecha=2026-11-10&tipo=intermedio');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const page = dom(html);
+    expect(h.api.inventory.reports.queries.find((entry) => entry.path === '/reportes/escandallos')?.query).toEqual({ fecha: '2026-11-10', tipo: 'intermedio' });
+    expect(page.querySelector('.report-table caption')?.textContent).toBe('Escandallos de los Compuestos al cierre del 10/11/2026');
+    const rows = [...page.querySelectorAll('.report-table tbody tr')].map((tr) => tr.textContent?.replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toContain('Sin costo (falta 1)');
+    expect(rows[1]).toContain('$2.5000 por pza');
+    expect(page.querySelector(`a[href^="/inventario/reportes/escandallos/${TACO.id}"]`)?.getAttribute('href')).toBe(`/inventario/reportes/escandallos/${TACO.id}?fecha=2026-11-10`);
+    expect(page.querySelector('input[name="fecha"]')?.getAttribute('max')).toBe('2026-12-03');
+  });
+
+  it('detalle: por ingrediente con fuente; los que impiden el costo; sin receta en esa fecha lo dice; un artículo sin escandallo da 404', async () => {
+    const { h, browser } = await as(ANA);
+    h.api.inventory.reports.responses.costSheet.set(TACO.id, {
+      date: null,
+      item: TACO,
+      current: {
+        version,
+        yieldQuantity: '1.000',
+        total: null,
+        unitCost: null,
+        missing: [{ itemId: 9, name: 'Salsa ficticia', path: ['Taco ficticio', 'Salsa ficticia'] }],
+        lines: [
+          { ingredient: ITEM, grossQuantity: '0.100', unitCost: '20.0000', source: 'cpp', cost: '2.0000' },
+          { ingredient: { ...ITEM, id: 9, name: 'Salsa ficticia' }, grossQuantity: '0.050', unitCost: null, source: 'sin_costo', cost: null },
+        ],
+      },
+    });
+    h.api.inventory.reports.responses.costSheet.set(62, { date: '2026-11-10', item: { ...TACO, id: 62, name: 'Torta ficticia' }, current: null });
+    const res = await browser.get(`/inventario/reportes/escandallos/${TACO.id}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const rows = [...dom(html).querySelectorAll('.report-table tbody tr')].map((tr) => tr.textContent?.replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toContain('CPP');
+    expect(rows[0]).toContain('$2.0000');
+    expect(rows[1]).toContain('Sin costo');
+    expect(text(html)).toContain('Sin costo: falta el costo de 1 ingrediente.');
+    expect(text(html)).toContain('Salsa ficticia (en Taco ficticio → Salsa ficticia)');
+    expect(text(await (await browser.get('/inventario/reportes/escandallos/62?fecha=2026-11-10')).text())).toContain('Torta ficticia no tenía receta vigente al cierre del 10/11/2026.');
+    expect((await browser.get('/inventario/reportes/escandallos/99')).status).toBe(404);
+    expect((await browser.get('/inventario/reportes/escandallos/abc')).status).toBe(404);
+    expect((await browser.get(`/inventario/reportes/escandallos/${TACO.id}?fecha=ayer`)).status).toBe(422);
   });
 });
 

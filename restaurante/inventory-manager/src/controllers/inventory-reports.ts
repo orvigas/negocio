@@ -3,12 +3,12 @@ import type { Logger } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import type { Views } from '../views/index.ts';
-import { CONSUMPTION_REPORT_PATH, KARDEX_REPORT_PATH, PRICE_REPORT_PATH, PURCHASE_REPORT_PATH, REPORTS_PATH, VALUATION_REPORT_PATH, WASTE_REPORT_PATH } from '../views/inventory-reports.ts';
+import { CONSUMPTION_REPORT_PATH, COST_SHEETS_PATH, KARDEX_REPORT_PATH, costSheetPath, PRICE_REPORT_PATH, PURCHASE_REPORT_PATH, REPORTS_PATH, VALUATION_REPORT_PATH, WASTE_REPORT_PATH } from '../views/inventory-reports.ts';
 import { createControllerKit, type Ctx } from './common.ts';
 import { createInventoryAccess, queryText } from './inventory-common.ts';
 
 /**
- * Pantallas de los reportes del inventario (REQ-F-053, T5; PR 1 y PR 2: mermas y consumo), solo para administradores y gerentes
+ * Pantallas de los reportes del inventario (REQ-F-053, T5; PR 1, PR 2: mermas y consumo, y PR 3: escandallos), solo para administradores y gerentes
  * (RN-T5-10; Cocina y el editor reciben 403). Todas son GET de solo lectura: los filtros van en la URL,
  * así atrás y recargar los conservan. Sin sesión, al acceso volviendo a la misma pantalla con su query.
  * Un filtro inválido (422) se muestra en su campo y sin datos (CA-12); con la API caída, 503 (CA-17).
@@ -25,11 +25,13 @@ export interface ReportController {
   prices: Handler;
   waste: Handler;
   consumption: Handler;
+  costSheets: Handler;
+  costSheet: Handler;
 }
 
 export function createReportController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): ReportController {
   const kit = createControllerKit({ config, api, views, logger });
-  const { send, fieldErrors, credentials } = kit;
+  const { send, fieldErrors, credentials, idOf, notFound } = kit;
   const { inventorySession, apiFailure } = createInventoryAccess({ config, api, kit, views });
 
   /** Opciones de los filtros; null si la API no respondió (el reporte decide la respuesta). */
@@ -134,6 +136,33 @@ export function createReportController({ config, api, views, logger }: { config:
       const errors = fieldErrors(result);
       if (errors) return send(ctx, 422, views.consumptionReport({ context: auth, filter, options: optionsOf(options), data: null, errors }));
       return apiFailure(ctx, result, auth, CONSUMPTION_REPORT_PATH, 'inventory-reports');
+    },
+
+    async costSheets(ctx) {
+      const auth = await inventorySession(ctx, COST_SHEETS_PATH);
+      if (!auth) return;
+      const filter = { fecha: queryText(ctx.query.fecha), tipo: queryText(ctx.query.tipo) };
+      const [result, options] = await Promise.all([api.costSheets(credentials(auth), { date: filter.fecha, type: filter.tipo, page: queryText(ctx.query.pagina) }), api.reportOptions(credentials(auth))]);
+      const today = optionsOf(options)?.today ?? '';
+      if (result.ok) return send(ctx, 200, views.costSheetList({ context: auth, filter, today, data: result.data }));
+      const errors = fieldErrors(result);
+      if (errors) return send(ctx, 422, views.costSheetList({ context: auth, filter, today, data: null, errors }));
+      return apiFailure(ctx, result, auth, COST_SHEETS_PATH, 'inventory-reports');
+    },
+
+    async costSheet(ctx) {
+      const itemId = idOf(ctx);
+      const auth = await inventorySession(ctx, itemId === null ? COST_SHEETS_PATH : costSheetPath(itemId));
+      if (!auth) return;
+      if (itemId === null) return notFound(ctx, { context: auth, section: 'inventory-reports', backHref: COST_SHEETS_PATH, backLabel: 'Volver a los escandallos' });
+      const fecha = queryText(ctx.query.fecha);
+      const [result, options] = await Promise.all([api.costSheet(credentials(auth), itemId, { date: fecha }), api.reportOptions(credentials(auth))]);
+      const today = optionsOf(options)?.today ?? '';
+      if (result.ok) return send(ctx, 200, views.costSheetDetail({ context: auth, itemId, fecha, today, data: result.data }));
+      if (result.kind === 'http' && result.status === 404) return notFound(ctx, { context: auth, section: 'inventory-reports', backHref: COST_SHEETS_PATH, backLabel: 'Volver a los escandallos' });
+      const errors = fieldErrors(result);
+      if (errors) return send(ctx, 422, views.costSheetDetail({ context: auth, itemId, fecha, today, data: null, errors }));
+      return apiFailure(ctx, result, auth, costSheetPath(itemId), 'inventory-reports');
     },
   });
 }

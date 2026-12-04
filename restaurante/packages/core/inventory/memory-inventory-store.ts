@@ -460,6 +460,14 @@ export function createMemoryInventoryStore(): MemoryInventoryStore {
       async recipeVersions(itemId) {
         return structuredClone(data.recipeVersions.filter((version) => version.itemId === itemId).sort((a, b) => b.number - a.number));
       },
+      async recipeVersionsAt(at) {
+        const time = at.getTime();
+        return structuredClone(data.recipeVersions.filter((version) => version.validFrom.getTime() < time && (version.validTo === null || version.validTo.getTime() >= time)));
+      },
+      async itemChangesSince(at) {
+        const entries = data.changes.filter((change) => change.entity === 'item' && change.at.getTime() >= at.getTime()).sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id);
+        return structuredClone(entries) as StoredInventoryChange[];
+      },
       async recipeVersion(id) {
         return structuredClone(data.recipeVersions.find((version) => version.id === id) ?? null);
       },

@@ -377,6 +377,28 @@ function readerOn(client: Tx): InventoryStoreReader {
       return rows.map(toVersion);
     },
 
+    async recipeVersionsAt(at) {
+      const rows = await client.inventoryRecipeVersion.findMany({ where: { validFrom: { lt: at }, OR: [{ validTo: null }, { validTo: { gte: at } }] }, include: VERSION_INCLUDE });
+      return rows.map(toVersion);
+    },
+
+    async itemChangesSince(at) {
+      const rows = await client.inventoryChange.findMany({ where: { entity: 'item', at: { gte: at } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+      return rows.map(
+        (row): StoredInventoryChange => ({
+          id: row.id,
+          at: row.at,
+          // Solo las escribe addChange, con los valores de InventoryEntity e InventoryAction.
+          entity: row.entity as StoredInventoryChange['entity'],
+          entityId: row.entityId,
+          action: row.action as StoredInventoryChange['action'],
+          actorId: row.actorId,
+          actorName: row.actorName,
+          changes: JSON.parse(row.changes) as FieldChange[],
+        }),
+      );
+    },
+
     async recipeVersion(id) {
       const row = await client.inventoryRecipeVersion.findUnique({ where: { id }, include: VERSION_INCLUDE });
       return row ? toVersion(row) : null;

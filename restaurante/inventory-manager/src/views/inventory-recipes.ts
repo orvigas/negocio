@@ -48,7 +48,7 @@ export type RecipeLinePart = (typeof RECIPE_LINE_PARTS)[number];
 export const recipeLineField = (slot: number, part: RecipeLinePart): string => `lines.${slot}.${part}`;
 
 const PART_LABELS: Readonly<Record<RecipeLinePart, string>> = Object.freeze({ ingredient: 'ingrediente', quantity: 'cantidad neta', unit: 'unidad', wastePercent: 'merma', note: 'nota' });
-const SOURCE_LABELS: Readonly<Record<InventoryCostSource, string>> = Object.freeze({ cpp: 'CPP', referencia: 'Referencia', receta: 'Receta', sin_costo: 'Sin costo' });
+export const SOURCE_LABELS: Readonly<Record<InventoryCostSource, string>> = Object.freeze({ cpp: 'CPP', referencia: 'Referencia', receta: 'Receta', sin_costo: 'Sin costo' });
 const INGREDIENTS_LIST_ID = 'recipe-ingredients';
 const UNITS_LIST_ID = 'recipe-units';
 const HELP_ID = 'recipe-help-text';

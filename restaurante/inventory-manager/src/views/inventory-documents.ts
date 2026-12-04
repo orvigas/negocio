@@ -11,7 +11,7 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { PageContext, PageOptions } from './index.ts';
 import { TYPE_LABELS } from './inventory.ts';
-import { DOCUMENTS_PATH, documentPath, quantityWithUnit, unitCost } from './inventory-kardex.ts';
+import { DATE_HELP, DOCUMENTS_PATH, dayText, documentPath, quantityWithUnit, unitCost } from './inventory-kardex.ts';
 
 /**
  * Formularios del Kardex con líneas (REQ-F-051, T3; PR 3b): saldo inicial (RF-2), compra (RF-3), ajuste
@@ -167,6 +167,10 @@ export function shiftDay(day: string, days: number): string {
   return Number.isNaN(time) ? '' : new Date(time + days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Ayuda de la fecha del hecho (RN-T3-3 y OBS-32): el formato del control y el mínimo en ese formato. */
+export const occurredOnHelp = (today: string): string =>
+  today ? `${DATE_HELP} Hoy o hasta 31 días atrás (desde el ${dayText(shiftDay(today, -31))}); nunca una fecha futura.` : `${DATE_HELP} Hoy o hasta 31 días atrás; nunca una fecha futura.`;
+
 interface DocumentViewHelpers {
   render: Renderer['render'];
   join: Renderer['join'];
@@ -244,7 +248,7 @@ export function createDocumentViews({ render, join, attrs, page, errorSummary, f
   }
   const dateInput = (value: string, error: string | undefined, today: string) =>
     input('occurredOn', HEADER_LABELS.occurredOn ?? 'Fecha del hecho', value, error, {
-      help: today ? `Hoy o hasta 31 días atrás (desde el ${shiftDay(today, -31)}); nunca una fecha futura.` : 'Hoy o hasta 31 días atrás; nunca una fecha futura.',
+      help: occurredOnHelp(today),
       extra: [['type', 'date'], ['required', true], ...(today ? ([['max', today], ['min', shiftDay(today, -31)]] as [string, string][]) : [])],
     });
 

@@ -110,7 +110,7 @@ restaurante/
 │   │   ├── shared/          (ids de negocio, logger, errores comunes; desde el paso 2)
 │   │   ├── catalog/         (productos y menú visible)
 │   │   ├── schedule/        (horarios y aviso del día)
-│   │   ├── inventory/       (catálogo de artículos, unidades y variantes, REQ-F-049; recetas y costo teórico, REQ-F-050; proveedores, existencias y Kardex, REQ-F-051)
+│   │   ├── inventory/       (catálogo de artículos, unidades y variantes, REQ-F-049; recetas y costo teórico, REQ-F-050; proveedores, existencias y Kardex, REQ-F-051; operación diaria y conteos, REQ-F-052; reportes, REQ-F-053)
 │   │   ├── sales/           (pedidos, ventas y cobros)            ← nuevo
 │   │   ├── customers/       (CRM: clientes e historial)           ← nuevo
 │   │   ├── identity/        (usuarios, roles y permisos por negocio)
@@ -137,6 +137,7 @@ packages/core/inventory/
 ├── kardex-schema.ts, kardex-math.ts, business-date.ts ← Kardex (REQ-F-051): tipos, CPP en bigint y fecha del hecho
 ├── kardex-repository.ts     ← saldo inicial, compra, ajuste, devolución, reversión, existencias y Kardex del artículo
 ├── kardex-verify.ts         ← verificación de la cadena (base de `npm run inventory:verify`)
+├── report-schema.ts, report-repository.ts ← reportes (REQ-F-053): filtros, Kardex filtrable, valorización, compras, precios, mermas, consumo y escandallos (solo lectura)
 ├── inventory-store.ts       ← interfaz que implementa packages/db (prisma-inventory-store.ts)
 ├── memory-inventory-store.ts ← la implementación en memoria para las pruebas
 └── index.ts                 ← lo único que se importa desde fuera del módulo
@@ -397,6 +398,14 @@ el mismo acceso (`packages/contracts/inventory-kardex.ts`):
 - `POST conteos/:id/cancelar` lo cierra sin movimientos. Un conteo aplicado o cancelado responde 409 `COUNT_CLOSED`, y su documento no se revierte (`COUNT_NOT_REVERSIBLE`): se corrige con un ajuste.
 - Tablas `inventory_count` e `inventory_count_line` (migración `inventario_conteos`). Las líneas se crean, cambian y borran solo con el conteo abierto y bloqueado; los documentos y movimientos del Kardex siguen sin updates ni deletes. `GET documentos/:id` de un Conteo trae `countId`.
 
+**Reportes del inventario (REQ-F-053, T5).** Bajo `reportes` del mismo prefijo, solo lectura y solo administrador y gerente (permiso `manage`; Cocina y el editor reciben 403 `FORBIDDEN_ROLE`). Reglas en `packages/core/inventory/report-repository.ts` y `report-schema.ts`; consultas en `packages/db/src/prisma-inventory-reports.ts`; contrato en `packages/contracts/inventory-reports.ts`:
+
+- Filtros en la query, en español (`desde`, `hasta`, `fecha`, `articulo`, `categoria`, `tipo`, `usuario`, `documento`, `proveedor`, `motivo`, `pagina`). Los días son de `BUSINESS_TIMEZONE`; por defecto, el mes en curso; como mucho 366 días; sin fechas futuras. Un filtro inválido da 422 con el error en su parámetro y ningún dato.
+- `GET reportes/opciones`; `reportes/kardex` (por fecha de registro, con saldos si se filtra un artículo); `reportes/valorizacion?fecha=` (actual, con el mismo cálculo que Existencias, o al cierre de un día: último movimiento hasta ese cierre, agrupado por la categoría y el tipo actuales); `reportes/compras` y `reportes/precios/:id` (por fecha del hecho; la variación se compara con la compra no revertida anterior); `reportes/mermas` (por motivo y artículo); `reportes/consumo` (solo los artículos marcados «Insumo clave»: producción, merma, consumo interno, venta vacía y diferencias aparte); `reportes/escandallos?fecha=&tipo=` y `reportes/escandallos/:id` (costo de las recetas hoy, igual que la pantalla de la receta, o al cierre de un día con la versión, el CPP y el costo de referencia de entonces, este último reconstruido con el historial del artículo).
+- Importes desde los movimientos (`line_total`), nunca del total del documento: cada fila se redondea una vez y los subtotales y totales suman las filas. Una reversión cuenta en su propio periodo, con signo contrario, en la columna del movimiento que revierte. Una celda cuyas líneas son todas sin costo devuelve `null` («Sin costo»), nunca 0.
+- Marca «Insumo clave»: columna `inventory_item.key_input` (migración `inventario_insumo_clave`), campo `keyInput` del artículo (solo Insumo, Intermedio y Reventa; con historial) y filtro `clave=si` en `GET articulos`. Índices de fecha de `inventory_document` y `inventory_movement` en la migración `inventario_reportes`.
+- `inventory-manager` los muestra en "Inventario → Reportes" (`/inventario/reportes`), con formularios GET, tablas con `caption` y `th`, y sin JavaScript. Las ayudas de fecha del inventario dicen «Formato dd/mm/aaaa.», el formato del control.
+
 **El bot de WhatsApp es un cliente más de `core`** (REQ-F-042). Vive dentro de `api` (`api/src/bot/`)
 y su webhook es otra entrada HTTP, en un puerto propio. Cuando exista `sales`, sus pedidos
 confirmados se guardan como ventas en lugar de solo avisar al personal.
@@ -510,6 +519,13 @@ Decisiones del usuario (REQ-F-049, D-4 y PV-12; plan técnico DT-1 a DT-4):
 - **T3 (REQ-F-051)** hacia `epic/inventario`: migración `inventario_kardex` y modelo (#195), dominio
   (#196), contratos y API (#197), pantallas (#198) y formularios (#199) de proveedores, Kardex y
   existencias, con la verificación `npm run inventory:verify`.
+- **T4 (REQ-F-052)** directo a `main`, en tres PR: reposición y rol Cocina/Producción; lotes, mermas y
+  consumo interno; conteos físicos.
+- **T5 (REQ-F-053)** directo a `main`, en tres PR: Kardex filtrable, valorización, compras y precios
+  (#218); marca «Insumo clave», mermas y consumo (#219); escandallos, formato de fecha de las ayudas
+  y cierre de la épica.
+- **Hoja de ruta v7:** T1, T2, T3 → T4 → T5 → E2 (Ventas). Con T5 se cierra la épica de inventario
+  (E1); Ventas es la siguiente.
 - **Rol Gerente:** gestiona el inventario; no accede a productos, página, usuarios, bot ni
   cotizador. Antes de una vuelta atrás manual a una imagen anterior a la épica con gerentes
   creados, se sigue el procedimiento de [Despliegue](despliegue.md) §6.

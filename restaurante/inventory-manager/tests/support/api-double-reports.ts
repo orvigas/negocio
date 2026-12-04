@@ -1,6 +1,6 @@
 import type { Context } from 'koa';
 
-import type { ConsumptionReportResponse, KardexReportResponse, WasteReportResponse, PriceHistoryResponse, PurchaseReportResponse, ReportOptionsResponse, ValuationReportResponse } from '@restaurante/contracts';
+import type { ConsumptionReportResponse, CostSheetDetailResponse, CostSheetListResponse, KardexReportResponse, WasteReportResponse, PriceHistoryResponse, PurchaseReportResponse, ReportOptionsResponse, ValuationReportResponse } from '@restaurante/contracts';
 
 /**
  * Doble de los reportes de `/api/v1/admin/inventario/reportes` (REQ-F-053) para las pruebas de las pantallas.
@@ -19,6 +19,9 @@ export interface ReportDouble {
     prices: Omit<PriceHistoryResponse, 'item'>;
     waste: WasteReportResponse;
     consumption: ConsumptionReportResponse;
+    costSheets: CostSheetListResponse;
+    /** Escandallo por id de artículo; sin entrada, 404. */
+    costSheet: Map<number, CostSheetDetailResponse>;
   };
   /** Ruta y query de cada petición, en orden. */
   queries: { path: string; query: Record<string, string> }[];
@@ -40,6 +43,8 @@ export const createReportDouble = (): ReportDouble => ({
     prices: { range: RANGE, entries: [] },
     waste: { range: RANGE, rows: [], byReason: [], byItem: [], total: { value: '0.00', noCostLines: 0 } },
     consumption: { range: RANGE, rows: [], totals: { production: AMOUNT, waste: AMOUNT, internalUse: AMOUNT, differences: AMOUNT, total: AMOUNT } },
+    costSheets: { date: null, type: 'compuesto', entries: [], page: PAGE },
+    costSheet: new Map(),
   },
   queries: [],
   unavailableNext: false,
@@ -72,6 +77,12 @@ export function handleReports(ctx: Context, double: ReportDouble, path: string):
   else if (path === '/reportes/compras') ctx.body = double.responses.purchases;
   else if (path === '/reportes/mermas') ctx.body = double.responses.waste;
   else if (path === '/reportes/consumo') ctx.body = double.responses.consumption;
+  else if (path === '/reportes/escandallos') ctx.body = double.responses.costSheets;
+  else if (path.startsWith('/reportes/escandallos/')) {
+    const sheet = double.responses.costSheet.get(Number(path.slice('/reportes/escandallos/'.length)));
+    if (!sheet) return fail(ctx, 404, 'ITEM_NOT_FOUND', 'Artículo no encontrado.');
+    ctx.body = sheet;
+  }
   else {
     const match = /^\/reportes\/precios\/(\d+)$/.exec(path);
     const item = match ? double.options.items.find((candidate) => candidate.id === Number(match[1])) : undefined;

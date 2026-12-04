@@ -20,6 +20,7 @@ import {
   reportOptionsResponseSchema,
   valuationReportResponseSchema,
   wasteReportResponseSchema,
+  costSheetListResponseSchema,
   consumptionReportResponseSchema,
   inventoryCountApplyResponseSchema,
   inventoryCountDetailResponseSchema,
@@ -502,7 +503,7 @@ describe('conteos físicos (REQ-F-052, RF-T4-4 y RN-T4-4)', () => {
 });
 
 describe('reportes del inventario (REQ-F-053, PR 1)', () => {
-  const REPORTS = [`${I}/reportes/opciones`, `${I}/reportes/kardex`, `${I}/reportes/valorizacion`, `${I}/reportes/compras`, `${I}/reportes/precios/1`, `${I}/reportes/mermas`, `${I}/reportes/consumo`];
+  const REPORTS = [`${I}/reportes/opciones`, `${I}/reportes/kardex`, `${I}/reportes/valorizacion`, `${I}/reportes/compras`, `${I}/reportes/precios/1`, `${I}/reportes/mermas`, `${I}/reportes/consumo`, `${I}/reportes/escandallos`, `${I}/reportes/escandallos/1`];
 
   it('CA-1: Cocina y el editor reciben 403 FORBIDDEN_ROLE sin datos; sin sesión, 401', async () => {
     const h = await startAdmin({ users: [MOLOTES_EDITOR, KITCHEN] });
@@ -557,6 +558,12 @@ describe('reportes del inventario (REQ-F-053, PR 1)', () => {
     expect([consumption.rows, consumption.totals.total]).toEqual([[], { quantity: '0.000', value: '0.00', noCostLines: 0 }]);
     const badWaste = await call(h.url, `${I}/reportes/mermas?motivo=robo&usuario=abc&categoria=999`, ana);
     expect([badWaste.status, Object.keys(validationErrorSchema.parse(await badWaste.json()).error.fields ?? {}).sort()]).toEqual([422, ['motivo', 'usuario']]);
+    const sheets = costSheetListResponseSchema.parse(await (await call(h.url, `${I}/reportes/escandallos?fecha=${TODAY}`, ana)).json());
+    expect([sheets.date, sheets.type, sheets.entries]).toEqual([null, 'compuesto', []]);
+    const badSheets = await call(h.url, `${I}/reportes/escandallos?tipo=insumo&fecha=2099-01-01`, ana);
+    expect([badSheets.status, Object.keys(validationErrorSchema.parse(await badSheets.json()).error.fields ?? {}).sort()]).toEqual([422, ['fecha', 'tipo']]);
+    expect((await call(h.url, `${I}/reportes/escandallos/${masa.id}`, ana)).status).toBe(404);
+    expect((await call(h.url, `${I}/reportes/escandallos/999`, ana)).status).toBe(404);
     const badConsumption = await call(h.url, `${I}/reportes/consumo?categoria=999`, ana);
     expect([badConsumption.status, Object.keys(validationErrorSchema.parse(await badConsumption.json()).error.fields ?? {})]).toEqual([422, ['categoria']]);
     expect([h.inventoryStore.state.documents.length, h.inventoryStore.state.movements.length]).toEqual([documents, movements]);

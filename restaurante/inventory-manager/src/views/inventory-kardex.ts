@@ -110,10 +110,13 @@ export function quantityWithUnit(quantity: string, unit: string | null): string 
 
 
 const costText = (cost: string | null, baseUnit: string | null): string => (cost === null ? 'Sin costo' : `${unitCost(cost)}${baseUnit ? ` / ${baseUnit}` : ''}`);
-const dayText = (day: string): string => {
+/** `AAAA-MM-DD` -> «dd/mm/aaaa», el formato del control de fecha (OBS-32): lo comparten las vistas del inventario. */
+export const dayText = (day: string): string => {
   const [year, month, date] = day.split('-');
   return `${date}/${month}/${year}`;
 };
+/** Ayuda de un campo de fecha del inventario (OBS-32, RF-T5-9): el formato que muestra el control. */
+export const DATE_HELP = 'Formato dd/mm/aaaa.';
 
 interface KardexViewHelpers {
   render: Renderer['render'];

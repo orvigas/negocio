@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createInventoryRepository,
   createKardexRepository,
+  createRecipeRepository,
   createReportRepository,
   createSupplierRepository,
   formatDecimal,
@@ -54,7 +55,7 @@ async function setup() {
   const at = (day: string, time = '12:00') => {
     clock.now = local(day, time);
   };
-  return { prisma, store, inventory, kardex, suppliers, reports, ana, luis, at, abarrotes, lacteos, masa, queso };
+  return { prisma, store, clock, inventory, kardex, suppliers, reports, ana, luis, at, abarrotes, lacteos, masa, queso };
 }
 
 describe('reportes sobre MySQL (REQ-F-053, PR 1)', () => {
@@ -192,5 +193,42 @@ describe('mermas y consumo sobre MySQL (REQ-F-053, PR 2)', () => {
       ['Tomate', '0.000', '0.00', '0.00'],
     ]);
     expect(await prisma.inventoryDocument.count()).toBe(documents + 1);
+  });
+});
+
+describe('escandallos sobre MySQL (REQ-F-053, PR 3)', () => {
+  it('CA-10 y CA-11: hoy da el costo de la receta; a una fecha, la versión, el CPP y el costo de referencia de entonces', async () => {
+    const { prisma, store, clock, inventory, kardex, reports, ana, at, abarrotes } = await setup();
+    const recipes = createRecipeRepository({ store, now: () => clock.now });
+    at('2026-11-02');
+    const harina = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Harina', baseUnit: 'kg' }, ana);
+    const gas = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Gas', baseUnit: 'kg', inventoriable: false, referenceCost: '10' }, ana);
+    const taco = await inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Taco', baseUnit: 'pza' }, ana);
+    await kardex.createPurchase({ occurredOn: '2026-11-02', lines: [{ itemId: harina.id, quantity: '10', unit: 'kg', amount: '200.00' }] }, ana);
+    const line = (ingredientId: number, quantity: string) => ({ ingredientId, quantity, unit: 'kg', wastePercent: '0' });
+    // Guardada a las 23:30 del 10/11: cuenta en el cierre de ese día.
+    at('2026-11-10', '23:30');
+    const v1 = await recipes.saveVersion(taco.id, { baseVersionId: null, yieldQuantity: '1', lines: [line(harina.id, '0.1'), line(gas.id, '0.05')] }, ana);
+    at('2026-11-11', '00:10');
+    await kardex.createPurchase({ occurredOn: '2026-11-11', lines: [{ itemId: harina.id, quantity: '10', unit: 'kg', amount: '400.00' }] }, ana);
+    await inventory.updateItem(gas.id, { version: gas.version, name: gas.name, categoryId: abarrotes.id, baseUnit: 'kg', referenceCost: '20' }, ana);
+    const v2 = await recipes.saveVersion(taco.id, { baseVersionId: v1.version.id, yieldQuantity: '1', lines: [line(harina.id, '0.2'), line(gas.id, '0.05')] }, ana);
+    at('2026-12-03');
+    const documents = await prisma.inventoryDocument.count();
+
+    const today = await reports.costSheet(taco.id);
+    expect([today.current?.version.id, c4(today.current?.cost.unitCost ?? null), c4((await recipes.getRecipe(taco.id)).current?.cost.unitCost ?? null)]).toEqual([v2.version.id, '7.0000', '7.0000']);
+    const past = await reports.costSheet(taco.id, { date: '2026-11-10' });
+    expect([past.current?.version.id, past.current?.cost.lines.map((entry) => [c4(entry.unitCost), entry.source]), c4(past.current?.cost.unitCost ?? null)]).toEqual([
+      v1.version.id,
+      [
+        ['20.0000', 'cpp'],
+        ['10.0000', 'referencia'],
+      ],
+      '2.5000',
+    ]);
+    expect((await reports.costSheets({ date: '2026-11-09' })).entries).toEqual([]);
+    expect((await reports.costSheets({ date: '2026-11-10' })).entries.map((entry) => entry.item.name)).toEqual(['Taco']);
+    expect(await prisma.inventoryDocument.count()).toBe(documents);
   });
 });

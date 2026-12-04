@@ -120,8 +120,11 @@ function readListFilter(filter: RecipeListFilterInput): { type: ItemType | null;
   return { type: type as ItemType | null, q, page: page ?? 1 };
 }
 
-/** Artículos de las vigentes y de sus ingredientes, y el mapa de vigentes por artículo. */
-async function loadCatalog(reader: InventoryStoreReader) {
+/**
+ * Artículos de las vigentes y de sus ingredientes, y el mapa de vigentes por artículo. También lo usa el
+ * escandallo de hoy (REQ-F-053, DT-T5-10), para que dé exactamente el costo de la pantalla de la receta (CA-10).
+ */
+export async function loadCostCatalog(reader: InventoryStoreReader) {
   const current = await reader.currentRecipes();
   const ids = new Set<number>();
   for (const version of current) {
@@ -156,7 +159,7 @@ export function createRecipeRepository({ store, now = () => new Date() }: { stor
     async listRecipes(filter = {}) {
       const query = readListFilter(filter);
       return store.read(async (reader) => {
-        const { current, items, recipes, cpp } = await loadCatalog(reader);
+        const { current, items, recipes, cpp } = await loadCostCatalog(reader);
         const calculator = createCostCalculator({ items, recipes, cpp });
         const entries: RecipeListEntry[] = [];
         for (const version of current) {
@@ -182,7 +185,7 @@ export function createRecipeRepository({ store, now = () => new Date() }: { stor
     getRecipe(itemId) {
       return store.read(async (reader) => {
         const item = await requireRecipeItem(reader, itemId);
-        const [{ items, recipes, cpp }, versions] = await Promise.all([loadCatalog(reader), reader.recipeVersions(itemId)]);
+        const [{ items, recipes, cpp }, versions] = await Promise.all([loadCostCatalog(reader), reader.recipeVersions(itemId)]);
         const version = recipes.get(itemId) ?? null;
         const ingredients = await reader.itemsByIds(ingredientIdsOf(versions));
         const current = version ? { version, cost: createCostCalculator({ items, recipes, cpp }).recipeCost(version) } : null;

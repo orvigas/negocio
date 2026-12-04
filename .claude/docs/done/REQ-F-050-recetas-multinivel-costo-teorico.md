@@ -48,7 +48,7 @@ Aprobado por el usuario (versión 1, fecha 2026-11-19): "si lo valido" (en respu
 
 ## Marco
 
-- Ticket T2 de la épica de inventario. El marco (D-1 a D-4, PV-1 a PV-14, RN-1 a RN-16, glosario y partición) está en REQ-F-049 (`.claude/docs/in-progress/REQ-F-049-epica-inventario-catalogo-articulos.md`, versión vigente en la rama `epic/inventario`).
+- Ticket T2 de la épica de inventario. El marco (D-1 a D-4, PV-1 a PV-14, RN-1 a RN-16, glosario y partición) está en REQ-F-049 (`.claude/docs/done/REQ-F-049-epica-inventario-catalogo-articulos.md`, versión vigente en la rama `epic/inventario`).
 - Depende de T1 (REQ-F-049), completo en `epic/inventario` (PR #183).
 - Respeta el "Plan técnico de T2 a T5 (aprobado 2026-11-19)" de REQ-F-049 (DT-1, DT-5 a DT-15 y P-1 a P-8), con las desviaciones C-1 a C-7 de este ticket, validadas por el usuario.
 - Los PR van a `epic/inventario` (D-4, `.claude/rules/git.md`).

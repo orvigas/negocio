@@ -238,6 +238,13 @@ export interface InventoryStoreReader {
   documentAuthors(): Promise<{ id: number; name: string }[]>;
   /** Mermas y consumo (REQ-F-053): sumas por artículo del filtro, por id de artículo. */
   sumMovements(query: MovementSumQuery): Promise<MovementSum[]>;
+  /**
+   * Escandallo a una fecha (REQ-F-053, DT-T5-10): versiones de receta vigentes en el instante anterior a `at`
+   * (`valid_from < at` y `valid_to` nula o `>= at`), con sus líneas.
+   */
+  recipeVersionsAt(at: Date): Promise<RecipeVersion[]>;
+  /** Escandallo a una fecha: cambios del historial de artículos posteriores a `at` (`at >= at`), del más antiguo al más reciente. */
+  itemChangesSince(at: Date): Promise<StoredInventoryChange[]>;
 
   // --- Conteos físicos (REQ-F-052, RF-T4-4) ---
   getCount(id: number): Promise<InventoryCount | null>;

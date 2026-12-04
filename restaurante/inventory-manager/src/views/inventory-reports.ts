@@ -2,6 +2,8 @@ import {
   INVENTORY_MOVEMENT_TYPES,
   INVENTORY_WASTE_REASONS,
   type ConsumptionReportResponse,
+  type CostSheetDetailResponse,
+  type CostSheetListResponse,
   type InventoryItemType,
   type KardexReportResponse,
   type PriceHistoryResponse,
@@ -16,13 +18,14 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { TYPE_LABELS, itemPath } from './inventory.ts';
-import { REORDER_PATH, documentPath, quantityWithUnit, signedMoney, unitCost } from './inventory-kardex.ts';
+import { DATE_HELP, REORDER_PATH, dayText, documentPath, quantityWithUnit, signedMoney, unitCost } from './inventory-kardex.ts';
 import { OUTFLOW_REASON_LABELS } from './inventory-documents.ts';
-import { money } from './inventory-recipes.ts';
+import { SOURCE_LABELS, money } from './inventory-recipes.ts';
 
 /**
  * Reportes del inventario en el admin (REQ-F-053, T5; PR 1): índice, Kardex filtrable, valorización
- * (actual y al cierre de un día), compras y evolución de precios; PR 2: mermas y consumo de insumos clave.
+ * (actual y al cierre de un día), compras y evolución de precios; PR 2: mermas y consumo de insumos clave; PR 3:
+ * escandallos de hoy y al cierre de un día pasado.
  * Solo administradores y gerentes (RN-T5-10).
  * Formularios GET (los filtros van en la URL: atrás y recargar los conservan), tablas con `caption` y
  * encabezados `th`, estados con texto y sin JavaScript (CA-15). Bloque BEM propio `report-table` (OBS-25).
@@ -36,6 +39,8 @@ export const PURCHASE_REPORT_PATH = `${REPORTS_PATH}/compras`;
 export const PRICE_REPORT_PATH = `${REPORTS_PATH}/precios`;
 export const WASTE_REPORT_PATH = `${REPORTS_PATH}/mermas`;
 export const CONSUMPTION_REPORT_PATH = `${REPORTS_PATH}/consumo`;
+export const COST_SHEETS_PATH = `${REPORTS_PATH}/escandallos`;
+export const costSheetPath = (itemId: number): string => `${COST_SHEETS_PATH}/${itemId}`;
 
 const MOVEMENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   saldo_inicial: 'Saldo inicial',
@@ -51,13 +56,6 @@ const MOVEMENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   devolucion_venta: 'Devolución de venta',
 });
 const COST_BASIS_LABELS: Readonly<Record<string, string>> = Object.freeze({ con_iva: 'Con IVA', sin_iva: 'Sin IVA' });
-const DATE_HELP = 'Formato dd/mm/aaaa.';
-
-/** `AAAA-MM-DD` -> «dd/mm/aaaa» (el formato del control de fecha). */
-export const dayText = (day: string): string => {
-  const [year, month, date] = day.split('-');
-  return `${date}/${month}/${year}`;
-};
 
 /** Variación de un costo con signo («-1.5000» -> «−$1.5000»; «2.0000» -> «+$2.0000»). */
 function signedCost(text: string): string {
@@ -165,6 +163,9 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
   const dateInput = (name: string, label: string, value: string, error: string | undefined, today: string) => input(name, label, value, error, DATE_HELP, [['type', 'date'], ...(today ? ([['max', today]] as [string, string][]) : [])]);
   /** Valor de una celda de Mermas o Consumo: «Sin costo» si todas sus líneas carecen de costo, nunca $0.00 (RN-T5-5). */
   const costCell = (value: string | null) => (value === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(signedMoney(value), RIGHT));
+  /** «Sin costo (falta 1)» o «Sin costo (faltan N)», como la lista de recetas. */
+  const missingText = (count: number) => (count === 1 ? 'Sin costo (falta 1)' : `Sin costo (faltan ${count})`);
+  const perUnit = (cost: string, unit: string | null) => `${unitCost(cost)}${unit ? ` por ${unit}` : ''}`;
   const categorySelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined) =>
     select('categoria', 'Categoría', [option('', 'Todas', current), ...(options?.categories ?? []).map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, current))], error);
   const itemSelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined, all: string) =>
@@ -236,6 +237,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         { href: PRICE_REPORT_PATH, label: 'Evolución de precios', text: 'Costo por unidad base de cada compra de un artículo y su variación frente a la anterior.' },
         { href: WASTE_REPORT_PATH, label: 'Mermas', text: 'Pérdidas de un periodo por fecha del hecho, por motivo y artículo, al costo de salida.' },
         { href: CONSUMPTION_REPORT_PATH, label: 'Consumo de insumos clave', text: 'Cuánto salió de cada insumo clave por producción, merma y consumo interno, con las diferencias aparte.' },
+        { href: COST_SHEETS_PATH, label: 'Escandallos', text: 'Costo por porción de cada platillo con su receta, hoy o al cierre de un día pasado, por ingrediente.' },
         { href: REORDER_PATH, label: 'Por reordenar', text: 'Artículos en Crítico o por reordenar (stock crítico).' },
       ];
       return reportPage('Reportes', context, render('pages/inventory-reports', { intro: 'Consultas de solo lectura del inventario. Ningún reporte requiere ventas.', items: join(items.map((item) => render('partials/report-link-item', item))) }));
@@ -578,6 +580,110 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         'Cuánto salió de cada insumo clave en un periodo, por fecha del hecho, en cantidad (unidad base) y valor. Por defecto, el mes en curso; como mucho 366 días.',
         CONSUMPTION_REPORT_PATH,
         'Filtrar el consumo',
+        filters,
+        errors,
+        parts,
+      );
+    },
+
+    /** Escandallos (RF-T5-8): recetas vigentes hoy o al cierre de un día pasado, con su costo (RN-T5-6). */
+    costSheetList({ context, filter, today, data, errors = {} }: { context: PageContext; filter: { fecha: string; tipo: string }; today: string; data: CostSheetListResponse | null; errors?: Record<string, string> }): SafeHtml {
+      const filters = join([
+        dateInput('fecha', 'Al cierre del día (vacío: hoy)', filter.fecha, errors.fecha, today),
+        select('tipo', 'Tipo', [option('', 'Compuestos', filter.tipo), option('intermedio', 'Intermedios', filter.tipo)], errors.tipo),
+      ]);
+      const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
+      if (data) {
+        const when = data.date === null ? 'hoy' : `al cierre del ${dayText(data.date)}`;
+        const detailHref = (itemId: number) => (data.date === null ? costSheetPath(itemId) : `${costSheetPath(itemId)}?${new URLSearchParams({ fecha: data.date }).toString()}`);
+        const rows =
+          data.entries.length > 0
+            ? table(
+                'cost-sheets-caption',
+                `Escandallos de ${data.type === 'intermedio' ? 'los Intermedios' : 'los Compuestos'} ${when}`,
+                ['Artículo', ['Versión', 'text-right'], ['Costo total', 'text-right'], ['Rendimiento', 'text-right'], ['Costo por unidad', 'text-right']],
+                data.entries.map((entry) =>
+                  row([
+                    headCell(link(detailHref(entry.item.id), entry.item.name)),
+                    cell(`v${entry.version.number}`, RIGHT),
+                    entry.total === null ? cellHtml(state(missingText(entry.missing.length), 'no-cost'), 'text-right') : cell(unitCost(entry.total), RIGHT),
+                    cell(quantityWithUnit(entry.yieldQuantity, entry.item.baseUnit), RIGHT),
+                    entry.unitCost === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(perUnit(entry.unitCost, entry.item.baseUnit), RIGHT),
+                  ]),
+                ),
+              )
+            : null;
+        Object.assign(
+          parts,
+          listing(data.page, ['receta', 'recetas'], data.date === null ? 'No hay recetas vigentes de este tipo.' : 'Ese día no había recetas vigentes de este tipo.', rows, (number) => queryHref(COST_SHEETS_PATH, filter, number)),
+        );
+        parts.extra = render('partials/inventory-paragraph', {
+          text:
+            data.date === null
+              ? 'Hoy: el mismo costo que la pantalla de cada receta (CPP de las existencias, costo de referencia o la receta del Intermedio).'
+              : 'Al cierre del día: la versión de receta vigente entonces, el CPP del último movimiento hasta ese día y el costo de referencia de esa fecha. Los nombres son los actuales.',
+        });
+      }
+      return listPage(
+        context,
+        'Escandallos',
+        'Costo de cada platillo con su receta vigente, por porción (unidad base), con 4 decimales. Hoy o al cierre de un día pasado (hora del negocio). Un costo que falta nunca se toma como 0.',
+        COST_SHEETS_PATH,
+        'Filtrar los escandallos',
+        filters,
+        errors,
+        parts,
+      );
+    },
+
+    /** Escandallo de un artículo por ingrediente: cantidad bruta, costo unitario, fuente e importe. */
+    costSheetDetail({ context, itemId, fecha, today, data, errors = {} }: { context: PageContext; itemId: number; fecha: string; today: string; data: CostSheetDetailResponse | null; errors?: Record<string, string> }): SafeHtml {
+      const filters = dateInput('fecha', 'Al cierre del día (vacío: hoy)', fecha, errors.fecha, today);
+      const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
+      const current = data?.current ?? null;
+      if (data && current === null) {
+        parts.results = render('partials/empty', { text: `${data.item.name} no tenía receta vigente ${data.date === null ? 'hoy' : `al cierre del ${dayText(data.date)}`}.` });
+      }
+      if (data && current !== null) {
+        const when = data.date === null ? 'hoy' : `al cierre del ${dayText(data.date)}`;
+        const costOrMissing = (value: string | null) => (value === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(unitCost(value), RIGHT));
+        parts.summary = `Versión ${current.version.number}. Rinde ${quantityWithUnit(current.yieldQuantity, data.item.baseUnit)}. Costo por unidad: ${current.unitCost === null ? 'Sin costo' : perUnit(current.unitCost, data.item.baseUnit)}.`;
+        parts.results = table(
+          'cost-sheet-caption',
+          `Escandallo de ${data.item.name} ${when}, por ingrediente`,
+          ['Ingrediente', ['Cantidad bruta', 'text-right'], ['Costo unitario', 'text-right'], 'Fuente', ['Importe', 'text-right']],
+          current.lines.map((line) =>
+            row([
+              headCell(link(itemPath(line.ingredient.id), line.ingredient.name)),
+              cell(quantityWithUnit(line.grossQuantity, line.ingredient.baseUnit), RIGHT),
+              costOrMissing(line.unitCost),
+              cell(SOURCE_LABELS[line.source]),
+              costOrMissing(line.cost),
+            ]),
+          ),
+          [headText('Costo total'), cell(''), cell(''), cell(''), costOrMissing(current.total)],
+        );
+        parts.extra = join([
+          ...(current.missing.length > 0
+            ? [
+                notice({
+                  tone: 'error',
+                  title: current.missing.length === 1 ? 'Sin costo: falta el costo de 1 ingrediente.' : `Sin costo: falta el costo de ${current.missing.length} ingredientes.`,
+                  paragraphs: current.missing.map((missing) => (missing.path.length > 1 ? `${missing.name} (en ${missing.path.join(' → ')})` : missing.name)),
+                }),
+              ]
+            : []),
+          render('partials/inventory-paragraph', {
+            text: data.date === null ? 'Hoy coincide con la pantalla de la receta.' : 'Versión, CPP y costo de referencia de esa fecha; los nombres son los actuales.',
+          }),
+        ]);
+      }
+      return listPage(
+        context,
+        data ? `Escandallo: ${data.item.name}` : 'Escandallo',
+        'Costo de la receta por ingrediente, con 4 decimales, hoy o al cierre de un día pasado (hora del negocio). Fuente: CPP de las existencias, costo de referencia o la receta del Intermedio.',
+        costSheetPath(itemId),
+        'Elegir la fecha',
         filters,
         errors,
         parts,

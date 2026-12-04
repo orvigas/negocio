@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED (PR 2 de 3, ronda 2, rama `feature/REQ-F-053-reportes-inventario-mermas-consumo`, sin commit). DEF-002 y DEF-003 corregidos y verificados. Queda DEF-004 (MINOR, no bloquea): la fila de totales de Consumo no muestra el aviso «N líneas sin costo». Ver "QA Report > PR 2: ronda 2". QR-2 se deja como en el Kardex, por decisión del usuario. El PR 1 (#218) está mergeado en `main` (`173a279`).
+READY_FOR_MERGE (PR 2 de 3): commit `f792d12` y PR #219 (https://github.com/orvigas/negocio/pull/219) hacia `main`, pendiente de que el CI quede en verde y de que el usuario lo revise y lo mergee. DEF-004 (MINOR) queda como observación abierta, por decisión del usuario. El PR 1 (#218) está mergeado en `main` (`173a279`).
 
 ## Aprobación
 
@@ -1916,3 +1916,4 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
   - axe en 0 a 360 y 1280 px. Reportes del PR 1 idénticos a `main`. `build:css`, `typecheck`, `lint` y `npm test` en 0.
   - Nuevo DEF-004 (MINOR, no bloquea): la fila de totales de Consumo no muestra el aviso «N líneas sin costo».
   - Limpieza comprobada. NotebookLM no expone herramientas en la sesión.
+- 2026-12-03, senior-fullstack: DEF-004 se anota como observación abierta ("A: anotar y seguir (Recomendado)"). Commit `f792d12` (`feat: añade la marca de insumo clave y los reportes de mermas y consumo del inventario`) y PR #219 (https://github.com/orvigas/negocio/pull/219) hacia `main`, abierto como borrador. Estado: `READY_FOR_MERGE`. El CI se valida al marcar el PR como listo, y su resultado se registra en el cierre (T5), porque no se suben commits después de `gh pr ready`.

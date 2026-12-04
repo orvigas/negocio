@@ -63,6 +63,8 @@ export interface InventoryItem {
   minQuantity: bigint | null;
   /** Punto de reorden en la unidad base, escala 3 (REQ-F-052, RN-T4-6); null: sin punto de reorden. */
   reorderPoint: bigint | null;
+  /** «Insumo clave» (REQ-F-053, RF-T5-7): entra en el reporte de consumo. Nunca en un padre ni en un Compuesto. */
+  keyInput: boolean;
 }
 
 /** Campos editables ya validados y normalizados. */
@@ -90,6 +92,8 @@ export interface ItemFieldsInput {
   minQuantity?: unknown;
   /** Texto decimal (≥ 0, 3 decimales, ≥ mínimo) o null/'' para quitarlo (REQ-F-052). Ausente: no cambia. */
   reorderPoint?: unknown;
+  /** «Insumo clave» (REQ-F-053): booleano. Ausente: no cambia (en un alta, false). */
+  keyInput?: unknown;
 }
 
 export type ItemFieldsResult = { ok: true; value: ItemFields } | { ok: false; errors: FieldErrors };
@@ -212,4 +216,21 @@ export function costFieldErrors(kind: ItemKind, type: ItemType, referenceCost: b
   }
   if (!inventoriable && !NON_INVENTORIABLE_TYPES.includes(type)) errors.inventoriable = 'Solo un Insumo puede no llevar existencias.';
   return errors;
+}
+
+// --- Insumo clave (REQ-F-053, RF-T5-7 y DT-T5-9) ---------------------------------------------
+
+/** Tipos que admiten la marca «Insumo clave»: los que llevan existencias. Nunca un padre ni un Compuesto. */
+export const KEY_INPUT_TYPES: readonly ItemType[] = Object.freeze(['insumo', 'intermedio', 'reventa']);
+
+export function readKeyInput(raw: unknown): { value: boolean } | { error: string } {
+  return typeof raw === 'boolean' ? { value: raw } : { error: 'Indica si es insumo clave (sí o no).' };
+}
+
+/** Error del campo `keyInput` si la marca no se admite en esa clase y tipo; null si se admite o no está marcada. */
+export function keyInputError(kind: ItemKind, type: ItemType, keyInput: boolean): string | null {
+  if (!keyInput) return null;
+  if (kind === 'parent') return 'Un artículo padre no lleva la marca: va en cada variante.';
+  if (!KEY_INPUT_TYPES.includes(type)) return 'Un Compuesto no puede ser insumo clave.';
+  return null;
 }

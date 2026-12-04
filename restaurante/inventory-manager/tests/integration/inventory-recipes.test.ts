@@ -15,7 +15,7 @@ const AT = '2026-11-19T10:00:00-06:00';
 let next = 100;
 
 function addItem(h: Harness, name: string, type: InventoryItem['type'], extra: Partial<InventoryItem> = {}): InventoryItem {
-  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, ...extra };
+  const item: InventoryItem = { id: ++next, kind: 'simple', type, parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, keyInput: false, ...extra };
   h.api.inventory.items.push(item);
   return item;
 }

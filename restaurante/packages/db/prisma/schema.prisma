@@ -453,6 +453,8 @@ model InventoryItem {
   minQuantity    Decimal?                 @map("min_quantity") @db.Decimal(13, 3)
   /// Punto de reorden en la unidad base (REQ-F-052, RN-T4-6); null: sin punto de reorden. ≥ mínimo.
   reorderPoint   Decimal?                 @map("reorder_point") @db.Decimal(13, 3)
+  /// «Insumo clave» (REQ-F-053, RF-T5-7): entra en el reporte de consumo. Nunca en un padre ni en un Compuesto.
+  keyInput       Boolean                  @default(false) @map("key_input")
   parent         InventoryItem?           @relation("variants", fields: [parentId], references: [id], onDelete: Restrict)
   variants       InventoryItem[]          @relation("variants")
   category       InventoryCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)

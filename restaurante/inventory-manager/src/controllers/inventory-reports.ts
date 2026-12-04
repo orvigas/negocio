@@ -3,12 +3,12 @@ import type { Logger } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import type { Views } from '../views/index.ts';
-import { KARDEX_REPORT_PATH, PRICE_REPORT_PATH, PURCHASE_REPORT_PATH, REPORTS_PATH, VALUATION_REPORT_PATH } from '../views/inventory-reports.ts';
+import { CONSUMPTION_REPORT_PATH, KARDEX_REPORT_PATH, PRICE_REPORT_PATH, PURCHASE_REPORT_PATH, REPORTS_PATH, VALUATION_REPORT_PATH, WASTE_REPORT_PATH } from '../views/inventory-reports.ts';
 import { createControllerKit, type Ctx } from './common.ts';
 import { createInventoryAccess, queryText } from './inventory-common.ts';
 
 /**
- * Pantallas de los reportes del inventario (REQ-F-053, T5; PR 1), solo para administradores y gerentes
+ * Pantallas de los reportes del inventario (REQ-F-053, T5; PR 1 y PR 2: mermas y consumo), solo para administradores y gerentes
  * (RN-T5-10; Cocina y el editor reciben 403). Todas son GET de solo lectura: los filtros van en la URL,
  * así atrás y recargar los conservan. Sin sesión, al acceso volviendo a la misma pantalla con su query.
  * Un filtro inválido (422) se muestra en su campo y sin datos (CA-12); con la API caída, 503 (CA-17).
@@ -23,6 +23,8 @@ export interface ReportController {
   valuation: Handler;
   purchases: Handler;
   prices: Handler;
+  waste: Handler;
+  consumption: Handler;
 }
 
 export function createReportController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): ReportController {
@@ -105,6 +107,33 @@ export function createReportController({ config, api, views, logger }: { config:
       const errors = fieldErrors(result);
       if (errors) return send(ctx, 422, views.priceReport({ context: auth, filter, options: optionsOf(options), data: null, errors }));
       return apiFailure(ctx, result, auth, PRICE_REPORT_PATH, 'inventory-reports');
+    },
+
+    async waste(ctx) {
+      const auth = await inventorySession(ctx, WASTE_REPORT_PATH);
+      if (!auth) return;
+      const q = ctx.query;
+      const filter = { desde: queryText(q.desde), hasta: queryText(q.hasta), articulo: queryText(q.articulo), categoria: queryText(q.categoria), motivo: queryText(q.motivo), usuario: queryText(q.usuario) };
+      const [result, options] = await Promise.all([
+        api.wasteReport(credentials(auth), { from: filter.desde, to: filter.hasta, itemId: filter.articulo, categoryId: filter.categoria, reason: filter.motivo, actorId: filter.usuario }),
+        api.reportOptions(credentials(auth)),
+      ]);
+      if (result.ok) return send(ctx, 200, views.wasteReport({ context: auth, filter, options: optionsOf(options), data: result.data }));
+      const errors = fieldErrors(result);
+      if (errors) return send(ctx, 422, views.wasteReport({ context: auth, filter, options: optionsOf(options), data: null, errors }));
+      return apiFailure(ctx, result, auth, WASTE_REPORT_PATH, 'inventory-reports');
+    },
+
+    async consumption(ctx) {
+      const auth = await inventorySession(ctx, CONSUMPTION_REPORT_PATH);
+      if (!auth) return;
+      const q = ctx.query;
+      const filter = { desde: queryText(q.desde), hasta: queryText(q.hasta), categoria: queryText(q.categoria) };
+      const [result, options] = await Promise.all([api.consumptionReport(credentials(auth), { from: filter.desde, to: filter.hasta, categoryId: filter.categoria }), api.reportOptions(credentials(auth))]);
+      if (result.ok) return send(ctx, 200, views.consumptionReport({ context: auth, filter, options: optionsOf(options), data: result.data }));
+      const errors = fieldErrors(result);
+      if (errors) return send(ctx, 422, views.consumptionReport({ context: auth, filter, options: optionsOf(options), data: null, errors }));
+      return apiFailure(ctx, result, auth, CONSUMPTION_REPORT_PATH, 'inventory-reports');
     },
   });
 }

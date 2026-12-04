@@ -360,7 +360,7 @@ export interface ImportPlan {
 async function allItems(reader: InventoryStoreReader): Promise<InventoryItem[]> {
   const items: InventoryItem[] = [];
   for (let page = 1; ; page += 1) {
-    const result = await reader.listItems({ status: 'all', type: null, categoryId: null, q: null, page, pageSize: PAGE_SIZE });
+    const result = await reader.listItems({ status: 'all', type: null, categoryId: null, q: null, keyInput: null, page, pageSize: PAGE_SIZE });
     items.push(...result.items);
     if (result.items.length === 0 || items.length >= result.total) return items;
   }
@@ -544,6 +544,8 @@ export async function planImport(reader: InventoryStoreReader, file: ImportFile,
       inventoriable: inventoriable.value,
       minQuantity: null,
       reorderPoint: null,
+      // REQ-F-053 (DT-T5-9): la importación no marca insumos clave.
+      keyInput: false,
     };
     itemRefByKey.set(fields.nameKey, { kind: 'new', index: plannedItems.length });
     plannedItems.push({ provisionalId, kind, item, categoryRef: entry.category, parentRef: entry.parent, fila });

@@ -10,10 +10,10 @@ import { kardexDocumentSchema, kardexMovementSchema } from './inventory-kardex.t
  *
  * - Filtros en la query, con claves en español: `desde` y `hasta` (`AAAA-MM-DD`, días de BUSINESS_TIMEZONE;
  *   por defecto, del día 1 del mes en curso a hoy; como mucho 366 días), `articulo`, `categoria`, `tipo`,
- *   `usuario`, `documento`, `proveedor`, `fecha` y `pagina`. Un filtro inválido o un id que no existe es un
+ *   `usuario`, `documento`, `proveedor`, `motivo`, `fecha` y `pagina`. Un filtro inválido o un id que no existe es un
  *   422 `VALIDATION_FAILED` con `fields` por parámetro (sin datos parciales). Los parámetros desconocidos se
  *   ignoran.
- * - Kardex filtrable y valorización usan la fecha de registro; compras y precios, la fecha del hecho.
+ * - Kardex filtrable y valorización usan la fecha de registro; compras, precios, mermas y consumo, la fecha del hecho.
  * - Cantidades con 3 decimales, costos con 4 y valores e importes con 2 (ya redondeados una vez: los
  *   subtotales y totales son la suma de las filas, DT-T3-8). Un costo que falta es `null`, nunca 0.
  */
@@ -26,6 +26,8 @@ export const inventoryReportPaths = Object.freeze({
   valuation: `${REPORTS_PREFIX}/valorizacion`,
   purchases: `${REPORTS_PREFIX}/compras`,
   prices: (itemId: number) => `${REPORTS_PREFIX}/precios/${itemId}`,
+  waste: `${REPORTS_PREFIX}/mermas`,
+  consumption: `${REPORTS_PREFIX}/consumo`,
 });
 
 const id = z.number().int().positive();
@@ -98,6 +100,49 @@ export const priceHistoryResponseSchema = z.object({
   ),
 });
 export type PriceHistoryResponse = z.infer<typeof priceHistoryResponseSchema>;
+
+/** `value` null: todas las líneas de la celda son sin costo («Sin costo», nunca 0; RN-T5-5). */
+const costValue = valueText.nullable();
+const amountSchema = z.object({ quantity: quantityText, value: costValue, noCostLines: z.number().int().nonnegative() });
+export type ReportAmount = z.infer<typeof amountSchema>;
+
+/** Mermas (RF-T5-5): filas por motivo y artículo (cantidad perdida y valor al costo de salida), subtotales por motivo y por artículo, y total. */
+export const wasteReportResponseSchema = z.object({
+  range,
+  rows: z.array(amountSchema.extend({ reason: z.string(), item: reportItemSchema })),
+  byReason: z.array(z.object({ reason: z.string(), count: z.number().int().nonnegative(), value: costValue, noCostLines: z.number().int().nonnegative() })),
+  byItem: z.array(z.object({ item: reportItemSchema, value: costValue, noCostLines: z.number().int().nonnegative() })),
+  total: z.object({ value: costValue, noCostLines: z.number().int().nonnegative() }),
+});
+export type WasteReportResponse = z.infer<typeof wasteReportResponseSchema>;
+
+/** Consumo de los insumos clave (RF-T5-6): columnas por tipo; `sale` siempre null hasta E2; las diferencias, aparte del total. */
+export const consumptionReportResponseSchema = z.object({
+  range,
+  rows: z.array(
+    z.object({
+      item: reportItemSchema.extend({ inventoriable: z.boolean() }),
+      production: amountSchema,
+      waste: amountSchema,
+      internalUse: amountSchema,
+      differences: amountSchema,
+      sale: z.null(),
+      total: amountSchema,
+    }),
+  ),
+  totals: z.object({ production: amountSchema, waste: amountSchema, internalUse: amountSchema, differences: amountSchema, total: amountSchema }),
+});
+export type ConsumptionReportResponse = z.infer<typeof consumptionReportResponseSchema>;
+
+/** Query de las mermas. */
+export interface WasteReportFilter {
+  from?: string;
+  to?: string;
+  itemId?: string;
+  categoryId?: string;
+  reason?: string;
+  actorId?: string;
+}
 
 /** Query del Kardex filtrable. */
 export interface KardexReportFilter {

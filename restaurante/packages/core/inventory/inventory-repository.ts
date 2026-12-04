@@ -21,7 +21,9 @@ import {
   costFieldErrors,
   isItemKind,
   isItemType,
+  keyInputError,
   readInventoriable,
+  readKeyInput,
   readReferenceCost,
   skuKey,
   unitsSnapshot,
@@ -111,6 +113,8 @@ export interface ItemListFilterInput {
   type?: unknown;
   categoryId?: unknown;
   q?: unknown;
+  /** REQ-F-053: true, solo los marcados como «Insumo clave»; ausente o false, todos. */
+  keyInput?: unknown;
   page?: unknown;
 }
 
@@ -197,6 +201,7 @@ function itemSnapshot(item: InventoryItem): Record<string, unknown> {
     inventoriable: item.inventoriable,
     minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
     reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
+    keyInput: item.keyInput,
   };
 }
 
@@ -214,6 +219,23 @@ function readCostInput(input: ItemFieldsInput, fallback: { referenceCost: bigint
     else inventoriable = parsed.value;
   }
   return { referenceCost, inventoriable };
+}
+
+/** Marca «Insumo clave» de la entrada (REQ-F-053); ausente: `fallback` (alta: false). */
+function readKeyInputOf(input: ItemFieldsInput, fallback: boolean, errors: FieldErrors): boolean {
+  if (input.keyInput === undefined) return fallback;
+  const parsed = readKeyInput(input.keyInput);
+  if ('error' in parsed) {
+    errors.keyInput = parsed.error;
+    return fallback;
+  }
+  return parsed.value;
+}
+
+/** Error de la marca en esa clase y tipo, en `errors`. */
+function checkKeyInput(kind: ItemKind, type: ItemType, keyInput: boolean, errors: FieldErrors): void {
+  const message = keyInputError(kind, type, keyInput);
+  if (message !== null) errors.keyInput = message;
 }
 
 function diff(before: Record<string, unknown> | null, after: Record<string, unknown>): FieldChange[] {
@@ -239,7 +261,7 @@ async function asFieldErrors<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-function readFilter(filter: ItemListFilterInput): { status: ItemStatus; type: ItemType | null; categoryId: number | null; q: string | null; page: number } {
+function readFilter(filter: ItemListFilterInput): { status: ItemStatus; type: ItemType | null; categoryId: number | null; q: string | null; keyInput: boolean | null; page: number } {
   const errors: FieldErrors = {};
   const status = filter.status ?? 'active';
   if (!(ITEM_STATUSES as readonly unknown[]).includes(status)) errors.status = 'Elige activos, inactivos o todos.';
@@ -255,11 +277,13 @@ function readFilter(filter: ItemListFilterInput): { status: ItemStatus; type: It
       if (q !== null && [...q].length > QUERY_MAX) errors.q = `Máximo ${QUERY_MAX} caracteres.`;
     }
   }
+  const keyInput = filter.keyInput === undefined || filter.keyInput === null || filter.keyInput === false ? null : filter.keyInput === true ? true : undefined;
+  if (keyInput === undefined) errors.keyInput = 'Valor no válido.';
   const page = filter.page === undefined || filter.page === null ? 1 : readId(filter.page);
   if (page === null) errors.page = 'La página debe ser un entero positivo.';
   fail(errors);
   // Validados arriba: fail() lanza si alguno no lo es.
-  return { status: status as ItemStatus, type: type as ItemType | null, categoryId, q, page: page ?? 1 };
+  return { status: status as ItemStatus, type: type as ItemType | null, categoryId, q, keyInput: keyInput ?? null, page: page ?? 1 };
 }
 
 export function createInventoryRepository({ store, now = () => new Date() }: { store: InventoryStore; now?: () => Date }): InventoryRepository {
@@ -374,6 +398,8 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
       if (!fields.ok) Object.assign(errors, fields.errors);
       const cost = readCostInput(input, { referenceCost: null, inventoriable: true }, errors);
       if (kind !== null && type !== null) Object.assign(errors, costFieldErrors(kind, type, cost.referenceCost, cost.inventoriable));
+      const keyInput = readKeyInputOf(input, false, errors);
+      if (kind !== null && type !== null) checkKeyInput(kind, type, keyInput, errors);
       if (!fields.ok || kind === null || Object.keys(errors).length > 0) throw new InventoryValidationError(errors);
       const { value } = fields;
 
@@ -386,7 +412,9 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
           type = parent.type;
           categoryId = parent.categoryId;
           // Validado aquí: el tipo de una variante es el del padre.
-          fail(costFieldErrors(kind, type, cost.referenceCost, cost.inventoriable));
+          const variantErrors = costFieldErrors(kind, type, cost.referenceCost, cost.inventoriable);
+          checkKeyInput(kind, type, keyInput, variantErrors);
+          fail(variantErrors);
         }
         // Validados arriba (o heredados del padre): categoryId y type ya no son null.
         await activeCategory(tx, categoryId as number);
@@ -401,6 +429,7 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
           // REQ-F-052: los umbrales se definen al editar el artículo.
           minQuantity: null,
           reorderPoint: null,
+          keyInput,
           active: true,
           version: 1,
           createdAt: at,
@@ -439,6 +468,8 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
         if (!fields.ok) Object.assign(errors, fields.errors);
         const cost = readCostInput(input, current, errors);
         Object.assign(errors, costFieldErrors(current.kind, current.type, cost.referenceCost, cost.inventoriable));
+        const keyInput = readKeyInputOf(input, current.keyInput, errors);
+        checkKeyInput(current.kind, current.type, keyInput, errors);
         // REQ-F-052 (RF-T4-5, RN-T4-6): umbrales solo en artículos con existencias; editables aunque el
         // artículo esté bloqueado por uso. Si deja de llevar existencias, se quitan (queda en el historial).
         const allowed = thresholdsAllowed({ kind: current.kind, type: current.type, inventoriable: cost.inventoriable });
@@ -455,7 +486,7 @@ export function createInventoryRepository({ store, now = () => new Date() }: { s
         const unitsChanged = fields.value.baseUnit !== current.baseUnit || JSON.stringify(unitsSnapshot(fields.value.units)) !== JSON.stringify(unitsSnapshot(current.units));
         if (unitsChanged && (await tx.isInUse(id))) throw new ItemLockedError();
 
-        const next: InventoryItem = { ...current, ...fields.value, ...cost, ...thresholds, categoryId };
+        const next: InventoryItem = { ...current, ...fields.value, ...cost, ...thresholds, keyInput, categoryId };
         if (diff(itemSnapshot(current), itemSnapshot(next)).length === 0) return current;
         if (fields.value.sku !== null && skuKey(fields.value.sku) !== (current.sku === null ? null : skuKey(current.sku))) await claimSku(tx, fields.value.sku, id, at);
 

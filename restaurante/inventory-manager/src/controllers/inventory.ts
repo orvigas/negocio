@@ -71,7 +71,7 @@ export interface InventoryController {
 const ITEM_BODY_LIMIT = 16 * 1024;
 const SMALL_LIMIT = 4 * 1024;
 const UNIT_FIELDS = Array.from({ length: UNIT_SLOTS }, (_, slot) => [unitField(slot, 'name'), unitField(slot, 'factor')]).flat();
-const ITEM_DATA_FIELDS = ['_csrf', 'action', 'kind', 'name', 'description', 'type', 'categoryId', 'sku', 'baseUnit', 'referenceCost', 'inventoriable', 'minQuantity', 'reorderPoint', ...UNIT_FIELDS];
+const ITEM_DATA_FIELDS = ['_csrf', 'action', 'kind', 'name', 'description', 'type', 'categoryId', 'sku', 'baseUnit', 'referenceCost', 'inventoriable', 'keyInput', 'minQuantity', 'reorderPoint', ...UNIT_FIELDS];
 const ITEM_CREATE_FIELDS = Object.freeze([...ITEM_DATA_FIELDS, 'requestId', 'parentId']);
 const ITEM_UPDATE_FIELDS = Object.freeze([...ITEM_DATA_FIELDS, 'version']);
 const STATUS_FIELDS = Object.freeze(['_csrf', 'version', 'variants', 'recipes']);
@@ -173,7 +173,7 @@ export function createInventoryController({ config, api, views, logger }: { conf
    * hereda la categoría). El costo de referencia y el inventariable (REQ-F-050) solo van si el formulario
    * los mostró (`shown`): en un alta, el costo solo si se escribió.
    */
-  function itemInput(kind: InventoryItemKind, values: ItemFormValues, shown: { referenceCost: boolean; inventoriable: boolean; thresholds: boolean }, mode: 'create' | 'edit') {
+  function itemInput(kind: InventoryItemKind, values: ItemFormValues, shown: { referenceCost: boolean; inventoriable: boolean; thresholds: boolean; keyInput: boolean }, mode: 'create' | 'edit') {
     const { units, slots } = packagingUnits(values);
     const common = { name: values.name, description: values.description };
     const stock = kind === 'parent' ? {} : { sku: values.sku, baseUnit: values.baseUnit, units };
@@ -181,10 +181,12 @@ export function createInventoryController({ config, api, views, logger }: { conf
     const cost = values.referenceCost.trim();
     const referenceCost = mode === 'create' ? (cost === '' ? {} : { referenceCost: cost }) : shown.referenceCost ? { referenceCost: cost === '' ? null : cost } : {};
     const inventoriable = shown.inventoriable ? { inventoriable: values.inventoriable } : {};
+    // REQ-F-053 (RF-T5-7): la casilla «Insumo clave», solo si el formulario la mostró.
+    const keyInput = shown.keyInput ? { keyInput: values.keyInput } : {};
     // REQ-F-052 (RF-T4-5): vacío = sin umbral (null).
     const threshold = (text: string) => (text.trim() === '' ? null : text.trim());
     const thresholds = shown.thresholds ? { minQuantity: threshold(values.minQuantity), reorderPoint: threshold(values.reorderPoint) } : {};
-    return { input: { ...common, ...stock, ...category, ...referenceCost, ...inventoriable, ...thresholds }, slots };
+    return { input: { ...common, ...stock, ...category, ...referenceCost, ...inventoriable, ...keyInput, ...thresholds }, slots };
   }
 
   function domainNotice(message: string): SafeHtml {
@@ -258,9 +260,9 @@ export function createInventoryController({ config, api, views, logger }: { conf
     async items(ctx) {
       const auth = await inventorySession(ctx, ITEMS_PATH);
       if (!auth) return;
-      const filter = { estado: queryText(ctx.query.estado), tipo: queryText(ctx.query.tipo), categoria: queryText(ctx.query.categoria), q: queryText(ctx.query.q) };
+      const filter = { estado: queryText(ctx.query.estado), tipo: queryText(ctx.query.tipo), categoria: queryText(ctx.query.categoria), q: queryText(ctx.query.q), clave: queryText(ctx.query.clave) };
       const [list, categories] = await Promise.all([
-        api.listInventoryItems(credentials(auth), { status: filter.estado, type: filter.tipo, categoryId: filter.categoria, q: filter.q, page: queryText(ctx.query.pagina) }),
+        api.listInventoryItems(credentials(auth), { status: filter.estado, type: filter.tipo, categoryId: filter.categoria, q: filter.q, keyInput: filter.clave, page: queryText(ctx.query.pagina) }),
         categoryOptions(auth),
       ]);
       const errors = fieldErrors(list);

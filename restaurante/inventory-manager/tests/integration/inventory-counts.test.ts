@@ -16,7 +16,7 @@ const AT = '2026-11-26T10:00:00-06:00';
 let next = 800;
 
 function addItem(items: InventoryItem[], name: string, extra: Partial<InventoryItem> = {}): InventoryItem {
-  const item: InventoryItem = { id: ++next, kind: 'simple', type: 'insumo', parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, ...extra };
+  const item: InventoryItem = { id: ++next, kind: 'simple', type: 'insumo', parentId: null, categoryId: 1, name, description: null, sku: null, baseUnit: 'kg', units: [], active: true, version: 1, createdAt: AT, updatedAt: AT, updatedBy: 'Semilla', referenceCost: null, inventoriable: true, minQuantity: null, reorderPoint: null, keyInput: false, ...extra };
   items.push(item);
   return item;
 }

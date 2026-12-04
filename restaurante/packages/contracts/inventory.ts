@@ -114,6 +114,8 @@ export const inventoryItemSchema = z.object({
   minQuantity: decimalText.nullable(),
   /** Punto de reorden en la unidad base (REQ-F-052, RN-T4-6); null: sin punto de reorden. */
   reorderPoint: decimalText.nullable(),
+  /** «Insumo clave» (REQ-F-053, RF-T5-7): entra en el reporte de consumo. */
+  keyInput: z.boolean(),
 });
 export type InventoryItem = z.infer<typeof inventoryItemSchema>;
 
@@ -177,12 +179,14 @@ export type InventoryCategoryListResponse = z.infer<typeof inventoryCategoryList
 export const inventoryCategoryResponseSchema = z.object({ category: inventoryCategorySchema });
 export type InventoryCategoryResponse = z.infer<typeof inventoryCategoryResponseSchema>;
 
-/** Filtros de la lista (query: `estado`, `tipo`, `categoria`, `q`, `pagina`). Un 422 usa esas claves en `fields`. */
+/** Filtros de la lista (query: `estado`, `tipo`, `categoria`, `q`, `clave`, `pagina`). Un 422 usa esas claves en `fields`. */
 export interface InventoryItemFilter {
   status?: string;
   type?: string;
   categoryId?: string;
   q?: string;
+  /** REQ-F-053: `si`, solo los «Insumo clave». */
+  keyInput?: string;
   page?: string;
 }
 
@@ -201,6 +205,8 @@ interface ItemFieldsRequest {
   referenceCost?: string | null;
   /** REQ-F-050: solo un Insumo puede ser false. Ausente en una edición: no cambia. */
   inventoriable?: boolean;
+  /** REQ-F-053: «Insumo clave» (nunca en un padre ni en un Compuesto). Ausente en una edición: no cambia. */
+  keyInput?: boolean;
 }
 /** Alta (`Idempotency-Key` recomendada). Una variante lleva `parentId` y hereda tipo y categoría. */
 export interface InventoryItemCreateRequest extends ItemFieldsRequest {

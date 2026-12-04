@@ -177,6 +177,29 @@ describe('alta, ficha y conversión (RF-2 a RF-4, CA-1 y CA-4)', () => {
     expect(dom(await rejected.text()).querySelector('#f-referenceCost-error')?.textContent).toContain('Un Compuesto');
   });
 
+  it('la marca «Insumo clave» (REQ-F-053, RF-T5-7): casilla en el alta, «Sí» en la ficha, filtro de la lista y error de un Compuesto en su campo', async () => {
+    const { h, browser } = await as(GEMA);
+    await category(browser, 'Abarrotes');
+    const html = await (await browser.get('/inventario/articulos/nuevo')).text();
+    expect(dom(html).querySelector('#f-keyInput')?.hasAttribute('checked')).toBe(false);
+    const categoryId = [...dom(html).querySelectorAll('#f-categoryId option')].find((option) => option.getAttribute('value') !== '')?.getAttribute('value') ?? '';
+    const res = await browser.post('/inventario/articulos', { ...formFields(html, '#inventory-item-form'), categoryId, action: 'create', name: 'Tomate ficticio', type: 'insumo', baseUnit: 'kg', keyInput: 'on' });
+    expect(res.status).toBe(303);
+    const create = h.api.requests.find((request) => request.method === 'POST' && request.path.endsWith('/inventario/articulos'));
+    expect(create?.body).toMatchObject({ keyInput: true });
+    expect(text(await (await browser.get(res.headers.get('location') ?? '')).text())).toContain('Insumo clave Sí: entra en el reporte de consumo');
+
+    expect((await createItem(browser, { name: 'Sal ficticia', type: 'insumo', baseUnit: 'kg' })).status).toBe(303);
+    const list = await (await browser.get('/inventario/articulos?clave=si')).text();
+    expect(dom(list).querySelector<HTMLSelectElement>('select[name="clave"]')?.value).toBe('si');
+    expect([text(list).includes('Tomate ficticio'), text(list).includes('Sal ficticia')]).toEqual([true, false]);
+
+    const again = await (await browser.get('/inventario/articulos/nuevo')).text();
+    const rejected = await browser.post('/inventario/articulos', { ...formFields(again, '#inventory-item-form'), categoryId, action: 'create', name: 'Taco ficticio', type: 'compuesto', baseUnit: 'pza', keyInput: 'on' });
+    expect(rejected.status).toBe(422);
+    expect(dom(await rejected.text()).querySelector('#f-keyInput-error')?.textContent).toContain('Un Compuesto');
+  });
+
   it('un 422 conserva lo escrito y marca cada campo con texto, enlace del resumen y aria-invalid, también en la fila de empaque correcta', async () => {
     const { browser } = await as(GEMA);
     await category(browser, 'Abarrotes');

@@ -119,6 +119,14 @@ describe('Kardex filtrable (REQ-F-053, RF-T5-2)', () => {
     expect(await fieldsOf(reports.purchases({ itemId: 'x' }))).toHaveProperty('itemId');
     expect(await fieldsOf(reports.purchases({ supplierId: '999' }))).toHaveProperty('supplierId');
     await expect(reports.priceHistory(999)).rejects.toBeInstanceOf(ItemNotFoundError);
+    // REQ-F-055 (R-3): los errores de formato y las referencias que no existen, en la misma respuesta.
+    expect(Object.keys(await fieldsOf(reports.kardex({ from: '2026-02-30', itemId: '999' }))).sort()).toEqual(['from', 'itemId']);
+    expect(Object.keys(await fieldsOf(reports.purchases({ page: '0', supplierId: '999' }))).sort()).toEqual(['page', 'supplierId']);
+    expect(Object.keys(await fieldsOf(reports.waste({ to: 'x', categoryId: '999' }))).sort()).toEqual(['categoryId', 'to']);
+    expect(Object.keys(await fieldsOf(reports.consumption({ from: 'x', categoryId: '999' }))).sort()).toEqual(['categoryId', 'from']);
+    expect(Object.keys(await fieldsOf(reports.priceHistory(999, { from: 'x' }))).sort()).toEqual(['from', 'itemId']);
+    // Un id con formato inválido solo da su error de formato.
+    expect(await fieldsOf(reports.kardex({ from: '2026-02-30', itemId: 'x' }))).toEqual({ from: 'Escribe una fecha válida.', itemId: 'Elige un artículo de la lista.' });
     // 366 días exactos sí caben.
     await expect(reports.kardex({ from: '2025-12-03', to: '2026-12-03' })).resolves.toMatchObject({ range: { from: '2025-12-03', to: '2026-12-03' } });
   });

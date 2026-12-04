@@ -30,6 +30,7 @@ import { amountToTotal, lineValue, nextAvgCost, purchaseUnitCost, stockValue } f
 import {
   ADJUSTMENT_REASONS,
   AMOUNT_SCALE,
+  COUNT_INACTIVE_ITEM,
   COUNT_MAX_LINES,
   DOCUMENT_MAX_LINES,
   DOCUMENT_NOTE_MAX,
@@ -1132,7 +1133,9 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
       const errors: FieldErrors = {};
       const given = new Map<number, { reason: unknown; note: unknown }>();
       if (input.lines !== undefined && input.lines !== null) {
-        if (!Array.isArray(input.lines) || input.lines.length > COUNT_MAX_LINES) errors.lines = `Envía como máximo ${COUNT_MAX_LINES} líneas.`;
+        // OBS-1 (REQ-F-052, PR 3; REQ-F-055 R-5): el error de tipo, aparte del tope.
+        if (!Array.isArray(input.lines)) errors.lines = 'Las líneas deben enviarse como una lista.';
+        else if (input.lines.length > COUNT_MAX_LINES) errors.lines = `Envía como máximo ${COUNT_MAX_LINES} líneas.`;
         else {
           for (const [index, raw] of (input.lines as unknown[]).entries()) {
             const line = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
@@ -1161,8 +1164,10 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         const reasons = new Map<number, { reason: string; note: string | null }>();
         for (const [index, line] of differences.entries()) {
           // DT-T4-3: se mantiene RN-T3-1; un artículo que se inactivó después de capturarlo se rechaza en su línea.
-          const problem = stockItemProblem(items.get(line.itemId), false);
-          if (problem) lineErrors[`lines.${index}.item`] = problem;
+          const item = items.get(line.itemId);
+          const problem = stockItemProblem(item, false);
+          // REQ-F-055 (R-4): el inactivado dice cómo seguir (reactivarlo o cancelar el conteo).
+          if (problem) lineErrors[`lines.${index}.item`] = item && !item.active ? COUNT_INACTIVE_ITEM : problem;
           const entry = given.get(line.itemId);
           const reason = entry?.reason;
           if (!(COUNT_REASONS as readonly unknown[]).includes(reason)) lineErrors[`lines.${index}.reason`] = 'Elige el motivo de la diferencia.';

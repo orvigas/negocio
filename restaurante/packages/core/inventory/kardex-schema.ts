@@ -95,6 +95,9 @@ export const DOCUMENT_MAX_LINES = 50;
  * línea a línea, lo genera el sistema; también es el máximo de artículos capturados en un conteo.
  */
 export const COUNT_MAX_LINES = 500;
+
+/** Artículo capturado que se inactivó antes de guardar o aplicar el conteo (REQ-F-055, R-4): dice cómo seguir. */
+export const COUNT_INACTIVE_ITEM = 'El artículo se inactivó: reactívalo para contarlo o cancela el conteo.';
 export const REFERENCE_MAX = 40;
 export const DOCUMENT_NOTE_MAX = 400;
 /** Fecha del hecho: hoy o hasta 31 días atrás (RN-T3-3, DT-8). */

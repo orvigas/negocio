@@ -118,6 +118,47 @@ describe('conteos físicos (REQ-F-052, RF-T4-4)', () => {
     expect(closed.status).toBe(409);
   });
 
+  it('artículo inactivado después de capturarlo: el resumen enlaza a un control que existe y dice cómo seguir; la captura se vuelve a pintar por artículo (REQ-F-055, R-4)', async () => {
+    const { h, browser, masa, sal } = await as(GEMA);
+    const azucar = addItem(h.api.inventory.items, 'Azúcar ficticia');
+    const openForm = await (await browser.get('/inventario/conteos/nuevo')).text();
+    await browser.post('/inventario/conteos/nuevo', { ...formFields(openForm, '#inventory-count-open'), action: 'open' });
+    const id = h.api.inventory.counts.counts[0]?.id;
+    const capturePath = `/inventario/conteos/${id}/captura`;
+    const sheet = await (await browser.get(capturePath)).text();
+    expect([...dom(sheet).querySelectorAll('fieldset.kardex-line legend')].map((legend) => legend.textContent)).toEqual(['Azúcar ficticia', 'Masa ficticia', 'Sal ficticia']);
+    // Línea 0: Azúcar; 1: Masa; 2: Sal.
+    expect((await browser.post(capturePath, { ...formFields(sheet, '#inventory-count-capture'), 'lines.0.quantity': '1', 'lines.1.quantity': '10', 'lines.2.quantity': '3', action: 'save' })).status).toBe(303);
+
+    // Captura: la hoja ya abierta incluye Azúcar, que se inactiva antes de guardar. Lo escrito sigue en su artículo.
+    azucar.active = false;
+    const capture = await browser.post(capturePath, { ...formFields(sheet, '#inventory-count-capture'), 'lines.0.quantity': '2', 'lines.1.quantity': '11', 'lines.2.quantity': '4,5', action: 'save' });
+    expect(capture.status).toBe(422);
+    const capturePage = dom(await capture.text());
+    expect([...capturePage.querySelectorAll('fieldset.kardex-line legend')].map((legend) => legend.textContent)).toEqual(['Masa ficticia', 'Sal ficticia']);
+    expect([capturePage.querySelector('#f-lines-0-quantity')?.getAttribute('value'), capturePage.querySelector('#f-lines-1-quantity')?.getAttribute('value')]).toEqual(['11', '4,5']);
+    expect(capturePage.querySelector('#f-lines-0-quantity')?.getAttribute('aria-invalid')).toBeNull();
+    expect(capturePage.querySelector('#f-lines-1-quantity')?.getAttribute('aria-invalid')).toBe('true');
+    const captureSummary = capturePage.querySelector('[role="alert"]')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(captureSummary).toContain('Un artículo que ya no está en esta página: El artículo se inactivó: reactívalo para contarlo o cancela el conteo.');
+    for (const link of capturePage.querySelectorAll('[role="alert"] a[href^="#"]')) expect(capturePage.getElementById(link.getAttribute('href')?.slice(1) ?? ''), link.getAttribute('href') ?? '').not.toBeNull();
+
+    // Revisión: Azúcar (capturada antes de inactivarse) tiene diferencia; el enlace lleva a su «Motivo».
+    const reviewPath = `/inventario/conteos/${id}/revisar`;
+    const review = await (await browser.get(reviewPath)).text();
+    expect([...dom(review).querySelectorAll('fieldset.kardex-line legend')].map((legend) => legend.textContent)).toEqual(['Azúcar ficticia: +1 kg', 'Masa ficticia: −2 kg']);
+    const applied = await browser.post(reviewPath, { ...formFields(review, '#inventory-count-review'), 'lines.0.reason': 'error_captura', 'lines.1.reason': 'error_captura', action: 'apply' });
+    expect(applied.status).toBe(422);
+    const reviewPage = dom(await applied.text());
+    const link = reviewPage.querySelector('[role="alert"] a[href="#f-lines-0-reason"]');
+    expect(link?.textContent).toContain('Azúcar ficticia');
+    expect(link?.textContent).toContain('reactívalo para contarlo o cancela el conteo');
+    expect(reviewPage.getElementById('f-lines-0-reason')?.getAttribute('aria-invalid')).toBe('true');
+    expect(reviewPage.querySelector('#f-lines-0-reason-error')?.textContent).toContain('cancela el conteo');
+    for (const anchor of reviewPage.querySelectorAll('[role="alert"] a[href^="#"]')) expect(reviewPage.getElementById(anchor.getAttribute('href')?.slice(1) ?? ''), anchor.getAttribute('href') ?? '').not.toBeNull();
+    expect([h.api.inventory.counts.counts[0]?.status, masa.active, sal.active]).toEqual(['abierto', true, true]);
+  });
+
   it('cancelar pide confirmación y no mueve existencias; con la API ocupada responde 503 sin cancelar', async () => {
     const { h, browser } = await as(ANA);
     const openForm = await (await browser.get('/inventario/conteos/nuevo')).text();

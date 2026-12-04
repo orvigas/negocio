@@ -2,7 +2,7 @@
 
 ## Estado
 
-READY_FOR_MERGE. Pull Request #222 (https://github.com/orvigas/negocio/pull/222) hacia `main`, con el commit `5411bbf`. El CI se comprueba con el PR marcado como listo; el resultado se informa en el cierre de T4.
+DONE. Pull Request #222 mergeado en `main` (merge commit `43a4c30`, 2026-12-04). Quedan abiertas OBS-1 a OBS-3 y la revisión manual del usuario (ver «Observaciones abiertas»).
 
 ## Aprobación del Technical Action Plan
 
@@ -970,3 +970,13 @@ Descripción inicial (2026-12-04). Agrupa los seguimientos abiertos de la épica
 - Pull Request #222 hacia `main`, abierto como borrador; se marca como listo después de este registro.
 - Quedan anotadas como abiertas OBS-1 a OBS-3 de QA, OBS-31 y OBS-5.
 - Estado: `READY_FOR_MERGE`.
+
+### Cierre (T5)
+
+2026-12-04, senior-fullstack.
+- El usuario confirmó el merge del PR #222 (https://github.com/orvigas/negocio/pull/222) en `main`, con el merge commit `43a4c30`.
+- CI del PR listo (ejecución 47355660398): `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)` y `verificacion` en `pass`.
+- Rama `feature/REQ-F-055-seguimientos-inventario` borrada en local y en el remoto. No quedan worktrees.
+- Ticket movido a `done/`.
+- Siguen abiertas OBS-1, OBS-2 y OBS-3, y la revisión manual del usuario: VoiceOver (OBS-31) y el formato dd/mm/aaaa en Safari y Firefox (OBS-5).
+- Estado: `DONE`.

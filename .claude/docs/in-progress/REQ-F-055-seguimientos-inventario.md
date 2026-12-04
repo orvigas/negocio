@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED. QA Report "Ronda 1": CA-1 a CA-8 y DT-5 pasan, sin defectos; tres observaciones que no bloquean. Siguiente paso: senior-fullstack para el commit y el Pull Request.
+READY_FOR_MERGE. Pull Request #222 (https://github.com/orvigas/negocio/pull/222) hacia `main`, con el commit `5411bbf`. El CI se comprueba con el PR marcado como listo; el resultado se informa en el cierre de T4.
 
 ## Aprobación del Technical Action Plan
 
@@ -962,3 +962,11 @@ Descripción inicial (2026-12-04). Agrupa los seguimientos abiertos de la épica
   - axe: 0 violaciones en 24 combinaciones.
 - Sin defectos. OBS-1 (captura con error de formato y artículo inactivado, ya en `main`), OBS-2 (cosmético) y OBS-3 (corrige OBS-34 de REQ-F-053).
 - Sin pruebas nuevas en el repositorio. NotebookLM no expone herramientas en la sesión.
+
+### Commit y Pull Request (T4)
+
+2026-12-04, senior-fullstack.
+- Commit `5411bbf` en `feature/REQ-F-055-seguimientos-inventario`.
+- Pull Request #222 hacia `main`, abierto como borrador; se marca como listo después de este registro.
+- Quedan anotadas como abiertas OBS-1 a OBS-3 de QA, OBS-31 y OBS-5.
+- Estado: `READY_FOR_MERGE`.

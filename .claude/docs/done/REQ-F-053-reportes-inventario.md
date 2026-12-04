@@ -2,7 +2,25 @@
 
 ## Estado
 
-READY_FOR_MERGE (PR 3 de 3, el último del ticket): commit `51969bb` y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, pendiente de que el CI quede en verde y de que el usuario lo revise y lo mergee. El PR 1 (#218, `173a279`) y el PR 2 (#219, `844d370`) están mergeados en `main`. Tras el merge del PR #220, el cierre (T5) mueve este ticket a `done/` y corrige en REQ-F-049 los enlaces a `in-progress/REQ-F-053`.
+DONE. Los tres PR están mergeados en `main`:
+
+- PR 1 (#218): merge `173a279`, CI ejecución 47215135725.
+- PR 2 (#219): merge `844d370`, CI ejecución 47250226346.
+- PR 3 (#220): merge `5521664`, CI ejecución 47282138788.
+
+En los tres, el CI del PR listo dejó `calidad`, `docker`, `auditoria` y `pruebas` en `pass`. Con este ticket se cierra la épica de inventario (E1): REQ-F-049 está en `done/`, con la hoja de ruta v7.
+
+Quedan abiertas, para un ticket aparte si el usuario lo pide:
+
+- DEF-004: la fila «Total (valor)» de Consumo no muestra «N líneas sin costo» cuando solo faltan algunas.
+- OBS-1 a OBS-4, OBS-6 y OBS-7 (PR 1).
+- OBS-33 y OBS-34 (PR 3).
+
+La lista de revisión manual del usuario sigue pendiente (ver «Implementation Result → PR 3»):
+
+- VoiceOver;
+- OBS-5, el formato del control de fecha según el idioma, en Safari y Firefox;
+- OBS-31, el `datalist` en un teléfono real.
 
 ## Aprobación
 
@@ -2489,3 +2507,9 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
   - Nuevos: DEF-005 (TRIVIAL, QR-9), OBS-33 (sin índice por fecha en el historial y las versiones) y OBS-34 (foco del calendario nativo, ya en `main`).
   - Sin pruebas nuevas en el repositorio. NotebookLM no expone herramientas en la sesión.
 - 2026-12-04, senior-fullstack: corrige DEF-005 ("A: corregir solo la línea 51 (Recomendado)"). Commit `51969bb` (`feat: añade los escandallos del inventario y cierra la épica de inventario`) y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, abierto como borrador. Estado: `READY_FOR_MERGE`. El resultado del CI con el PR listo se registra en el cierre (T5), porque no se suben commits después de `gh pr ready`.
+- 2026-12-04, senior-fullstack: CI del PR #220 con el PR ya listo (ejecución 47282138788, commit `6f5deb4`): `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)`, `cambios`, `verificacion` y GitGuardian en `pass`. `deploy`, `publish`, `validado` y `vigente` quedan en `skipping`, lo normal en un PR. El resultado del PR #219 (ejecución 47250226346, todo en `pass`) ya estaba registrado en el historial.
+- 2026-12-04, senior-fullstack (T5): el usuario confirma el merge del PR 3 ("Mergeado"): PR #220, merge commit `5521664`.
+  - Se borraron la rama local y la remota `feature/REQ-F-053-reportes-inventario-escandallos`, y solo queda el worktree principal.
+  - El ticket pasa a `done/` con `git mv` y estado `DONE`.
+  - En REQ-F-049, los enlaces a `../in-progress/REQ-F-053-…` (estado, hoja de ruta v7, alcance de T5, tabla de épicas e historial) apuntan ahora a `done/`.
+  - Siguen abiertas DEF-004, OBS-1 a OBS-4, OBS-6, OBS-7, OBS-33 y OBS-34, y la lista de revisión manual.

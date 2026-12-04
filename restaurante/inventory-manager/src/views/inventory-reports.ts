@@ -1,5 +1,7 @@
 import {
   INVENTORY_MOVEMENT_TYPES,
+  INVENTORY_WASTE_REASONS,
+  type ConsumptionReportResponse,
   type InventoryItemType,
   type KardexReportResponse,
   type PriceHistoryResponse,
@@ -7,17 +9,21 @@ import {
   type ReportOptionsResponse,
   type ValuationGroup,
   type ValuationReportResponse,
+  type ReportAmount,
+  type WasteReportResponse,
 } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { TYPE_LABELS, itemPath } from './inventory.ts';
 import { REORDER_PATH, documentPath, quantityWithUnit, signedMoney, unitCost } from './inventory-kardex.ts';
+import { OUTFLOW_REASON_LABELS } from './inventory-documents.ts';
 import { money } from './inventory-recipes.ts';
 
 /**
  * Reportes del inventario en el admin (REQ-F-053, T5; PR 1): índice, Kardex filtrable, valorización
- * (actual y al cierre de un día), compras y evolución de precios. Solo administradores y gerentes (RN-T5-10).
+ * (actual y al cierre de un día), compras y evolución de precios; PR 2: mermas y consumo de insumos clave.
+ * Solo administradores y gerentes (RN-T5-10).
  * Formularios GET (los filtros van en la URL: atrás y recargar los conservan), tablas con `caption` y
  * encabezados `th`, estados con texto y sin JavaScript (CA-15). Bloque BEM propio `report-table` (OBS-25).
  * Cada reporte dice en su encabezado qué fecha usa (RN-T5-1).
@@ -28,6 +34,8 @@ export const KARDEX_REPORT_PATH = `${REPORTS_PATH}/kardex`;
 export const VALUATION_REPORT_PATH = `${REPORTS_PATH}/valorizacion`;
 export const PURCHASE_REPORT_PATH = `${REPORTS_PATH}/compras`;
 export const PRICE_REPORT_PATH = `${REPORTS_PATH}/precios`;
+export const WASTE_REPORT_PATH = `${REPORTS_PATH}/mermas`;
+export const CONSUMPTION_REPORT_PATH = `${REPORTS_PATH}/consumo`;
 
 const MOVEMENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   saldo_inicial: 'Saldo inicial',
@@ -78,6 +86,21 @@ export interface PurchaseReportFilterValues {
   articulo: string;
 }
 
+export interface WasteReportFilterValues {
+  desde: string;
+  hasta: string;
+  articulo: string;
+  categoria: string;
+  motivo: string;
+  usuario: string;
+}
+
+export interface ConsumptionReportFilterValues {
+  desde: string;
+  hasta: string;
+  categoria: string;
+}
+
 export interface PriceReportFilterValues {
   articulo: string;
   desde: string;
@@ -106,6 +129,8 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
   const headText = (text: string) => headCell(render('partials/recipe-ingredient', { name: text, flag: none() }));
   const link = (href: string, text: string) => render('partials/recipe-link', { href, text });
   const row = (cells: SafeHtml[]) => render('partials/report-row', { cells: join(cells) });
+  /** Igual que `row`, para usarlo donde una variable local se llama `row`. */
+  const tableRow = row;
   const head = (labels: readonly (string | [string, string])[]) =>
     join(labels.map((entry) => (typeof entry === 'string' ? render('partials/report-th', { label: entry, align: '' }) : render('partials/report-th', { label: entry[0], align: entry[1] }))));
   const table = (captionId: string, caption: string, labels: readonly (string | [string, string])[], rows: SafeHtml[], foot: SafeHtml[] | null = null) =>
@@ -138,6 +163,10 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
     return render('partials/field-select', { ...field, label, span: '', attrs: attrs(field.aria), options: join(options) });
   }
   const dateInput = (name: string, label: string, value: string, error: string | undefined, today: string) => input(name, label, value, error, DATE_HELP, [['type', 'date'], ...(today ? ([['max', today]] as [string, string][]) : [])]);
+  /** Valor de una celda de Mermas o Consumo: «Sin costo» si todas sus líneas carecen de costo, nunca $0.00 (RN-T5-5). */
+  const costCell = (value: string | null) => (value === null ? cellHtml(state('Sin costo', 'no-cost'), 'text-right') : cell(signedMoney(value), RIGHT));
+  const categorySelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined) =>
+    select('categoria', 'Categoría', [option('', 'Todas', current), ...(options?.categories ?? []).map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, current))], error);
   const itemSelect = (options: ReportOptionsResponse | null, current: string, error: string | undefined, all: string) =>
     select('articulo', 'Artículo', [option('', all, current), ...(options?.items ?? []).map((item) => option(String(item.id), item.active ? item.name : `${item.name} (inactivo)`, current))], error);
 
@@ -205,6 +234,8 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         { href: VALUATION_REPORT_PATH, label: 'Valorización', text: 'Valor del inventario hoy o al cierre de un día pasado, con subtotales por categoría y por tipo.' },
         { href: PURCHASE_REPORT_PATH, label: 'Compras', text: 'Compras de un periodo por fecha del hecho, con proveedor, criterio de IVA e importe.' },
         { href: PRICE_REPORT_PATH, label: 'Evolución de precios', text: 'Costo por unidad base de cada compra de un artículo y su variación frente a la anterior.' },
+        { href: WASTE_REPORT_PATH, label: 'Mermas', text: 'Pérdidas de un periodo por fecha del hecho, por motivo y artículo, al costo de salida.' },
+        { href: CONSUMPTION_REPORT_PATH, label: 'Consumo de insumos clave', text: 'Cuánto salió de cada insumo clave por producción, merma y consumo interno, con las diferencias aparte.' },
         { href: REORDER_PATH, label: 'Por reordenar', text: 'Artículos en Crítico o por reordenar (stock crítico).' },
       ];
       return reportPage('Reportes', context, render('pages/inventory-reports', { intro: 'Consultas de solo lectura del inventario. Ningún reporte requiere ventas.', items: join(items.map((item) => render('partials/report-link-item', item))) }));
@@ -217,7 +248,7 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         dateInput('desde', 'Desde (fecha de registro)', filter.desde || data?.range.from || '', errors.desde, today),
         dateInput('hasta', 'Hasta (fecha de registro)', filter.hasta || data?.range.to || '', errors.hasta, today),
         itemSelect(options, filter.articulo, errors.articulo, 'Todos'),
-        select('categoria', 'Categoría', [option('', 'Todas', filter.categoria), ...(options?.categories ?? []).map((category) => option(String(category.id), category.active ? category.name : `${category.name} (inactiva)`, filter.categoria))], errors.categoria),
+        categorySelect(options, filter.categoria, errors.categoria),
         select('tipo', 'Tipo de movimiento', [option('', 'Todos', filter.tipo), ...INVENTORY_MOVEMENT_TYPES.map((type) => option(type, MOVEMENT_LABELS[type] ?? type, filter.tipo))], errors.tipo),
         select('usuario', 'Usuario', [option('', 'Todos', filter.usuario), ...(options?.authors ?? []).map((author) => option(String(author.id), author.name, filter.usuario))], errors.usuario),
         input('documento', 'Número de documento', filter.documento, errors.documento, null, [['inputmode', 'numeric'], ['autocomplete', 'off'], ['maxlength', 10]]),
@@ -423,6 +454,130 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
         'Costo por unidad base de cada compra de un artículo, por fecha del hecho, y su variación frente a la compra vigente anterior (aunque sea de antes del periodo). Las compras revertidas aparecen marcadas y no cuentan para la variación.',
         PRICE_REPORT_PATH,
         'Elegir el artículo y el periodo',
+        filters,
+        errors,
+        parts,
+      );
+    },
+
+    /** Mermas (RF-T5-5) por fecha del hecho: filas por motivo y artículo, subtotales por motivo y total (P-T1-2). */
+    wasteReport({ context, filter, options, data, errors = {} }: { context: PageContext; filter: WasteReportFilterValues; options: ReportOptionsResponse | null; data: WasteReportResponse | null; errors?: Record<string, string> }): SafeHtml {
+      const today = options?.today ?? '';
+      const filters = join([
+        dateInput('desde', 'Desde (fecha del hecho)', filter.desde || data?.range.from || '', errors.desde, today),
+        dateInput('hasta', 'Hasta (fecha del hecho)', filter.hasta || data?.range.to || '', errors.hasta, today),
+        itemSelect(options, filter.articulo, errors.articulo, 'Todos'),
+        categorySelect(options, filter.categoria, errors.categoria),
+        select('motivo', 'Motivo', [option('', 'Todos', filter.motivo), ...INVENTORY_WASTE_REASONS.map((reason) => option(reason, OUTFLOW_REASON_LABELS[reason] ?? reason, filter.motivo))], errors.motivo),
+        select('usuario', 'Usuario', [option('', 'Todos', filter.usuario), ...(options?.authors ?? []).map((author) => option(String(author.id), author.name, filter.usuario))], errors.usuario),
+      ]);
+      const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
+      if (data) {
+        const label = (reason: string) => OUTFLOW_REASON_LABELS[reason] ?? reason;
+        const movementsHref = (itemId: number) => `${KARDEX_REPORT_PATH}?${new URLSearchParams({ desde: data.range.from, hasta: data.range.to, articulo: String(itemId), tipo: 'merma' }).toString()}`;
+        parts.summary = data.rows.length === 1 ? '1 fila.' : `${data.rows.length} filas.`;
+        parts.results =
+          data.rows.length > 0
+            ? join([
+                table(
+                  'waste-caption',
+                  `Mermas con fecha del hecho del ${dayText(data.range.from)} al ${dayText(data.range.to)}, por motivo y artículo`,
+                  ['Motivo', 'Artículo', ['Cantidad perdida', 'text-right'], ['Valor', 'text-right'], 'Estado', 'Movimientos'],
+                  data.rows.map((row) =>
+                    tableRow([
+                      headText(label(row.reason)),
+                      cellHtml(link(itemPath(row.item.id), row.item.name)),
+                      cell(quantityWithUnit(row.quantity, row.item.baseUnit), RIGHT),
+                      costCell(row.value),
+                      row.noCostLines > 0 ? cellHtml(state(row.noCostLines === 1 ? '1 línea sin costo' : `${row.noCostLines} líneas sin costo`, 'no-cost')) : cell('—'),
+                      cellHtml(link(movementsHref(row.item.id), 'Ver en el Kardex')),
+                    ]),
+                  ),
+                  [headText('Total'), cell(''), cell(''), costCell(data.total.value), cell(data.total.noCostLines > 0 ? `${data.total.noCostLines} sin costo` : '—'), cell('')],
+                ),
+              ])
+            : render('partials/empty', { text: 'No hay datos en este periodo.' });
+        parts.extra =
+          data.rows.length > 0
+            ? render('partials/report-block', {
+                id: 'waste-reasons',
+                title: 'Mermas por motivo',
+                content: join([
+                  render('partials/inventory-paragraph', { text: 'Cada valor es la suma de los importes de sus movimientos, redondeada una vez; los subtotales y el total suman las filas. Una merma revertida cuenta en el periodo de la reversión, con signo contrario. «Ver en el Kardex» usa la fecha de registro.' }),
+                  table(
+                    'waste-reasons-caption',
+                    'Subtotales de las mermas por motivo',
+                    ['Motivo', ['Artículos', 'text-right'], ['Valor', 'text-right'], ['Líneas sin costo', 'text-right']],
+                    data.byReason.map((group) => tableRow([headText(label(group.reason)), cell(String(group.count), RIGHT), costCell(group.value), cell(String(group.noCostLines), RIGHT)])),
+                    [headText('Total'), cell(String(data.rows.length), RIGHT), costCell(data.total.value), cell(String(data.total.noCostLines), RIGHT)],
+                  ),
+                ]),
+              })
+            : none();
+      }
+      return listPage(
+        context,
+        'Mermas',
+        'Lo que se perdió en un periodo, por fecha del hecho (la del documento), aunque se haya registrado después. La cantidad va en la unidad base y el valor al costo de salida. Por defecto, el mes en curso; como mucho 366 días.',
+        WASTE_REPORT_PATH,
+        'Filtrar las mermas',
+        filters,
+        errors,
+        parts,
+      );
+    },
+
+    /** Consumo de los insumos clave (RF-T5-6): columnas por tipo; total = producción + merma + consumo interno; diferencias aparte. */
+    consumptionReport({ context, filter, options, data, errors = {} }: { context: PageContext; filter: ConsumptionReportFilterValues; options: ReportOptionsResponse | null; data: ConsumptionReportResponse | null; errors?: Record<string, string> }): SafeHtml {
+      const today = options?.today ?? '';
+      const filters = join([
+        dateInput('desde', 'Desde (fecha del hecho)', filter.desde || data?.range.from || '', errors.desde, today),
+        dateInput('hasta', 'Hasta (fecha del hecho)', filter.hasta || data?.range.to || '', errors.hasta, today),
+        categorySelect(options, filter.categoria, errors.categoria),
+      ]);
+      const parts: { extra?: SafeHtml; summary?: string; results?: SafeHtml; pagination?: SafeHtml } = {};
+      if (data) {
+        const amount = (value: ReportAmount, unit: string | null, signed = false) =>
+          cellHtml(
+            join([
+              render('partials/report-text', { text: `${signed && !value.quantity.startsWith('-') && !/^0+\.0+$/.test(value.quantity) ? '+' : ''}${quantityWithUnit(value.quantity, unit)}` }),
+              value.value === null ? state('Sin costo', 'no-cost') : render('partials/report-text', { text: signedMoney(value.value) }),
+              ...(value.value !== null && value.noCostLines > 0 ? [state(value.noCostLines === 1 ? '1 línea sin costo' : `${value.noCostLines} líneas sin costo`, 'no-cost')] : []),
+            ]),
+            RIGHT,
+          );
+        const money_ = (value: ReportAmount) => costCell(value.value);
+        parts.summary = data.rows.length === 1 ? '1 insumo clave.' : `${data.rows.length} insumos clave.`;
+        parts.results =
+          data.rows.length > 0
+            ? table(
+                'consumption-caption',
+                `Consumo de los insumos clave con fecha del hecho del ${dayText(data.range.from)} al ${dayText(data.range.to)}`,
+                ['Insumo clave', ['Producción', 'text-right'], ['Merma', 'text-right'], ['Consumo interno', 'text-right'], ['Venta', 'text-right'], ['Total de consumo', 'text-right'], ['Diferencias (ajuste y conteo)', 'text-right']],
+                data.rows.map((row) =>
+                  tableRow([
+                    headCell(join([link(itemPath(row.item.id), row.item.name), ...(row.item.inventoriable ? [] : [render('partials/report-text', { text: 'No lleva existencias: su consumo es 0.' })])])),
+                    amount(row.production, row.item.baseUnit),
+                    amount(row.waste, row.item.baseUnit),
+                    amount(row.internalUse, row.item.baseUnit),
+                    cell('Sin datos (llega con Ventas)', RIGHT),
+                    amount(row.total, row.item.baseUnit),
+                    amount(row.differences, row.item.baseUnit, true),
+                  ]),
+                ),
+                [headText('Total (valor)'), money_(data.totals.production), money_(data.totals.waste), money_(data.totals.internalUse), cell('—', RIGHT), money_(data.totals.total), money_(data.totals.differences)],
+              )
+            : render('partials/empty', { text: 'No hay insumos clave. Márcalos en la ficha del artículo («Insumo clave»).' });
+        parts.extra = render('partials/inventory-paragraph', {
+          text: 'Producción: lo que salió de cada insumo en los lotes (la entrada del producto no cuenta). Las devoluciones a proveedor no son consumo. Las diferencias de ajustes y conteos van aparte, con signo (positivo: entró). Una reversión cuenta en su periodo, con signo contrario. El total de consumo suma los valores de cada columna.',
+        });
+      }
+      return listPage(
+        context,
+        'Consumo de insumos clave',
+        'Cuánto salió de cada insumo clave en un periodo, por fecha del hecho, en cantidad (unidad base) y valor. Por defecto, el mes en curso; como mucho 366 días.',
+        CONSUMPTION_REPORT_PATH,
+        'Filtrar el consumo',
         filters,
         errors,
         parts,

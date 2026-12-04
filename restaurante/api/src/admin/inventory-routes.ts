@@ -51,7 +51,7 @@ import { createResponder, validationFailed } from './responses.ts';
  * Catálogo de inventario en `/api/v1/admin/inventario` (REQ-F-049, T1), con las reglas de
  * `core/inventory`:
  *
- *   GET  /articulos?estado=&tipo=&categoria=&q=&pagina=   -> { items, page }
+ *   GET  /articulos?estado=&tipo=&categoria=&q=&clave=&pagina= -> { items, page }
  *   POST /articulos                    (Idempotency-Key)  -> 201 { item }
  *   GET  /articulos/:id                                   -> { item, history }
  *   GET  /articulos/:id/conversion?cantidad=&unidad=      -> { quantity, unit }
@@ -92,7 +92,8 @@ export interface InventoryRoutes {
 /** Cuerpo JSON de un artículo: textos cortos y como mucho 8 empaques. */
 export const INVENTORY_BODY_LIMIT = 16 * 1024;
 const UNIT_MAX = 40;
-const COST_FIELDS = ['referenceCost', 'inventoriable'] as const;
+/** REQ-F-053 (DT-T5-9): la marca «Insumo clave» va con el costo en el alta y en la edición. */
+const COST_FIELDS = ['referenceCost', 'inventoriable', 'keyInput'] as const;
 const ITEM_CREATE_FIELDS: readonly string[] = Object.freeze(['kind', 'type', 'categoryId', 'parentId', 'name', 'description', 'sku', 'baseUnit', 'units', ...COST_FIELDS]);
 /** REQ-F-052 (RF-T4-5): el mínimo y el punto de reorden se editan con el artículo (no en el alta). */
 const THRESHOLD_FIELDS = ['minQuantity', 'reorderPoint'] as const;
@@ -101,7 +102,7 @@ const DEACTIVATE_FIELDS: readonly string[] = Object.freeze(['version', 'variants
 const REACTIVATE_FIELDS: readonly string[] = Object.freeze(['version']);
 const CATEGORY_FIELDS: readonly string[] = Object.freeze(['name']);
 /** Claves de core -> parámetros de la query (los `fields` de un 422 usan los nombres de la query). */
-const FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({ status: 'estado', type: 'tipo', categoryId: 'categoria', q: 'q', page: 'pagina' });
+const FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({ status: 'estado', type: 'tipo', categoryId: 'categoria', q: 'q', keyInput: 'clave', page: 'pagina' });
 const CONVERSION_FIELDS: Readonly<Record<string, string>> = Object.freeze({ quantity: 'cantidad' });
 
 const authorOf = ({ user }: AdminAuth): InventoryAuthor => ({ id: user.id, name: user.displayName });
@@ -151,6 +152,7 @@ export function createInventoryRoutes({
     inventoriable: item.inventoriable,
     minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
     reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
+    keyInput: item.keyInput,
   });
 
   const summaryDto = (item: ItemSummary): InventoryItemSummary => ({
@@ -251,11 +253,11 @@ export function createInventoryRoutes({
   return Object.freeze<InventoryRoutes>({
     async listItems(ctx) {
       await access.inventory(ctx, { write: false });
-      const { estado, tipo, categoria, q, pagina } = ctx.query;
+      const { estado, tipo, categoria, q, clave, pagina } = ctx.query;
       await run(
         ctx,
         async () => {
-          const page = await inventory.listItems({ status: queryValue(estado), type: queryValue(tipo), categoryId: queryValue(categoria), q: queryValue(q), page: queryValue(pagina) });
+          const page = await inventory.listItems({ status: queryValue(estado), type: queryValue(tipo), categoryId: queryValue(categoria), q: queryValue(q), keyInput: clave === 'si' ? true : queryValue(clave), page: queryValue(pagina) });
           send(ctx, inventoryItemListResponseSchema, { items: page.items.map(summaryDto), page: page.page });
         },
         FILTER_FIELDS,

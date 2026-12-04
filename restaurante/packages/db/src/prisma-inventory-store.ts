@@ -152,6 +152,7 @@ function toItem(row: ItemRow): InventoryItem {
     inventoriable: row.inventoriable,
     minQuantity: row.minQuantity === null ? null : factorOf(row.minQuantity),
     reorderPoint: row.reorderPoint === null ? null : factorOf(row.reorderPoint),
+    keyInput: row.keyInput,
   };
 }
 
@@ -213,6 +214,7 @@ const itemColumns = (item: NewItem) => ({
   inventoriable: item.inventoriable,
   minQuantity: item.minQuantity === null ? null : formatDecimal(item.minQuantity),
   reorderPoint: item.reorderPoint === null ? null : formatDecimal(item.reorderPoint),
+  keyInput: item.keyInput,
 });
 
 const unitRows = (itemId: number, units: readonly PackagingUnit[]) =>
@@ -249,6 +251,7 @@ async function itemWhere(client: Tx, query: ItemQuery): Promise<Prisma.Inventory
   if (query.status !== 'all') where.active = query.status === 'active';
   if (query.type !== null) where.type = query.type;
   if (query.categoryId !== null) where.categoryId = query.categoryId;
+  if (query.keyInput !== null) where.keyInput = query.keyInput;
   if (query.q !== null) {
     const text = escapeLike(query.q);
     const pattern = `%${text}%`;

@@ -4,8 +4,10 @@ import {
   InventoryValidationError,
   ItemNotFoundError,
   createInventoryRepository,
+  createCountRepository,
   createKardexRepository,
   createMemoryInventoryStore,
+  createRecipeRepository,
   createReportRepository,
   createSupplierRepository,
   formatDecimal,
@@ -225,5 +227,151 @@ describe('compras y evolución de precios (REQ-F-053, RF-T5-4)', () => {
       // Frente a la vigente anterior (110), no a la revertida: −11, −10 %.
       ['2026-11-25', '99.0000', false, ['-11.0000', '-10.00']],
     ]);
+  });
+});
+
+describe('marca «Insumo clave» (REQ-F-053, RF-T5-7)', () => {
+  it('CA-9: activarla y quitarla queda en el historial con autor y antes/después; un padre y un Compuesto no la admiten; el filtro de Artículos la usa', async () => {
+    const { at, inventory, abarrotes, masa } = await setup();
+    at('2026-12-01');
+    const marked = await inventory.updateItem(masa.id, { version: 1, name: masa.name, categoryId: abarrotes.id, baseUnit: 'kg', keyInput: true }, LUIS);
+    expect(marked.keyInput).toBe(true);
+    at('2026-12-02');
+    await inventory.updateItem(masa.id, { version: marked.version, name: masa.name, categoryId: abarrotes.id, baseUnit: 'kg', keyInput: false }, ANA);
+    const history = (await inventory.getItem(masa.id)).history.filter((entry) => entry.action === 'update' && entry.changes.some((change) => change.field === 'keyInput'));
+    expect(history.map((entry) => [entry.actorName, entry.changes.find((change) => change.field === 'keyInput')])).toEqual([
+      ['Ana Gerente', { field: 'keyInput', before: true, after: false }],
+      ['Luis Admin', { field: 'keyInput', before: false, after: true }],
+    ]);
+
+    expect(await fieldsOf(inventory.createItem({ kind: 'parent', type: 'reventa', categoryId: abarrotes.id, name: 'Refrescos', keyInput: true }, ANA))).toHaveProperty('keyInput');
+    expect(await fieldsOf(inventory.createItem({ type: 'compuesto', categoryId: abarrotes.id, name: 'Taco', baseUnit: 'pza', keyInput: true }, ANA))).toHaveProperty('keyInput');
+    expect(await fieldsOf(inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Sal', baseUnit: 'kg', keyInput: 'sí' }, ANA))).toHaveProperty('keyInput');
+    const sal = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Sal', baseUnit: 'kg', keyInput: true }, ANA);
+    expect((await inventory.listItems({ keyInput: true })).items.map((item) => item.name)).toEqual([sal.name]);
+    expect((await inventory.listItems()).page.total).toBe(3);
+  });
+});
+
+describe('mermas (REQ-F-053, RF-T5-5)', () => {
+  it('CA-7: por motivo y artículo; Σ por artículo = Σ por motivo = total; la revertida en el periodo deja 0 y la revertida después resta en su periodo', async () => {
+    const { at, kardex, reports, masa, queso, purchase } = await setup();
+    at('2026-11-02');
+    await purchase(masa.id, '2026-11-02', '30', '600.00'); // 20.0000
+    await purchase(queso.id, '2026-11-02', '3', '10.00'); // 3.3333
+    at('2026-11-10');
+    const waste = (itemId: number, reason: string, quantity: string, occurredOn = '2026-11-10') => kardex.createWaste({ occurredOn, reason, lines: [{ itemId, quantity, unit: 'kg' }] }, ANA);
+    await waste(masa.id, 'caducidad', '1.5');
+    await waste(queso.id, 'caducidad', '1');
+    await waste(masa.id, 'derrame', '0.25');
+    const undone = await waste(masa.id, 'dano', '2');
+    await kardex.reverseDocument(undone.document.id, { reason: 'Capturé mal' }, ANA);
+    const later = await waste(queso.id, 'dano', '1');
+    at('2026-12-02');
+    await kardex.reverseDocument(later.document.id, { reason: 'No era merma' }, ANA);
+    at('2026-12-03');
+
+    const november = await reports.waste({ from: '2026-11-01', to: '2026-11-30' });
+    expect(november.rows.map((row) => [row.reason, row.item.name, q3(row.quantity), m2(row.value)])).toEqual([
+      ['caducidad', 'Masa de maíz', '1.500', '30.00'],
+      ['caducidad', 'Queso', '1.000', '3.33'],
+      ['dano', 'Masa de maíz', '0.000', '0.00'],
+      ['dano', 'Queso', '1.000', '3.33'],
+      ['derrame', 'Masa de maíz', '0.250', '5.00'],
+    ]);
+    const total = november.total.value;
+    expect(november.byReason.reduce((sum, group) => sum + group.value, 0n)).toBe(total);
+    expect(november.byItem.reduce((sum, entry) => sum + entry.value, 0n)).toBe(total);
+    expect(m2(total)).toBe('41.66');
+    // La reversión posterior no cambia noviembre y resta en diciembre.
+    const december = await reports.waste({ from: '2026-12-01', to: '2026-12-03' });
+    expect(december.rows.map((row) => [row.reason, row.item.name, q3(row.quantity), m2(row.value)])).toEqual([['dano', 'Queso', '-1.000', '-3.33']]);
+    expect((await reports.waste({ from: '2026-11-01', to: '2026-11-30', reason: 'derrame' })).rows.map((row) => row.reason)).toEqual(['derrame']);
+    expect(await fieldsOf(reports.waste({ reason: 'robo' }))).toHaveProperty('reason');
+  });
+});
+
+describe('consumo de insumos clave (REQ-F-053, RF-T5-6)', () => {
+  it('CA-8 y CA-13: cada tipo en su columna, total = producción + merma + consumo interno; sin devoluciones ni venta; solo insumos clave; cuadra con los movimientos', async () => {
+    const { at, store, inventory, kardex, reports, abarrotes, masa, purchase } = await setup();
+    const now = () => local('2026-11-10', '12:00');
+    const recipes = createRecipeRepository({ store, now });
+    const counts = createCountRepository({ store, kardex, now });
+    at('2026-11-02');
+    const tomate = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Tomate', baseUnit: 'kg', keyInput: true }, ANA);
+    await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Gas', baseUnit: 'kg', inventoriable: false, referenceCost: '10', keyInput: true }, ANA);
+    const salsa = await inventory.createItem({ type: 'intermedio', categoryId: abarrotes.id, name: 'Salsa', baseUnit: 'kg', keyInput: true }, ANA);
+    const saved = await recipes.saveVersion(salsa.id, { baseVersionId: null, yieldQuantity: '1', lines: [{ ingredientId: tomate.id, quantity: '1.5', unit: 'kg', wastePercent: '0' }] }, ANA);
+    const bought = await purchase(tomate.id, '2026-11-02', '20', '400.00'); // 20.0000
+    await purchase(masa.id, '2026-11-02', '5', '100.00'); // no es clave
+    at('2026-11-10');
+    const lot = await kardex.createProduction({ itemId: salsa.id, recipeVersionId: saved.version.id, batches: '2', actualQuantity: '2', occurredOn: '2026-11-10' }, ANA);
+    await kardex.createWaste({ occurredOn: '2026-11-10', reason: 'caducidad', lines: [{ itemId: tomate.id, quantity: '1', unit: 'kg' }] }, ANA);
+    const meal = await kardex.createInternalUse({ occurredOn: '2026-11-10', reason: 'comida_personal', lines: [{ itemId: tomate.id, quantity: '0.5', unit: 'kg' }] }, ANA);
+    const line = store.state.movements.find((movement) => movement.documentId === bought.document.id);
+    await kardex.createSupplierReturn(bought.document.id, { occurredOn: '2026-11-10', lines: [{ sourceMovementId: line?.id, quantity: '2' }] }, ANA);
+    // DEF-002: una merma, un consumo interno y un lote revertidos en el mismo periodo quedan netos en 0; la reversión
+    // de la entrada del Intermedio no cuenta como producción, igual que su entrada.
+    const wrongWaste = await kardex.createWaste({ occurredOn: '2026-11-10', reason: 'dano', lines: [{ itemId: tomate.id, quantity: '0.4', unit: 'kg' }] }, ANA);
+    await kardex.reverseDocument(wrongWaste.document.id, { reason: 'No se perdió' }, ANA);
+    const wrongMeal = await kardex.createInternalUse({ occurredOn: '2026-11-10', reason: 'prueba', lines: [{ itemId: tomate.id, quantity: '0.3', unit: 'kg' }] }, ANA);
+    await kardex.reverseDocument(wrongMeal.document.id, { reason: 'No se usó' }, ANA);
+    const wrongLot = await kardex.createProduction({ itemId: salsa.id, recipeVersionId: saved.version.id, batches: '1', actualQuantity: '1', occurredOn: '2026-11-10' }, ANA);
+    await kardex.reverseDocument(wrongLot.document.id, { reason: 'Lote duplicado' }, ANA);
+    const count = await counts.open({}, ANA);
+    // Teórico: 20 − 3 − 1 − 0.5 − 2 = 13.5 (lo revertido se compensa); se cuentan 13.
+    await counts.capture(count.id, { lines: [{ itemId: tomate.id, quantity: '13', unit: 'kg' }] }, ANA);
+    await counts.apply(count.id, { lines: [{ itemId: tomate.id, reason: 'error_captura' }] }, ANA);
+    at('2026-12-03');
+
+    const november = { from: '2026-11-01', to: '2026-11-30' };
+    const view = (amount: { quantity: bigint; value: bigint }) => [q3(amount.quantity), m2(amount.value)];
+    const rowsOf = (report: Awaited<ReturnType<typeof reports.consumption>>) =>
+      report.rows.map((row) => [row.item.name, view(row.production), view(row.waste), view(row.internalUse), view(row.differences), row.sale, view(row.total), row.nonInventoriable]);
+    const expectedNovember = [
+      ['Gas', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], null, ['0.000', '0.00'], true],
+      ['Salsa', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], null, ['0.000', '0.00'], false],
+      ['Tomate', ['3.000', '60.00'], ['1.000', '20.00'], ['0.500', '10.00'], ['-0.500', '-10.00'], null, ['4.500', '90.00'], false],
+    ];
+    const report = await reports.consumption(november);
+    expect(rowsOf(report)).toEqual(expectedNovember);
+    expect(report.rows.some((row) => row.item.id === masa.id)).toBe(false);
+    expect(m2(report.totals.total.value)).toBe('90.00');
+
+    // CA-13: Σ de mermas y consumo = Σ de los movimientos de esos tipos (con sus reversiones) con la fecha del hecho en el rango.
+    const exact = (type: string) => {
+      let sum = 0n;
+      for (const movement of store.state.movements.filter((entry) => entry.itemId === tomate.id && entry.quantity !== 0n)) {
+        const document = store.state.documents.find((entry) => entry.id === movement.documentId);
+        if (!document || document.occurredOn < november.from || document.occurredOn > november.to) continue;
+        const origin = document.type === 'reversion' ? store.state.documents.find((entry) => entry.id === document.reversesDocumentId) : document;
+        if (origin?.type !== type) continue;
+        sum += movement.quantity < 0n ? (movement.lineTotal ?? 0n) : -(movement.lineTotal ?? 0n);
+      }
+      return sum / 100n;
+    };
+    const tomateRow = report.rows.find((row) => row.item.id === tomate.id);
+    expect([tomateRow?.waste.value, tomateRow?.internalUse.value, tomateRow?.production.value]).toEqual([exact('merma'), exact('consumo_interno'), exact('produccion')]);
+    // La merma de Consumo = Mermas de los insumos clave.
+    const wasteReport = await reports.waste(november);
+    expect(wasteReport.byItem.filter((entry) => entry.item.keyInput).reduce((sum, entry) => sum + entry.value, 0n)).toBe(report.totals.waste.value);
+    // Con fecha del hecho = fecha de registro, = Σ del Kardex filtrable: las mermas menos las reversiones de mermas.
+    const kardexLines = (await reports.kardex({ ...november, itemId: String(tomate.id) })).lines;
+    const reversalsOf = (type: string) => new Set(store.state.documents.filter((document) => document.type === 'reversion' && store.state.documents.find((entry) => entry.id === document.reversesDocumentId)?.type === type).map((document) => document.id));
+    const kardexNet = (type: string) => {
+      const reversals = reversalsOf(type);
+      return kardexLines.reduce((sum, row) => sum + (row.type === type ? (row.lineTotal ?? 0n) : reversals.has(row.documentId) ? -(row.lineTotal ?? 0n) : 0n), 0n) / 100n;
+    };
+    expect([wasteReport.total.value, tomateRow?.internalUse.value]).toEqual([kardexNet('merma'), kardexNet('consumo_interno')]);
+
+    // Una reversión en un periodo posterior no cambia el original y resta en el suyo, en su columna.
+    at('2026-12-02');
+    await kardex.reverseDocument(meal.document.id, { reason: 'Capturado de más' }, ANA);
+    await kardex.reverseDocument(lot.document.id, { reason: 'No se hizo' }, ANA);
+    at('2026-12-03');
+    expect(rowsOf(await reports.consumption(november))).toEqual(expectedNovember);
+    const december = await reports.consumption({ from: '2026-12-01', to: '2026-12-03' });
+    expect(december.rows.find((row) => row.item.id === tomate.id)).toMatchObject({ production: { quantity: -3000n, value: -6000n }, internalUse: { quantity: -500n, value: -1000n }, total: { value: -7000n } });
+    expect(view(december.rows.find((row) => row.item.id === salsa.id)?.production ?? { quantity: 1n, value: 1n })).toEqual(['0.000', '0.00']);
   });
 });

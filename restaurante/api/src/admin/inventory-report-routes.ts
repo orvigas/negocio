@@ -1,10 +1,12 @@
 import {
   INVENTORY_ERROR_CODES,
+  consumptionReportResponseSchema,
   kardexReportResponseSchema,
   priceHistoryResponseSchema,
   purchaseReportResponseSchema,
   reportOptionsResponseSchema,
   valuationReportResponseSchema,
+  wasteReportResponseSchema,
   type KardexDocument as KardexDocumentDto,
 } from '@restaurante/contracts';
 import {
@@ -17,6 +19,7 @@ import {
   movementTypeLabel,
   type InventoryItem,
   type KardexDocument,
+  type ReportAmount,
   type ReportRepository,
   type ValuationGroup,
 } from '@restaurante/core/inventory';
@@ -37,6 +40,8 @@ import { createResponder, validationFailed } from './responses.ts';
  *   GET /valorizacion?fecha=&pagina=                                     -> actual (sin fecha u hoy) o al cierre de un día pasado
  *   GET /compras?desde=&hasta=&proveedor=&articulo=&pagina=              -> compras por fecha del hecho
  *   GET /precios/:id?desde=&hasta=                                       -> evolución del precio de compra del artículo
+ *   GET /mermas?desde=&hasta=&articulo=&categoria=&motivo=&usuario=      -> mermas por motivo y artículo (fecha del hecho)
+ *   GET /consumo?desde=&hasta=&categoria=                                -> consumo de los insumos clave por tipo (fecha del hecho)
  *
  * Orden: sesión (401) -> permiso (403) -> id (404) -> filtros (422) -> datos (503 si la base no responde).
  * Los logs no llevan filtros, nombres, cantidades ni costos.
@@ -48,6 +53,8 @@ export interface InventoryReportRoutes {
   valuation: Handler;
   purchases: Handler;
   prices: Handler;
+  waste: Handler;
+  consumption: Handler;
 }
 
 /** Claves de core -> parámetros de la query (los `fields` de un 422 usan los nombres de la query). */
@@ -61,6 +68,7 @@ const FILTER_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   documentId: 'documento',
   supplierId: 'proveedor',
   date: 'fecha',
+  reason: 'motivo',
   page: 'pagina',
 });
 
@@ -70,6 +78,9 @@ const quantity = (value: bigint): string => formatDecimal(value);
 const cost = (value: bigint | null): string | null => (value === null ? null : formatDecimal(value, COST_SCALE));
 const money = (value: bigint): string => formatDecimal(value, AMOUNT_SCALE);
 const reportItem = (item: InventoryItem) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active });
+/** Valor de una celda: null si todas sus líneas son sin costo («Sin costo», nunca 0; RN-T5-5). */
+const costMoney = (amount: { value: bigint; noCostLines: number; lines: number }): string | null => (amount.lines > 0 && amount.noCostLines === amount.lines ? null : money(amount.value));
+const amountDto = (amount: ReportAmount) => ({ quantity: quantity(amount.quantity), value: costMoney(amount), noCostLines: amount.noCostLines });
 const groupDto = (group: ValuationGroup) => ({ ...group, positiveValue: money(group.positiveValue), negativeValue: money(group.negativeValue) });
 
 export function createInventoryReportRoutes({ access, reports, timeZone, logger }: { access: AdminAccess; reports: ReportRepository; timeZone: string; logger: Logger }): InventoryReportRoutes {
@@ -219,6 +230,46 @@ export function createInventoryReportRoutes({ access, reports, timeZone, logger 
             reversed: entry.reversed,
             variation: entry.variation === null ? null : { amount: formatDecimal(entry.variation.amount, COST_SCALE), percent: entry.variation.percent === null ? null : money(entry.variation.percent) },
           })),
+        });
+      });
+    },
+
+    async waste(ctx) {
+      const { desde, hasta, articulo, categoria, motivo, usuario } = ctx.query;
+      await run(ctx, async () => {
+        const report = await reports.waste({ from: queryValue(desde), to: queryValue(hasta), itemId: queryValue(articulo), categoryId: queryValue(categoria), reason: queryValue(motivo), actorId: queryValue(usuario) });
+        send(ctx, wasteReportResponseSchema, {
+          range: report.range,
+          rows: report.rows.map((row) => ({ reason: row.reason, item: reportItem(row.item), ...amountDto(row) })),
+          byReason: report.byReason.map((group) => ({ reason: group.reason, count: group.count, value: costMoney(group), noCostLines: group.noCostLines })),
+          byItem: report.byItem.map((entry) => ({ item: reportItem(entry.item), value: costMoney(entry), noCostLines: entry.noCostLines })),
+          total: { value: costMoney(report.total), noCostLines: report.total.noCostLines },
+        });
+      });
+    },
+
+    async consumption(ctx) {
+      const { desde, hasta, categoria } = ctx.query;
+      await run(ctx, async () => {
+        const report = await reports.consumption({ from: queryValue(desde), to: queryValue(hasta), categoryId: queryValue(categoria) });
+        send(ctx, consumptionReportResponseSchema, {
+          range: report.range,
+          rows: report.rows.map((row) => ({
+            item: { ...reportItem(row.item), inventoriable: row.item.inventoriable },
+            production: amountDto(row.production),
+            waste: amountDto(row.waste),
+            internalUse: amountDto(row.internalUse),
+            differences: amountDto(row.differences),
+            sale: null,
+            total: amountDto(row.total),
+          })),
+          totals: {
+            production: amountDto(report.totals.production),
+            waste: amountDto(report.totals.waste),
+            internalUse: amountDto(report.totals.internalUse),
+            differences: amountDto(report.totals.differences),
+            total: amountDto(report.totals.total),
+          },
         });
       });
     },

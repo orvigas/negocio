@@ -10,7 +10,7 @@ import { ANA, CORA, ELI, GEMA, dom, startInventory } from '../support/browser.ts
  * están en api/tests. Datos ficticios.
  */
 
-const REPORT_PATHS = ['/inventario/reportes', '/inventario/reportes/kardex', '/inventario/reportes/valorizacion', '/inventario/reportes/compras', '/inventario/reportes/precios'];
+const REPORT_PATHS = ['/inventario/reportes', '/inventario/reportes/kardex', '/inventario/reportes/valorizacion', '/inventario/reportes/compras', '/inventario/reportes/precios', '/inventario/reportes/mermas', '/inventario/reportes/consumo'];
 const AT = '2026-12-02T10:00:00-06:00';
 const ITEM = { id: 41, name: 'Masa ficticia', kind: 'simple' as const, type: 'insumo' as const, baseUnit: 'kg' as const, active: true };
 
@@ -127,6 +127,81 @@ describe('filtros y tablas (CA-12, CA-15)', () => {
     ]);
     expect(text(html)).toContain('Sin costo');
     expect(page.querySelector('.report-table tfoot')?.textContent?.replace(/\s+/g, ' ')).toContain('$325.00');
+  });
+});
+
+describe('mermas y consumo (REQ-F-053, PR 2)', () => {
+  const amount = (quantity: string, value: string, noCostLines = 0) => ({ quantity, value, noCostLines });
+
+  it('mermas: filtros con sus nombres en la API, filas por motivo con enlace al Kardex, subtotales por motivo y «Sin costo» en texto', async () => {
+    const { h, browser } = await as(GEMA);
+    h.api.inventory.reports.responses.waste = {
+      range: { from: '2026-11-01', to: '2026-11-30' },
+      rows: [
+        { reason: 'caducidad', item: ITEM, ...amount('1.500', '30.00') },
+        { reason: 'derrame', item: ITEM, ...amount('0.250', '5.00', 1) },
+        { reason: 'otro', item: { ...ITEM, id: 51, name: 'Sal sin costo' }, quantity: '1.000', value: null, noCostLines: 1 },
+      ],
+      byReason: [
+        { reason: 'caducidad', count: 1, value: '30.00', noCostLines: 0 },
+        { reason: 'derrame', count: 1, value: '5.00', noCostLines: 1 },
+        { reason: 'otro', count: 1, value: null, noCostLines: 1 },
+      ],
+      byItem: [{ item: ITEM, value: '35.00', noCostLines: 1 }],
+      total: { value: '35.00', noCostLines: 2 },
+    };
+    const res = await browser.get(`/inventario/reportes/mermas?desde=2026-11-01&hasta=2026-11-30&motivo=caducidad&categoria=1&usuario=3&articulo=${ITEM.id}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const page = dom(html);
+    expect(h.api.inventory.reports.queries.find((entry) => entry.path === '/reportes/mermas')?.query).toEqual({ desde: '2026-11-01', hasta: '2026-11-30', articulo: String(ITEM.id), categoria: '1', motivo: 'caducidad', usuario: '3' });
+    expect(page.querySelector<HTMLSelectElement>('select[name="motivo"]')?.value).toBe('caducidad');
+    expect([...page.querySelectorAll('.report-table caption')].map((caption) => caption.textContent)).toEqual(['Subtotales de las mermas por motivo', 'Mermas con fecha del hecho del 01/11/2026 al 30/11/2026, por motivo y artículo']);
+    expect(page.querySelector('a[href^="/inventario/reportes/kardex?"]')?.getAttribute('href')).toBe(`/inventario/reportes/kardex?desde=2026-11-01&hasta=2026-11-30&articulo=${ITEM.id}&tipo=merma`);
+    expect(text(html)).toContain('1 línea sin costo');
+    expect(text(html)).toContain('Derrame');
+    // RN-T5-5 (DEF-003): una fila cuyas líneas son todas sin costo dice «Sin costo», nunca $0.00.
+    const sal = [...page.querySelectorAll('.report-table tbody tr')].find((tr) => tr.textContent?.includes('Sal sin costo'));
+    expect(sal?.textContent).toContain('Sin costo');
+    expect(html).not.toContain('$0.00');
+  });
+
+  it('consumo: columnas por tipo, venta sin datos, diferencias con signo y la nota de un insumo que no lleva existencias', async () => {
+    const { h, browser } = await as(ANA);
+    h.api.inventory.reports.responses.consumption = {
+      range: { from: '2026-11-01', to: '2026-11-30' },
+      rows: [
+        { item: { ...ITEM, id: 50, name: 'Gas ficticio', inventoriable: false }, production: amount('0.000', '0.00'), waste: amount('0.000', '0.00'), internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: null, total: amount('0.000', '0.00') },
+        { item: { ...ITEM, id: 52, name: 'Sal sin costo', inventoriable: true }, production: amount('0.000', '0.00'), waste: { quantity: '1.000', value: null, noCostLines: 1 }, internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: null, total: { quantity: '1.000', value: null, noCostLines: 1 } },
+        { item: { ...ITEM, inventoriable: true }, production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), sale: null, total: amount('4.500', '90.00') },
+      ],
+      totals: { production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), total: amount('4.500', '90.00') },
+    };
+    const res = await browser.get('/inventario/reportes/consumo?desde=2026-11-01&hasta=2026-11-30&categoria=1');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const page = dom(html);
+    expect(h.api.inventory.reports.queries.find((entry) => entry.path === '/reportes/consumo')?.query).toEqual({ desde: '2026-11-01', hasta: '2026-11-30', categoria: '1' });
+    expect([...page.querySelectorAll('.report-table thead th')].map((th) => th.textContent)).toEqual(['Insumo clave', 'Producción', 'Merma', 'Consumo interno', 'Venta', 'Total de consumo', 'Diferencias (ajuste y conteo)']);
+    const masa = [...page.querySelectorAll('.report-table tbody tr')].at(2);
+    const sal = [...page.querySelectorAll('.report-table tbody tr')].at(1)?.querySelectorAll('td');
+    // Celdas: producción, merma, consumo interno, venta, total y diferencias. La merma y el total, todo sin costo.
+    expect([sal?.[1]?.textContent?.includes('Sin costo'), sal?.[1]?.textContent?.includes('$0.00'), sal?.[4]?.textContent?.includes('Sin costo'), sal?.[4]?.textContent?.includes('$0.00')]).toEqual([true, false, true, false]);
+    expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('Sin datos (llega con Ventas)');
+    expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('−0.5 kg');
+    expect(text(html)).toContain('No lleva existencias: su consumo es 0.');
+    expect(page.querySelector('.report-table tfoot')?.textContent?.replace(/\s+/g, ' ')).toContain('$90.00');
+  });
+
+  it('un filtro inválido muestra el error en su campo y ningún dato (422)', async () => {
+    const { browser } = await as(GEMA);
+    for (const path of ['/inventario/reportes/mermas?hasta=ayer', '/inventario/reportes/consumo?hasta=ayer']) {
+      const res = await browser.get(path);
+      expect(res.status, path).toBe(422);
+      const page = dom(await res.text());
+      expect(page.querySelector('input[name="hasta"]')?.getAttribute('aria-invalid'), path).toBe('true');
+      expect(page.querySelector('.report-table'), path).toBeNull();
+    }
   });
 });
 

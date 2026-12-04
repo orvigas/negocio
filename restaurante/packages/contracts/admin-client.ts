@@ -103,12 +103,15 @@ import {
   type RecipeVersionResponse,
 } from './inventory-recipes.ts';
 import {
+  consumptionReportResponseSchema,
   inventoryReportPaths,
   kardexReportResponseSchema,
   priceHistoryResponseSchema,
   purchaseReportResponseSchema,
   reportOptionsResponseSchema,
   valuationReportResponseSchema,
+  wasteReportResponseSchema,
+  type ConsumptionReportResponse,
   type KardexReportFilter,
   type KardexReportResponse,
   type PriceHistoryResponse,
@@ -116,6 +119,8 @@ import {
   type PurchaseReportResponse,
   type ReportOptionsResponse,
   type ValuationReportResponse,
+  type WasteReportFilter,
+  type WasteReportResponse,
 } from './inventory-reports.ts';
 import {
   inventoryKardexPaths,
@@ -371,6 +376,8 @@ export interface AdminApiClient {
   valuationReport(auth: AdminCredentials, filter?: { date?: string; page?: string }): Promise<AdminApiResult<ValuationReportResponse>>;
   purchaseReport(auth: AdminCredentials, filter?: PurchaseReportFilter): Promise<AdminApiResult<PurchaseReportResponse>>;
   priceHistory(auth: AdminCredentials, itemId: number, filter?: { from?: string; to?: string }): Promise<AdminApiResult<PriceHistoryResponse>>;
+  wasteReport(auth: AdminCredentials, filter?: WasteReportFilter): Promise<AdminApiResult<WasteReportResponse>>;
+  consumptionReport(auth: AdminCredentials, filter?: { from?: string; to?: string; categoryId?: string }): Promise<AdminApiResult<ConsumptionReportResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -380,12 +387,13 @@ function spanishQuery(entries: [string, string | undefined][]): string {
 }
 
 /** Query de la lista de artículos (claves en español, como la ruta). */
-function inventoryQuery({ status, type, categoryId, q, page }: InventoryItemFilter = {}): string {
+function inventoryQuery({ status, type, categoryId, q, keyInput, page }: InventoryItemFilter = {}): string {
   const entries: [string, string | undefined][] = [
     ['estado', status],
     ['tipo', type],
     ['categoria', categoryId],
     ['q', q],
+    ['clave', keyInput],
     ['pagina', page],
   ];
   const query = new URLSearchParams(entries.filter((entry): entry is [string, string] => entry[1] !== undefined && entry[1] !== ''));
@@ -586,5 +594,9 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     purchaseReport: (auth, { from, to, supplierId, itemId, page } = {}) =>
       request('GET', `${inventoryReportPaths.purchases}${spanishQuery([['desde', from], ['hasta', to], ['proveedor', supplierId], ['articulo', itemId], ['pagina', page]])}`, { auth, schema: purchaseReportResponseSchema }),
     priceHistory: (auth, itemId, { from, to } = {}) => request('GET', `${inventoryReportPaths.prices(itemId)}${spanishQuery([['desde', from], ['hasta', to]])}`, { auth, schema: priceHistoryResponseSchema }),
+    wasteReport: (auth, { from, to, itemId, categoryId, reason, actorId } = {}) =>
+      request('GET', `${inventoryReportPaths.waste}${spanishQuery([['desde', from], ['hasta', to], ['articulo', itemId], ['categoria', categoryId], ['motivo', reason], ['usuario', actorId]])}`, { auth, schema: wasteReportResponseSchema }),
+    consumptionReport: (auth, { from, to, categoryId } = {}) =>
+      request('GET', `${inventoryReportPaths.consumption}${spanishQuery([['desde', from], ['hasta', to], ['categoria', categoryId]])}`, { auth, schema: consumptionReportResponseSchema }),
   });
 }

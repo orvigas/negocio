@@ -54,7 +54,7 @@ async function setup() {
   const at = (day: string, time = '12:00') => {
     clock.now = local(day, time);
   };
-  return { prisma, store, kardex, suppliers, reports, ana, luis, at, lacteos, masa, queso };
+  return { prisma, store, inventory, kardex, suppliers, reports, ana, luis, at, abarrotes, lacteos, masa, queso };
 }
 
 describe('reportes sobre MySQL (REQ-F-053, PR 1)', () => {
@@ -136,5 +136,61 @@ describe('reportes sobre MySQL (REQ-F-053, PR 1)', () => {
     expect([await prisma.inventoryDocument.count(), await prisma.inventoryMovement.count()]).toEqual([documents, movements]);
     const verify = await verifyKardex({ movementsAfter: (id, seq, limit) => store.read((r) => r.movementsAfter(id, seq, limit)), allStock: () => store.read((r) => r.allStock()) });
     expect(verify.issues).toEqual([]);
+  });
+});
+
+describe('mermas y consumo sobre MySQL (REQ-F-053, PR 2)', () => {
+  it('la marca key_input se guarda y filtra; las sumas agrupadas por artículo separan motivo, reversión, signo, categoría y autor', async () => {
+    const { prisma, inventory, kardex, reports, ana, luis, at, abarrotes, lacteos, masa, queso } = await setup();
+    const marked = await inventory.updateItem(queso.id, { version: queso.version, name: queso.name, categoryId: lacteos.id, baseUnit: 'kg', keyInput: true }, ana);
+    expect([marked.keyInput, (await inventory.listItems({ keyInput: true })).items.map((item) => item.name)]).toEqual([true, ['Queso']]);
+    const tomate = await inventory.createItem({ type: 'insumo', categoryId: abarrotes.id, name: 'Tomate', baseUnit: 'kg', keyInput: true }, ana);
+    expect((await prisma.inventoryItem.findUniqueOrThrow({ where: { id: tomate.id }, select: { keyInput: true } })).keyInput).toBe(true);
+
+    at('2026-11-20');
+    await kardex.createPurchase({ occurredOn: '2026-11-20', lines: [{ itemId: masa.id, quantity: '30', unit: 'kg', amount: '600.00' }, { itemId: queso.id, quantity: '3', unit: 'kg', amount: '10.00' }] }, ana);
+    const waste = (itemId: number, reason: string, quantity: string, author = ana) => kardex.createWaste({ occurredOn: '2026-11-20', reason, lines: [{ itemId, quantity, unit: 'kg' }] }, author);
+    await waste(masa.id, 'caducidad', '1.5');
+    const quesoWaste = await waste(queso.id, 'caducidad', '1', luis);
+    await waste(masa.id, 'derrame', '0.25');
+    const undone = await waste(masa.id, 'dano', '2');
+    await kardex.reverseDocument(undone.document.id, { reason: 'Capturé mal' }, ana);
+    await kardex.createInternalUse({ occurredOn: '2026-11-20', reason: 'comida_personal', lines: [{ itemId: queso.id, quantity: '0.5', unit: 'kg' }] }, ana);
+    // DEF-002: un consumo interno revertido en el periodo queda neto en 0 (la reversión es una entrada).
+    const wrongMeal = await kardex.createInternalUse({ occurredOn: '2026-11-20', reason: 'prueba', lines: [{ itemId: queso.id, quantity: '0.2', unit: 'kg' }] }, ana);
+    await kardex.reverseDocument(wrongMeal.document.id, { reason: 'No se usó' }, ana);
+    at('2026-12-03');
+    const documents = await prisma.inventoryDocument.count();
+
+    const november = { from: '2026-11-01', to: '2026-11-30' };
+    const report = await reports.waste(november);
+    expect(report.rows.map((row) => [row.reason, row.item.name, q3(row.quantity), m2(row.value)])).toEqual([
+      ['caducidad', 'Masa de maíz', '1.500', '30.00'],
+      ['caducidad', 'Queso', '1.000', '3.33'],
+      ['dano', 'Masa de maíz', '0.000', '0.00'],
+      ['derrame', 'Masa de maíz', '0.250', '5.00'],
+    ]);
+    expect(m2(report.total.value)).toBe('38.33');
+    expect((await reports.waste({ ...november, categoryId: String(lacteos.id) })).rows.map((row) => row.item.name)).toEqual(['Queso']);
+    expect((await reports.waste({ ...november, actorId: String(luis.id) })).rows.map((row) => [row.item.name, m2(row.value)])).toEqual([['Queso', '3.33']]);
+    expect((await reports.waste({ from: '2026-12-01', to: '2026-12-03' })).rows).toEqual([]);
+
+    const consumption = await reports.consumption(november);
+    expect(consumption.rows.map((row) => [row.item.name, q3(row.waste.quantity), m2(row.waste.value), q3(row.internalUse.quantity), m2(row.total.value)])).toEqual([
+      ['Queso', '1.000', '3.33', '0.500', '5.00'],
+      ['Tomate', '0.000', '0.00', '0.000', '0.00'],
+    ]);
+    expect(report.byItem.filter((entry) => entry.item.keyInput).reduce((sum, entry) => sum + entry.value, 0n)).toBe(consumption.totals.waste.value);
+    // La merma revertida en diciembre resta en diciembre, en su columna, y no cambia noviembre.
+    at('2026-12-02');
+    await kardex.reverseDocument(quesoWaste.document.id, { reason: 'No era merma' }, ana);
+    at('2026-12-03');
+    expect((await reports.consumption(november)).rows.map((row) => m2(row.waste.value))).toEqual(['3.33', '0.00']);
+    const december = await reports.consumption({ from: '2026-12-01', to: '2026-12-03' });
+    expect(december.rows.map((row) => [row.item.name, q3(row.waste.quantity), m2(row.waste.value), m2(row.total.value)])).toEqual([
+      ['Queso', '-1.000', '-3.33', '-3.33'],
+      ['Tomate', '0.000', '0.00', '0.00'],
+    ]);
+    expect(await prisma.inventoryDocument.count()).toBe(documents + 1);
   });
 });

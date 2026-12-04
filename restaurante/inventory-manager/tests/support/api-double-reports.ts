@@ -1,6 +1,6 @@
 import type { Context } from 'koa';
 
-import type { KardexReportResponse, PriceHistoryResponse, PurchaseReportResponse, ReportOptionsResponse, ValuationReportResponse } from '@restaurante/contracts';
+import type { ConsumptionReportResponse, KardexReportResponse, WasteReportResponse, PriceHistoryResponse, PurchaseReportResponse, ReportOptionsResponse, ValuationReportResponse } from '@restaurante/contracts';
 
 /**
  * Doble de los reportes de `/api/v1/admin/inventario/reportes` (REQ-F-053) para las pruebas de las pantallas.
@@ -17,6 +17,8 @@ export interface ReportDouble {
     valuation: ValuationReportResponse;
     purchases: PurchaseReportResponse;
     prices: Omit<PriceHistoryResponse, 'item'>;
+    waste: WasteReportResponse;
+    consumption: ConsumptionReportResponse;
   };
   /** Ruta y query de cada petición, en orden. */
   queries: { path: string; query: Record<string, string> }[];
@@ -27,6 +29,7 @@ export interface ReportDouble {
 const RANGE = { from: '2026-12-01', to: '2026-12-03' };
 const PAGE = { number: 1, size: 50, total: 0 };
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const AMOUNT = { quantity: '0.000', value: '0.00', noCostLines: 0 };
 
 export const createReportDouble = (): ReportDouble => ({
   options: { items: [], categories: [], suppliers: [], authors: [], today: RANGE.to },
@@ -35,6 +38,8 @@ export const createReportDouble = (): ReportDouble => ({
     valuation: { date: null, today: RANGE.to, entries: [], byCategory: [], byType: [], totals: { positiveValue: '0.00', negativeValue: '0.00', noCostCount: 0 }, page: PAGE },
     purchases: { range: RANGE, rows: [], page: PAGE },
     prices: { range: RANGE, entries: [] },
+    waste: { range: RANGE, rows: [], byReason: [], byItem: [], total: { value: '0.00', noCostLines: 0 } },
+    consumption: { range: RANGE, rows: [], totals: { production: AMOUNT, waste: AMOUNT, internalUse: AMOUNT, differences: AMOUNT, total: AMOUNT } },
   },
   queries: [],
   unavailableNext: false,
@@ -65,6 +70,8 @@ export function handleReports(ctx: Context, double: ReportDouble, path: string):
   if (path === '/reportes/kardex') ctx.body = double.responses.kardex;
   else if (path === '/reportes/valorizacion') ctx.body = double.responses.valuation;
   else if (path === '/reportes/compras') ctx.body = double.responses.purchases;
+  else if (path === '/reportes/mermas') ctx.body = double.responses.waste;
+  else if (path === '/reportes/consumo') ctx.body = double.responses.consumption;
   else {
     const match = /^\/reportes\/precios\/(\d+)$/.exec(path);
     const item = match ? double.options.items.find((candidate) => candidate.id === Number(match[1])) : undefined;

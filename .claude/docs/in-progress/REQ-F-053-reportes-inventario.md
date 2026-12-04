@@ -2,7 +2,7 @@
 
 ## Estado
 
-READY_FOR_MERGE (PR 1 de 3, rama `feature/REQ-F-053-reportes-inventario`): Pull Request https://github.com/orvigas/negocio/pull/218 hacia `main`. Se abrió como borrador y se marca como listo cuando termine de subirse este commit; el resultado del CI se informa en el PR.
+QA_APPROVED (PR 2 de 3, ronda 2, rama `feature/REQ-F-053-reportes-inventario-mermas-consumo`, sin commit). DEF-002 y DEF-003 corregidos y verificados. Queda DEF-004 (MINOR, no bloquea): la fila de totales de Consumo no muestra el aviso «N líneas sin costo». Ver "QA Report > PR 2: ronda 2". QR-2 se deja como en el Kardex, por decisión del usuario. El PR 1 (#218) está mergeado en `main` (`173a279`).
 
 ## Aprobación
 
@@ -703,6 +703,179 @@ Desde `restaurante/`, todos con resultado real:
 - **Alcance de la medición.** Se hizo con volumen sintético en el MySQL local, no en producción.
 - **NotebookLM.** No estuvo disponible en la sesión, así que no se consultó.
 
+### PR 2: pérdidas y consumo
+
+#### Rama
+
+`feature/REQ-F-053-reportes-inventario-mermas-consumo`, creada desde `main` (`173a279`). Sin commit ni PR.
+
+#### Cambios realizados
+
+- **Marca «Insumo clave» (RF-T5-7).**
+  - Columna `inventory_item.key_input` (`BOOLEAN NOT NULL DEFAULT false`), con la migración `20261204120000_inventario_insumo_clave` (`ALTER TABLE ... ADD COLUMN ..., ALGORITHM=INSTANT`, sin `CREATE TABLE`).
+  - Dominio (`item-schema.ts`, `inventory-repository.ts`): `keyInput` en el artículo, en el alta y en la edición, y en el historial (antes y después).
+    - Un padre la rechaza: «Un artículo padre no lleva la marca: va en cada variante.»
+    - Un Compuesto la rechaza: «Un Compuesto no puede ser insumo clave.»
+    - Un valor que no sea booleano da error en el campo `keyInput`.
+    - Una variante se valida con el tipo que hereda.
+    - La importación de datos maestros no marca nada.
+    - Filtro `keyInput` en la lista de artículos.
+  - API: `keyInput` va con los datos de costos (`COST_FIELDS`), así que solo administrador y gerente lo escriben; Cocina y el editor ya reciben 403 en el catálogo. La lista se filtra con `clave=si`.
+  - Admin:
+    - casilla «Insumo clave» con ayuda en el formulario (no aparece en el padre);
+    - fila en la ficha;
+    - «Sí/No» en el historial;
+    - filtro «Solo insumos clave» en la lista.
+- **Lectura agregada** `sumMovements` (`inventory-store.ts`, store en memoria y `prisma-inventory-reports.ts`): un `groupBy` por artículo sobre `inventory_movement`.
+  - Filtra por tipo de documento y fecha del hecho (`occurred_on`), motivo, signo de la cantidad, artículo, categoría, autor y solo insumos clave.
+  - Las reversiones se seleccionan con `reverses` (el tipo y el motivo son los del documento revertido).
+  - Devuelve Σ cantidad, Σ `line_total`, líneas y líneas sin importe, en `bigint` exacto.
+- **Mermas (RF-T5-5)**: `reports.waste`, `GET /api/v1/admin/inventario/reportes/mermas` y la pantalla `/inventario/reportes/mermas`.
+  - Filtros: `desde`, `hasta` (fecha del hecho; por defecto, el mes en curso; máximo 366 días), `articulo`, `categoria`, `motivo` y `usuario`.
+  - Filas por motivo y artículo: cantidad en la unidad base y valor al costo de salida.
+  - Cada fila se redondea una vez (Σ exacta de `line_total` con signo, salidas menos reversiones). Los subtotales por motivo, la suma por artículo y el total suman las filas (P-T1-2).
+  - Las líneas sin costo se dicen con texto. Cada fila enlaza a «Ver en el Kardex» (artículo, tipo merma y rango).
+- **Consumo de insumos clave (RF-T5-6, DT-T5-8)**: `reports.consumption`, `GET .../reportes/consumo` y la pantalla `/inventario/reportes/consumo`, con filtros de rango (fecha del hecho) y categoría.
+  - Solo artículos marcados: los vigentes y los inactivos con movimientos en el rango.
+  - Columnas:
+    - producción: salidas de los lotes; la entrada del Intermedio no cuenta;
+    - merma;
+    - consumo interno;
+    - venta: «Sin datos (llega con Ventas)»;
+    - total = producción + merma + consumo interno;
+    - diferencias de ajuste y conteo, netas con signo y aparte del total.
+  - Las reversiones cuentan en su periodo, con signo contrario y en la columna del tipo revertido.
+  - Excluye el saldo inicial, las compras y las devoluciones a proveedor.
+  - Un insumo clave no inventariable sale en 0 con la nota «No lleva existencias: su consumo es 0.».
+- Contratos (`inventory-reports.ts`, `admin-client.ts`), rutas de la API y del admin, índice «Reportes» con «Mermas» y «Consumo de insumos clave», y el doble de la API del admin.
+
+#### Criterios de aceptación
+
+- **CA-7. Cumplido.** Lo prueba `api/tests/unit/inventory-reports.test.ts` («mermas»):
+  - Σ por artículo = Σ por motivo = total (41.66);
+  - la merma revertida en el periodo queda en 0.000 / 0.00;
+  - la revertida en diciembre no cambia noviembre y resta −1.000 / −3.33 en diciembre.
+
+  Se repite sobre MySQL en `landing-pages/tests/integration/prisma-inventory-reports.test.ts`, con los filtros de categoría y autor.
+- **CA-8. Cumplido.** Con un lote, una merma, un consumo interno, una devolución a proveedor y una diferencia de conteo:
+  - cada importe cae en su columna;
+  - total 4.500 kg / $90.00;
+  - la devolución no aparece y las diferencias van aparte (−0.500 / −10.00);
+  - el artículo sin marca no aparece;
+  - `sale` siempre es `null`;
+  - el insumo no inventariable sale en 0 con la nota.
+- **CA-9. Cumplido.**
+  - El historial guarda autor y antes/después al activar y al quitar la marca.
+  - Un padre, un Compuesto y un valor no booleano dan error en `keyInput`; en el admin, el error sale en su campo.
+  - Cocina y el editor no la cambian: el catálogo les responde 403, como prueban las pruebas existentes CA-18 de REQ-F-052 y CA-10 de REQ-F-049.
+- **CA-13. Cumplido.** En la prueba unitaria de consumo:
+  - el valor de merma = Σ exacta de los movimientos de merma con fecha del hecho en el rango;
+  - con fecha del hecho = fecha de registro, el total de Mermas y el consumo interno del Kardex filtrable dan lo mismo.
+- **CA-12 (filtros nuevos).** Cumplido para las rutas nuevas: un motivo o un usuario inválido y una categoría inexistente dan 422 en su parámetro; en el admin, el error sale en su campo, sin tabla.
+- **CA-15 (pantallas nuevas).**
+  - Cumplido en el código: formularios GET con etiquetas, tablas con `caption` y `th`, estados con texto y sin JavaScript.
+  - Queda para el QA: axe, el teclado y la lectura a 360 px en navegador.
+- **CA-1 (rutas nuevas).** Cocina y el editor reciben 403 `FORBIDDEN_ROLE` sin datos; sin sesión, 401.
+
+#### Validaciones ejecutadas
+
+- `npm run build:css`: 0.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0 (`check-private-data`: 966 archivos sin datos privados; ESLint sin avisos).
+- `npm test`: 0.
+  - landing-pages: 59 archivos, 1311 pruebas.
+  - api: 66 archivos, 924 pruebas.
+  - inventory-manager: 22 archivos, 333 pruebas.
+- `npm run db:migrate` local con la migración nueva y `prisma migrate diff` vacío. La prueba de colación de migraciones pasa.
+- Limpieza:
+  - en el MySQL local no queda ninguna base `restaurante_test*` (solo `restaurante` y `restaurante_shadow`);
+  - no quedan procesos de Vitest;
+  - `git worktree list` muestra solo el principal;
+  - se borraron los temporales del scratchpad.
+
+#### Archivos afectados
+
+- Dominio y datos:
+  - `packages/core/inventory/{item-schema,inventory-repository,inventory-store,memory-inventory-store,master-import,report-repository}.ts`;
+  - `packages/db/prisma/schema.prisma` y `packages/db/prisma/migrations/20261204120000_inventario_insumo_clave/migration.sql`;
+  - `packages/db/src/{prisma-inventory-store,prisma-inventory-reports}.ts`.
+- Contratos: `packages/contracts/{inventory,inventory-reports,admin-client}.ts`.
+- API: `api/src/admin/{inventory-routes,inventory-report-routes,router}.ts`.
+- Admin: `inventory-manager/src/{routes.ts,controllers/inventory.ts,controllers/inventory-reports.ts,views/inventory.ts,views/inventory-reports.ts}`.
+- Pruebas funcionales:
+  - `api/tests/unit/inventory-reports.test.ts`: CA-7, CA-8, CA-9 y CA-13;
+  - `api/tests/integration/admin-inventory-api.test.ts`: `keyInput` y `clave`;
+  - `api/tests/integration/admin-inventory-kardex-api.test.ts`: permisos y 422 de las rutas nuevas;
+  - `landing-pages/tests/integration/prisma-inventory-reports.test.ts`: `sumMovements` y `key_input` sobre MySQL;
+  - `inventory-manager/tests/integration/inventory.test.ts`: casilla, ficha, filtro y error;
+  - `inventory-manager/tests/integration/inventory-reports.test.ts`: pantallas de Mermas y Consumo.
+- Ajustes por el campo nuevo:
+  - en los fixtures de `inventory-manager/tests/integration/{inventory-counts,inventory-kardex-forms,inventory-kardex-views,inventory-recipes}.test.ts`;
+  - en los dobles `inventory-manager/tests/support/{api-double-inventory,api-double-reports}.ts`.
+
+#### Riesgos o pendientes
+
+- **Consultas por reporte.** Mermas hace hasta 20 `groupBy` (5 motivos × directo/reversión × signo) y Consumo, 14. Todas son agregadas, en paralelo y por el índice `(type, occurred_on)` del documento. No se midió el tiempo con volumen sintético en este PR; queda como evidencia para el QA si se pide.
+- **Rango y fecha.** Mermas y Consumo usan la fecha del hecho. «Ver en el Kardex» abre el Kardex filtrable, que usa la fecha de registro, y la pantalla lo avisa.
+- **Navegador.** La revisión con axe, el teclado y la lectura a 360 px no se hicieron en navegador; quedan para el QA.
+- **NotebookLM.** No se consultó en esta sesión.
+- **OBS abiertas.** Ninguna está cubierta por el plan del PR 2 y ninguna se tocó: OBS-1, OBS-2, OBS-3, OBS-4, OBS-5 (prevista para el PR 3 con OBS-32), OBS-6 y OBS-7.
+
+
+#### Correcciones de la ronda 1 de QA (QA_REJECTED)
+
+Decisiones del usuario: QR-2 «A: dejarlo como el Kardex (Recomendado)» y DEF-003 «A: en este PR (Recomendado)».
+
+- **DEF-002 (CRITICAL). Corregido.** Antes, Consumo clasificaba una reversión por el signo de su propio movimiento. Ahora usa el signo del movimiento que revierte (`MovementSumQuery.sign`; la reversión lleva el signo contrario) y la resta en esa columna:
+  - la reversión de una salida (merma, consumo interno o ingredientes de un lote) resta en su columna;
+  - la reversión de la entrada del Intermedio de un lote queda fuera, igual que su entrada.
+
+  El cambio está en el store en memoria (`memory-inventory-store.ts`), en Prisma (`prisma-inventory-reports.ts`, `sumMovements`) y en el signo del importe (`signedSums` de `report-repository.ts`). Mermas pide ahora solo las salidas y sus reversiones: el resultado no cambia y pasa de 20 a 10 consultas agregadas.
+  - **Prueba unitaria.** Se amplió «CA-8 y CA-13» de `api/tests/unit/inventory-reports.test.ts` con:
+    - una merma, un consumo interno y un lote revertidos en el mismo periodo, que quedan netos en 0; el Intermedio no tiene producción;
+    - la merma de Consumo igual a Mermas de los insumos clave;
+    - el cuadre exacto contra los movimientos con sus reversiones, y contra el Kardex filtrable (mermas menos reversiones de mermas);
+    - reversiones del 02/12 del consumo interno y del lote del 10/11: noviembre no cambia, y diciembre muestra producción −3.000 kg / −$60.00 y consumo interno −0.500 kg / −$10.00, con el Intermedio en 0.
+  - **Prueba sobre MySQL.** Se añadió la aserción equivalente en `landing-pages/tests/integration/prisma-inventory-reports.test.ts`:
+    - un consumo interno revertido en el periodo queda neto en 0;
+    - la merma de Consumo es igual a Mermas de los insumos clave;
+    - una merma revertida el 02/12 resta −1.000 kg / −$3.33 en diciembre, sin cambiar noviembre.
+  - **Mutación.** Con la clasificación anterior, fallan 2 pruebas unitarias en memoria y 1 sobre MySQL.
+- **DEF-003 (MINOR). Corregido.**
+  - El dominio cuenta las líneas de cada celda (`lines`).
+  - La API devuelve `value: null` cuando todas las líneas de la celda son sin costo. Aplica a las filas, los subtotales por motivo, la suma por artículo y el total de Mermas, y a cada columna y total de Consumo. El contrato admite `null`.
+  - El admin muestra «Sin costo» en esas celdas, en lugar de «$0.00». Si solo faltan algunas líneas, se mantienen el importe y el aviso «N líneas sin costo».
+  - Pruebas:
+    - `api/tests/integration/admin-inventory-kardex-api.test.ts`: caso nuevo «RN-T5-5 (DEF-003)»;
+    - `inventory-manager/tests/integration/inventory-reports.test.ts`: filas «Sal sin costo» en Mermas y Consumo.
+- **QR-2. Filtro por usuario en Mermas.** Se deja como en el Kardex filtrable: filtra por el autor del documento del periodo. Con un usuario, salen las mermas que registró y, aparte, las reversiones que hizo. Las de otros autores no se netean. No hay cambio de código.
+
+Validaciones de la corrección:
+
+- `npm run build:css`: 0.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0 (966 archivos sin datos privados).
+- `npm test`: 0.
+  - api: 59 archivos, 1312 pruebas.
+  - landing-pages: 66 archivos, 924 pruebas.
+  - inventory-manager: 22 archivos, 333 pruebas.
+- Limpieza:
+  - en el MySQL local no queda ninguna base `restaurante_test*`;
+  - no quedan procesos de Vitest ni de Chrome;
+  - `git worktree list` muestra solo el principal;
+  - el scratchpad está vacío.
+
+No se tocaron las demás observaciones del QA Report del PR 2 ni OBS-1 a OBS-7.
+
+Archivos de la corrección:
+
+- `packages/core/inventory/{inventory-store,memory-inventory-store,report-repository}.ts`
+- `packages/db/src/prisma-inventory-reports.ts`
+- `packages/contracts/inventory-reports.ts`
+- `api/src/admin/inventory-report-routes.ts`
+- `inventory-manager/src/views/inventory-reports.ts`
+- las 4 pruebas citadas arriba
+
 ## QA Action Plan
 
 ### PR 1: movimientos y valor (ronda 1)
@@ -855,6 +1028,281 @@ En las 5 pantallas, con datos, vacías y con error 422:
 3. **Volumen sintético de R-1** (≈ 60 000 movimientos en una base `restaurante_test_qa053_perf`, borrada al terminar). Si no se autoriza, R-1 se limita a revisar la medición del desarrollo y el `EXPLAIN` sobre los datos de QA.
 
 **Aprobación (2026-12-03).** Plan: "Aprobar el plan". Autorizaciones: "Sondas y axe-core (Recomendado)", "Copia de main (Recomendado)" y "Base de rendimiento (Recomendado)".
+
+### PR 2: pérdidas y consumo (ronda 1)
+
+Plan diseñado por senior-qa el 2026-12-03 sobre el árbol de trabajo de `feature/REQ-F-053-reportes-inventario-mermas-consumo`: sin commit, sobre la base `main` `173a279`, con 33 archivos modificados y la migración `20261204120000_inventario_insumo_clave`.
+
+Fuentes:
+
+- el ticket, en especial "Implementation Result → PR 2";
+- el QA Report del PR 1;
+- CodeGraph: `report-repository.ts` (`waste`, `consumption`, `signedSums`), `sumMovements` en memoria y en Prisma, `item-schema.ts` (`keyInputError`) y `inventory-repository.ts`;
+- la migración.
+
+NotebookLM no expone herramientas en esta sesión, así que no se consultó.
+
+#### Objetivo
+
+Comprobar con evidencia lo siguiente:
+
+- el PR 2 cumple CA-7, CA-8, CA-9 y CA-13, CA-1 y CA-12 en las rutas nuevas, y CA-15 y CA-16 en las pantallas nuevas;
+- no hay regresión en los reportes del PR 1, en el catálogo de artículos ni en el resto del inventario;
+- la migración es segura sobre datos de T1 a T4;
+- la imagen de `main` sigue funcionando con la base migrada.
+
+#### Requisito bajo prueba
+
+- RF-T5-5 (Mermas), RF-T5-6 (Consumo de insumos clave) y RF-T5-7 (marca «Insumo clave»).
+- RN-T5-1 a RN-T5-5, RN-T5-7, RN-T5-8, RN-T5-9 y RN-T5-10.
+- Decisiones PV-T5-2, PV-T5-3, PV-T5-4, PV-T5-7, P-T1-1 (CA-13 reescrito) y P-T1-2 (redondeo), y DT-T5-7, DT-T5-8 y DT-T5-9.
+
+Fuera de este QA:
+
+- CA-10, CA-11 y CA-18, que son del PR 3;
+- OBS-1 a OBS-7 del PR 1, salvo que aparezca una regresión.
+
+#### Criterios de aceptación → pruebas
+
+| CA | Pruebas |
+| --- | --- |
+| CA-7 | M-1, M-2, M-3, M-4 |
+| CA-8 | C-1, C-2, C-3, C-4 |
+| CA-9 | K-1 a K-6, P-1 |
+| CA-13 | X-1, X-2 |
+| CA-12 (rutas nuevas) | N-1 a N-3 |
+| CA-1 (rutas nuevas) | P-1 |
+| CA-15 (pantallas nuevas) | A-1 a A-6, RS-1 |
+| CA-16 (pantallas nuevas) | F-10 |
+
+#### Riesgos identificados
+
+- **QR-1. Reversiones en Consumo (prioritario).** Lo vi al leer el código; está sin ejecutar ni confirmar.
+  - En `consumption`, la producción, la merma y el consumo interno llaman a `signedSums(..., ['negative'])`. Ese mismo signo se aplica a la consulta de reversiones (`reversed: true`).
+  - La reversión de una salida tiene cantidad positiva, así que con ese filtro quedaría fuera.
+  - La reversión de la entrada del Intermedio de un lote tiene cantidad negativa, así que entraría.
+  - Si es así:
+    - una merma o un consumo interno revertidos no restarían en Consumo;
+    - un lote revertido no restaría la producción de sus ingredientes;
+    - si el Intermedio es insumo clave, la reversión del lote sumaría producción al Intermedio.
+  - Eso contradiría PV-T5-4 y RN-T5-4 («una reversión cuenta en su propio periodo, con signo contrario») y descuadraría Consumo frente a Mermas en CA-13.
+  - Mermas usa los dos signos, así que no le afecta.
+  - Se comprueba con C-3, C-4 y X-1.
+- **QR-2. Filtro «Usuario» y reversiones en Mermas.** Con `usuario`, una reversión se filtra por el autor de la reversión, no por el de la merma original (comentario de `MovementSumQuery.actorId`). Ningún requisito dice cuál de los dos debe usarse. Se observa en M-5. Si los resultados no fueran razonables, se elevaría como `REQUIREMENT_AMBIGUITY`; no se convierte en defecto por suposición.
+- **QR-3. Coherencia de la marca con el tipo y la clase.** Hay varios caminos que pueden dejar un artículo marcado donde no debe:
+  - cambiar a Compuesto el tipo de un artículo marcado;
+  - cambiar a Compuesto el tipo de un padre de Reventa con variantes marcadas;
+  - reactivar un artículo;
+  - una variante que hereda el tipo;
+  - la importación de datos maestros sobre artículos ya marcados;
+  - la edición desde la imagen de `main`, que no conoce la columna.
+- **QR-4. Consultas por petición.** Mermas hace hasta 20 `groupBy` y Consumo 14, en paralelo dentro de `store.read`. El pool tiene 5 conexiones, compartidas con el bot y el admin. Riesgos: latencia con volumen, concurrencia, y esperas o agotamiento del pool (`P2024`).
+- **QR-5. Enlace «Ver en el Kardex».** Pasa de la fecha del hecho a la de registro. La pantalla debe avisarlo, y el enlace debe llevar el artículo, el tipo `merma` y el rango correctos.
+- **QR-6. Redondeo (P-T1-2).** Cada fila se redondea una vez; los subtotales y el total son la suma de las filas mostradas. Las filas sin costo nunca valen 0.
+- **QR-7. Contrato del artículo.** `keyInput` es un campo nuevo en el DTO y en el historial, y la lista acepta un filtro nuevo (`clave`). Es un cambio aditivo: Existencias, la ficha y las recetas no deben cambiar más allá del campo añadido.
+- **QR-8. Migración `ALGORITHM=INSTANT`.** Hay que comprobar que se aplica sobre datos reales sin reconstruir la tabla, que conserva los datos y que la imagen anterior no la escribe mal.
+
+#### Pruebas funcionales
+
+Sobre una base de QA preparada con el código de `main` y migrada después con la rama (ver "Entorno"), por la `api` (HTTP) y por el admin, comparadas con SQL independiente.
+
+**Mermas (CA-7)**
+
+- **M-1.** Mermas de varios motivos y artículos en el rango:
+  - cada fila = Σ `line_total` de sus movimientos de merma, menos sus reversiones, redondeada una vez a 2 decimales;
+  - Σ por artículo = Σ por motivo = total, sumando las filas redondeadas.
+- **M-2.** Una merma revertida en el mismo periodo deja neto 0 (cantidad y valor).
+- **M-3.** Una merma revertida en un periodo posterior: el periodo original no cambia (instantánea antes y después de revertir) y el posterior resta.
+- **M-4.** Filtros:
+  - artículo, categoría y motivo, y combinaciones entre ellos;
+  - líneas sin costo: con texto y contadas aparte, nunca como 0;
+  - enlace a los documentos que componen cada fila;
+  - «Ver en el Kardex» con artículo, `tipo=merma` y rango, y el aviso de que el Kardex usa la fecha de registro (QR-5).
+- **M-5.** Filtro por usuario con mermas de dos autores y una reversión hecha por un tercero. Se documenta qué devuelve (QR-2).
+
+**Consumo (CA-8)**
+
+- **C-1.** Con un lote, una merma, un consumo interno, una diferencia de ajuste, una de conteo y una devolución a proveedor en el rango:
+  - cada importe cae en su columna;
+  - total = producción + merma + consumo interno;
+  - las diferencias van aparte, netas y con signo;
+  - la devolución no aparece;
+  - la venta queda sin datos.
+- **C-2.**
+  - Un artículo sin la marca no aparece.
+  - Un artículo marcado e inactivo con movimientos en el rango aparece; sin movimientos, no.
+  - Un insumo clave no inventariable sale en 0 con su nota.
+  - El filtro por categoría funciona.
+  - La entrada del Intermedio producido no cuenta como consumo.
+- **C-3 (QR-1).** Revertir en el periodo una merma, un consumo interno y un lote de un insumo clave:
+  - cada columna debe quedar neta, con el signo contrario de la reversión;
+  - el Intermedio marcado no debe sumar producción por la reversión del lote.
+- **C-4 (QR-1, RN-T5-4).** Las mismas reversiones hechas en un periodo posterior:
+  - el periodo original no cambia;
+  - el posterior resta en la columna del tipo revertido.
+
+**Cuadre global (CA-13)**
+
+- **X-1.** Para 4 rangos (un día, un mes, un rango que cruza meses y uno de 366 días):
+  - Σ de Mermas = Σ de los movimientos `merma` (y sus reversiones) cuyos documentos tienen la fecha del hecho en el rango;
+  - la columna «merma» de Consumo, limitada a los insumos clave, = ese mismo Σ filtrado por `key_input`;
+  - lo mismo para producción y consumo interno;
+  - todo calculado por SQL independiente.
+- **X-2.** Con documentos cuya fecha del hecho es igual a la de registro, Σ de Mermas = Σ del Kardex filtrable con `tipo=merma` y el mismo rango, y lo mismo para el consumo interno.
+
+**Marca «Insumo clave» (CA-9)**
+
+- **K-1.** Activar y quitar la marca como administrador y como gerente: el historial guarda autor, fecha, antes y después; la ficha muestra la marca; el historial del admin dice «Sí/No».
+- **K-2.** Un padre, un Compuesto y un valor no booleano (`"si"`, `1`, `null`) dan 422 en `keyInput`, y en el admin el error sale en su campo.
+- **K-3 (QR-3).**
+  - Cambiar a Compuesto el tipo de un artículo marcado.
+  - Cambiar el tipo de un padre con variantes marcadas.
+  - Crear una variante marcada de un padre de Reventa.
+  - Desactivar y reactivar un artículo marcado, que debe conservar la marca (RF-T5-7).
+- **K-4.** En la lista de artículos, el filtro «Solo insumos clave» (`clave=si`) funciona solo y combinado con texto, tipo, categoría y estado. La paginación conserva el filtro, y un valor manipulado (`clave=xyz`) no da un 500.
+- **K-5.** La casilla no aparece en el padre y aparece en el alta y la edición de los tipos admitidos, con ayuda y etiqueta.
+- **K-6 (QR-3).** La importación de datos maestros (`inventory:import`, en la base de QA y con datos ficticios) no marca ni desmarca nada.
+
+**Sin escritura y fechas**
+
+- **F-9 (CA-14 en las rutas nuevas).** Checksum de las tablas `inventory*` antes y después de recorrer Mermas y Consumo con todos los filtros, e `inventory:verify` en 0.
+- **F-10 (CA-16).** Ayudas «Formato dd/mm/aaaa.» en los campos de fecha de Mermas y Consumo, sin `AAAA-MM-DD`.
+
+#### Pruebas negativas y casos límite
+
+- **N-1.** Por la `api`, Mermas y Consumo dan 422 en su parámetro, sin datos parciales ni 500, con:
+  - fecha futura, «desde» posterior a «hasta», 367 días (366 sí), fecha imposible o mal escrita;
+  - `motivo` desconocido;
+  - `articulo`, `categoria` o `usuario` inexistentes, no numéricos, `0`, negativos o de 20 dígitos;
+  - un artículo padre o Compuesto en `articulo`.
+- **N-2.** Parámetros repetidos o desconocidos, y `"><script>` en cada campo reflejado: escapado y sin 500.
+- **N-3.** En las pantallas, cada 422 muestra el error en su campo, con `aria-invalid` y `aria-describedby`, el resumen y ninguna tabla.
+- **L-1.** Periodo vacío: «No hay datos en este periodo» en los dos reportes.
+- **L-2.** Fecha del hecho en el límite: una merma con fecha del hecho de ayer, registrada hoy, cae en ayer en Mermas y en hoy en el Kardex filtrable, y el aviso de QR-5 lo explica.
+- **L-3.** Variantes: la marca y las filas van por variante, y el padre no tiene filas.
+- **L-4.** Una merma de un artículo sin CPP («sin costo»), en Mermas y en Consumo.
+
+#### Pruebas de permisos por rol
+
+- **P-1.** Administrador, gerente, Cocina, editor y sin sesión contra:
+  - `GET …/reportes/mermas` y `GET …/reportes/consumo` en la `api`;
+  - las pantallas `/inventario/reportes/mermas` y `/inventario/reportes/consumo`;
+  - la escritura de `keyInput` (`POST` y `PUT /inventario/articulos`).
+
+  Esperado: 200 para administrador y gerente; 403 `FORBIDDEN_ROLE` sin datos para Cocina y el editor; 401, o el acceso, sin sesión. La escritura de la marca se comprueba también con el CSRF que ya existe.
+- **P-2.** Ni las respuestas ni los logs tienen datos de usuarios aparte de `id` y nombre, ni filtros ni cifras.
+
+#### Pruebas de accesibilidad
+
+Pantallas a revisar:
+
+- Mermas: con datos, filtrada, vacía y en 422.
+- Consumo: con datos, vacía y en 422.
+- Artículos: alta y edición con la casilla, edición con error en `keyInput`, ficha con historial y lista con el filtro.
+- El índice «Reportes».
+
+Pruebas:
+
+- **A-1.** axe-core 4.10.2 por CDP a 360 y 1280 px: 0 violaciones, sin regiones con nombre duplicado (lección de DEF-001).
+- **A-2.** Un solo `h1`, jerarquía correcta y landmarks.
+- **A-3.** Tablas con `caption`, `th scope="col"` y `th scope="row"`; estados con texto («Sin costo», «Sin datos (llega con Ventas)», la nota de no inventariable).
+- **A-4.** Casilla con `label` y ayuda asociada; errores con `aria-invalid` y `aria-describedby`.
+- **A-5.** Recorrido con teclado a 360 px por Mermas y por el formulario del artículo (marcar y desmarcar la casilla con la barra espaciadora), con foco visible y sin trampas.
+- **A-6.** Sin JavaScript: los formularios GET y el formulario del artículo funcionan.
+
+#### Pruebas responsive
+
+- **RS-1.** A 360×800, 768×1024 y 1280×900: sin desbordamiento horizontal de la página; las tablas se desplazan dentro de su contenedor; capturas.
+
+#### Pruebas UX/UI
+
+- **U-1.** Sistema visual del admin (PV-8): comparar con los reportes del PR 1 y con Existencias.
+  - Cada encabezado dice que usa la fecha del hecho.
+  - La columna de venta dice que llega con Ventas.
+  - El aviso de «Ver en el Kardex» se entiende.
+
+#### Pruebas de performance
+
+- **R-1 (QR-4).** Base de rendimiento con unos 60 000 movimientos en 366 días, que incluyan mermas de los 5 motivos, consumos internos, lotes, ajustes, conteos, reversiones de cada tipo y unos 30 insumos clave, con `ANALYZE TABLE`. Se mide:
+  - el tiempo medio de 5 ejecuciones de Mermas y de Consumo con un mes y con 366 días, con y sin filtros;
+  - el `EXPLAIN` de la agregación equivalente a `sumMovements`.
+
+  Objetivo orientativo: menos de 300 ms. Si no se cumple, es un hallazgo y no bloquea.
+- **R-2 (QR-4).** Concurrencia: 10 peticiones simultáneas de Consumo y Mermas de 366 días, más lecturas de Existencias. Se espera que no haya errores, `P2024` ni 503, y se registra la latencia máxima.
+- **R-3.** Peso de las pantallas: sin JavaScript nuevo y consola sin errores (sin axe).
+
+#### Pruebas de regresión
+
+- **RG-1.** `npm run build:css`, `npm run typecheck`, `npm run lint` y `npm test` completos, con la duración de los archivos ampliados por debajo de 20 s. Se revisa que las pruebas nuevas sean funcionales y no dupliquen otras.
+- **RG-2.** Sobre la misma base migrada, las respuestas de la `api` de `main` y de la rama:
+  - idénticas en los reportes del PR 1 (Kardex, Valorización, Compras, Precios y Opciones), Existencias, Kardex por artículo, documentos y Por reordenar;
+  - en la lista y la ficha de artículos, solo puede cambiar el campo añadido `keyInput`: se comparan sin él.
+- **RG-3 (QR-8).** Migración sobre datos:
+  - `migrate deploy` de `main`, `inventory:seed-dev` y documentos de T3 y T4 creados con el código de `main`;
+  - volcado de las columnas anteriores de `inventory_item` y checksums de las demás tablas;
+  - `migrate deploy` de la rama.
+
+  Esperado: aplicada sin error y sin reconstruir la tabla; volcado idéntico; `key_input = 0` en todas las filas; el resto de checksums sin cambios; `prisma migrate diff` vacío.
+- **RG-4.** `api` de `main` con la base migrada (`DATABASE_ALLOW_NEWER_SCHEMA=true`):
+  - arranca y responde;
+  - un alta desde `main` queda con `key_input = 0`;
+  - una edición desde `main` de un artículo marcado conserva `key_input = 1` (QR-3).
+- **RG-5.** En el admin, Existencias, Por reordenar, la ficha, las recetas y los reportes del PR 1 dan 200, y axe sigue en 0 en los reportes del PR 1.
+- **RG-6.** Landings y bot: dentro de `npm test`.
+
+#### Pruebas automatizadas
+
+- **Existentes:** toda la suite (RG-1), incluidas las nuevas o ampliadas del PR 2.
+- **Sondas temporales:**
+  - qué cubren: M, C, X, K, N, L, P, R y RG-2 a RG-4;
+  - dónde: en `scratchpad/q053pr2/`, fuera del repositorio, importando los paquetes del checkout o de la copia de `main`, o por HTTP;
+  - se borran al terminar y no se añade ninguna prueba al repositorio.
+- Si una sonda confirma un defecto sin cobertura (por ejemplo, QR-1), el QA Report propone la prueba más barata que lo cubra, para que la escriba `senior-fullstack`.
+
+#### Pruebas en navegador
+
+- **Entorno.**
+  - Bases propias `restaurante_test_qa053pr2_*` en el MySQL 8.4 local.
+  - Usuarios de QA administrador, gerente, Cocina y editor, con contraseñas de prueba generadas en la sesión.
+  - `api` e `inventory-manager` de la rama, y la `api` de `main` para RG-2 y RG-4, arrancados con `env -i` en los puertos 3101 a 3106.
+  - Se comprueba con conteos que cada servidor usa la base de QA.
+- **Chrome sin interfaz con CDP** (puerto 9301) para axe, teclado, desbordamiento y la prueba sin JavaScript.
+- **Claude in Chrome**, en una pestaña nueva que se cierra al terminar, para una revisión visual y capturas. Si la extensión no responde, lo visual queda como revisión manual; CA-15 no depende solo de ella.
+
+#### Evidencia requerida
+
+- Salidas y códigos de `build:css`, `typecheck`, `lint` y `test`.
+- Tabla de P-1.
+- Comparaciones de M, C y X contra SQL.
+- Instantáneas antes y después de M-3 y C-4.
+- Historial de K-1 y respuestas de K-2 y K-3.
+- Volcado, checksums, `migrate diff` y comprobaciones de RG-4 para RG-3.
+- Diferencias de RG-2 (vacías salvo `keyInput`).
+- axe, `scrollWidth`, `activeElement` y capturas.
+- Tiempos, `EXPLAIN` y resultado de la concurrencia.
+- Comprobación final de la limpieza.
+
+#### Criterios de aprobación
+
+- CA-7, CA-8, CA-9 y CA-13, CA-1 y CA-12 en las rutas nuevas, y CA-15 y CA-16 en las pantallas nuevas, en PASS con evidencia.
+- QR-1 descartado con evidencia, o, si se confirma, tratado como defecto de CA-13 y RN-T5-4.
+- P-1 sin ninguna ruta abierta de más.
+- RG-1 a RG-6 en verde.
+- Ningún BLOCKER ni CRITICAL, y los MAJOR decididos por el usuario.
+- Limpieza comprobada:
+  - bases `restaurante_test_qa053pr2_*` borradas tras confirmar el prefijo;
+  - sin procesos ni puertos (3101 a 3106, 9301, Vitest);
+  - `git worktree list` solo con el checkout;
+  - scratchpad borrado;
+  - pestañas cerradas.
+
+#### Autorizaciones que se piden con la aprobación del plan
+
+Las del PR 1 no se extienden a este PR.
+
+1. **Sondas y axe-core.** Escribir y ejecutar sondas en `scratchpad/q053pr2/`, fuera del repositorio, y borrarlas al terminar. Descargar `axe-core` 4.10.2 con `npm pack` al scratchpad, sin tocar ningún `package.json`. Sin esto, axe correría sobre jsdom y CA-15 quedaría parcial.
+2. **Copia de `main`** con `git archive` en el scratchpad, para RG-2, RG-3 y RG-4, sin construir imágenes de Docker. Sin ella, RG-2 y RG-4 quedarían como revisión estática.
+3. **Base de rendimiento** `restaurante_test_qa053pr2_perf`, con unos 60 000 movimientos sintéticos de todos los tipos, borrada al terminar, para R-1 y R-2. Sin ella, R-1 y R-2 se harían sobre la base funcional, con poco volumen.
 
 ## QA Report
 
@@ -1092,6 +1540,319 @@ Ninguna de esas pruebas comprueba lo que cambió. `npm test` se repitió complet
 
 QA_APPROVED
 
+### PR 2: ronda 1 (2026-12-03, senior-qa)
+
+Plan aprobado por el usuario: "Aprobar el plan". Autorizaciones, válidas solo para este PR: "Sondas y axe-core (Recomendado)", "Copia de main (Recomendado)" y "Base de rendimiento (Recomendado)". No se añadió ninguna prueba al repositorio ni se tocó código de producción.
+
+#### Entorno
+
+- Rama `feature/REQ-F-053-reportes-inventario-mermas-consumo`, sin commit, sobre `main` `173a279`.
+- Base `restaurante_test_qa053pr2_main`, preparada con el código de `main` (copia por `git archive`, sin Docker, con su propio cliente Prisma):
+  - `migrate deploy`, la semilla de desarrollo, 5 usuarios de QA (admin, dos gerentes, cocina y editor) y 6 artículos de QA;
+  - con reloj controlado (hora de México): compras; mermas de los 5 motivos; una merma revertida el mismo día por otro gerente; consumos internos, uno revertido el mismo día; una merma sin costo; un ajuste; una devolución a proveedor; dos lotes del Intermedio «Salsa base», el segundo revertido el mismo día; un conteo aplicado; una merma con fecha del hecho 30/11 registrada el 01/12; y un artículo desactivado con movimientos.
+  - Después se migró con la rama (RG-3) y se marcaron 8 insumos clave por la API como gerente: 5 de QA, el Intermedio y los ingredientes Jitomate y Sal.
+- Servidores, arrancados con `env -i`:
+  - `api` e `inventory-manager` de la rama en los puertos 3101 y 3102;
+  - la `api` de `main` en el 3103, con `DATABASE_ALLOW_NEWER_SCHEMA=true`;
+  - un `inventory-manager` en el 3104 apuntando a un puerto cerrado (CA-17).
+- Chrome sin interfaz con CDP en el puerto 9301, y axe-core 4.10.2 obtenido con `npm pack` (sha256 `9ea2d2d6917da998…`, el mismo del PR 1).
+- Las cifras se comprobaron con una consulta SQL independiente sobre `inventory_movement` e `inventory_document`. Para cada reversión, la consulta usa el tipo y el motivo del documento revertido y el signo de su movimiento de origen.
+
+#### Pruebas ejecutadas
+
+| Prueba | Resultado |
+| --- | --- |
+| RG-1: `npm run build:css` / `typecheck` / `lint` | 0 / 0 / 0. `lint`: «966 archivos revisados, sin datos privados.» |
+| RG-1: `npm test` | Código 0. api: 59 archivos y 1311 pruebas; landing-pages: 66 y 924; inventory-manager: 22 y 333. |
+| RG-1: duración de los archivos ampliados, por separado | `api` `inventory-reports` 0,19 s; `admin-inventory-api` 1,48 s; `landing-pages` `prisma-inventory-reports` 4,45 s; `inventory-manager` `inventory-reports` 1,54 s. Todos por debajo de 20 s. |
+| RG-3: migración `20261204120000_inventario_insumo_clave` sobre los datos de T1 a T4 | `CHECKSUM TABLE … EXTENDED` igual en las 29 tablas distintas de `inventory_item`. Las columnas anteriores de `inventory_item` son idénticas antes y después (28 filas). `key_input` es `tinyint(1) NOT NULL DEFAULT 0`, con 0 en las 28 filas. `migrate diff --exit-code`: «No difference detected». PASS |
+| RG-4: la `api` de `main` sobre la base migrada | Un alta deja `key_input = 0`. Editar en `main` un artículo marcado conserva `key_input = 1`. PASS |
+| RG-2: Kardex, Valorización actual, Valorización al 20/11 y Compras, `main` frente a la rama sobre la misma base | 4 de 4 respuestas idénticas byte a byte. PASS |
+| Cuadre de Mermas contra SQL: 7 rangos (noviembre, 06/11, 08/11, 16/11, 01/11–03/12, 01/12–03/12 y 366 días), antes y después de las reversiones tardías | Filas (motivo, artículo, cantidad, valor y líneas sin costo) iguales a SQL en los 14 casos. Σ artículos = Σ motivos = total en los 14. La merma revertida el mismo día queda en 0 kg y $0.00. PASS |
+| Cuadre de Consumo contra SQL, mismos rangos | **FAIL en 5 de 7 rangos antes y en 6 de 7 después** (DEF-002). |
+| C-4 / M-3: reversiones el 02/12 de la merma del 05/11, del consumo interno del 07/11 y del lote del 15/11 | Noviembre: Mermas y Consumo iguales byte a byte antes y después. PASS (RN-T5-4, segunda viñeta). Mermas del 02/12: −1 kg, −$20.00, correcto. Consumo del 02/12: merma, consumo interno y producción en 0. **FAIL** (DEF-002). |
+| CA-1 en la API y en el admin | Gerente y admin: 200. Cocina y editor: 403 `FORBIDDEN_ROLE`, sin `rows`. Sin sesión: 401 en la API y 303 a `/acceso?next=…` en el admin. Cocina no ve «Reportes». El índice enlaza los 6 reportes. PASS |
+| CA-8, lo que no depende de reversiones | No aparece el artículo sin marca (QA Chile). Aparece el insumo inactivo con movimientos (QA Sal). La devolución no aparece: las diferencias de QA Queso son −4 kg (ajuste −1 y conteo −3). Venta: `null` en la API y «Sin datos (llega con Ventas)» en pantalla. El no inventariable (QA Gas) sale con 0 y «No lleva existencias: su consumo es 0.». PASS |
+| Filtros de Mermas (artículo, categoría y motivo) y de Consumo (categoría) | Solo las filas que corresponden. PASS |
+| M-5 / QR-2: filtro por usuario en Mermas | Con `usuario=<Gema>`, sale la merma original de «preparación» de QA Masa (0.5 kg) sin su reversión. Con `usuario=<Tere>`, que la revirtió, sale solo la fila −0.5 kg. El filtro se aplica al autor del documento del periodo. Pregunta 1 abajo. |
+| CA-12 en las dos rutas: fecha futura, desde > hasta, más de 366 días, fecha mal escrita, y artículo, categoría o usuario inexistentes; motivo `robo` y artículo `abc` | 422 con error en su campo y sin `rows`, en 11 de 11. En pantalla: 422 con `f-desde-error` y `f-hasta-error`. PASS. Un parámetro desconocido (`zzz=1`, o `articulo` en Consumo) se ignora con 200, igual que en los reportes del PR 1 (`valorizacion?zzz=1` da 200): no es un defecto. |
+| CA-9 | Gerente: marcar y desmarcar da 200, y el historial guarda «Gema Gerente», `keyInput` false→true y true→false. Un padre (Reventa) da 422 en la edición y en el alta, con «Un artículo padre no lleva la marca: va en cada variante.». Un Compuesto da 422 en `keyInput`, y `keyInput: "si"` también. Cocina y editor: 403. El formulario del admin, por CDP, desmarca, guarda («Cambios guardados.»), deja `key_input = 0` y queda en el historial. `?clave=si` lista solo los 7 marcados activos, y `clave=quizas` da 422. PASS |
+| RN-T5-5: sin costo | Se cuenta aparte en las dos rutas: `noCostLines: 1` y «1 línea sin costo». Una fila cuyas líneas son todas sin costo se muestra como «$0.00 • 1 línea sin costo» (DEF-003). |
+| CA-14 | `CHECKSUM` de documentos, movimientos, existencias, artículos y su historial: iguales antes y después de consultar los dos reportes en 4 combinaciones. `inventory:verify`: `inventory_verify_ok artículos=27 movimientos=43 documentos=33`. PASS |
+| CA-17 | Mermas y Consumo con la API caída: 503, «Servicio no disponible. No se pudo conectar con el sistema. …», sin detalles internos. PASS |
+| CA-15 / A-1 a A-6 / RS-1: axe por CDP a 360 y 1280 px | 18 combinaciones: Mermas con datos, de un día y con 422; Consumo con datos y con 422; índice; edición, ficha y lista `?clave=si`. **0 violaciones**, un `h1`, sin desbordamiento horizontal y 0 errores de consola en todas. Tablas con `caption` y `th`. PASS |
+| Teclado (Mermas, 360 px, 22 Tab) | Orden lógico: saltar al contenido, cabecera, menú del inventario, «Todos los reportes» y luego el campo `desde`. Foco visible en los 22. PASS |
+| Sin JavaScript | Mermas: 2 tablas, formulario GET y botón de envío. Consumo: 1 tabla, formulario GET y botón. PASS |
+| Visual (capturas por CDP) | Consumo a 1280 px y Mermas a 360 px coherentes con el sistema visual del admin. En móvil, las tablas se desplazan dentro de su contenedor y la página no desborda. La ayuda de Consumo dice «Una reversión cuenta en su periodo, con signo contrario», y las cifras no lo cumplen (DEF-002). |
+
+#### Criterios de aceptación
+
+| CA | Resultado |
+| --- | --- |
+| CA-1 (Mermas y Consumo) | PASS |
+| CA-7 | PASS: Σ artículos = Σ motivos = total; filas iguales a SQL; la merma revertida en el periodo deja 0; la revertida después no cambia noviembre y resta el 02/12. |
+| CA-8 | **FAIL**, cubierto por DEF-002. La viñeta «con un lote … cada uno cae en su columna» falla cuando hay reversiones: la reversión de un lote suma producción en lugar de restarla, y el Intermedio aparece con producción. Las viñetas sin marca, devoluciones y venta: PASS. |
+| CA-9 | PASS |
+| CA-12 (rutas nuevas) | PASS |
+| CA-13 | **FAIL** (DEF-002). La merma de Consumo no cuadra con Mermas limitado a insumos clave (Consumo frente a Mermas): $242.00 frente a $232.00 en noviembre, $50.00 frente a $30.00 del 01/12 al 03/12, y $292.00 frente a $262.00 en el rango de 366 días. Consumo no cuadra con los movimientos por fecha del hecho. |
+| CA-14 | PASS |
+| CA-15 (pantallas nuevas) | PASS |
+| CA-17 (pantallas nuevas) | PASS |
+
+#### Defectos encontrados
+
+##### DEF-002
+
+- **Severidad:** CRITICAL. Consumo es el reporte que decide sobre los insumos críticos, y sus cifras salen mal sin ningún aviso:
+  - infla producción, merma y consumo interno con lo que ya se revirtió;
+  - inventa producción del Intermedio;
+  - no refleja en su periodo las reversiones posteriores.
+
+  No hay alternativa en pantalla para la producción ni para el consumo interno.
+- **Criterios afectados:** CA-13; CA-8 (lote con reversión); RN-T5-4; DT-T5-8 («una reversión cae en la columna del movimiento que revierte, con signo contrario»).
+- **Descripción:** Consumo solo cuenta las reversiones cuyo movimiento tiene cantidad negativa:
+  - Una reversión de una salida (merma, consumo interno o la salida de ingredientes de un lote) tiene cantidad positiva y se ignora.
+  - La reversión de la entrada del Intermedio de un lote tiene cantidad negativa y se cuenta como producción del Intermedio.
+
+  Mermas sí resta bien sus reversiones.
+- **Pasos para reproducir:**
+  1. Marcar como insumo clave un Intermedio con receta y sus ingredientes, y dos insumos más (A y B).
+  2. Registrar el 06/11 una merma de 0.5 kg de A y revertirla ese día.
+  3. Registrar el 08/11 un consumo interno de 1 kg de B y revertirlo ese día.
+  4. Registrar el 15/11 y el 16/11 un lote de 1 tanda, y revertir el segundo el 16/11.
+  5. Consultar Consumo de noviembre.
+  6. El 02/12, revertir la merma de A del 05/11 (1 kg), un consumo interno de A del 07/11 (1 kg) y el lote del 15/11, y consultar Consumo del 01/12 al 03/12.
+- **Resultado esperado (SQL con RN-T5-4):**
+  - Noviembre:
+    - Jitomate: producción 1.5 kg, $37.50.
+    - Sal: 0.02 kg, $0.24.
+    - Salsa base: producción 0.
+    - QA Masa: merma 1.25 kg, $25.00.
+    - QA Queso: consumo interno 0.
+  - 01/12–03/12:
+    - Jitomate: producción −1.5 kg, −$37.50.
+    - QA Masa: merma −1 kg, −$20.00, y consumo interno −0.5 kg (0.5 kg del 01/12 menos la reversión de 1 kg).
+- **Resultado actual (API y pantalla):**
+  - Noviembre:
+    - Jitomate: producción 3 kg, $75.00.
+    - Sal: 0.04 kg, $0.48.
+    - Salsa base: producción 1 L, $37.74.
+    - QA Masa: merma 1.75 kg, $35.00.
+    - QA Queso: consumo interno 1 kg, $100.00.
+    - Total de consumo: $475.22.
+  - 01/12–03/12:
+    - Jitomate: producción 0.
+    - Salsa base: producción 1 L, $37.74.
+    - QA Masa: merma 0 y consumo interno 0.5 kg, $10.00.
+  - En el rango de 366 días, con todo revertido, Consumo sigue mostrando Jitomate en 3 kg y Salsa base en 2 L, $75.48.
+- **Evidencia:**
+  - Sonda de cuadre contra SQL: 10 fallos antes y 12 después de las reversiones tardías, todos en las comprobaciones «Consumo = SQL» y «CA-13».
+  - Lectura de código previa (QR-1):
+    - `consumption()` en `packages/core/inventory/report-repository.ts` pide `signedSums(..., ['negative'])` para `produccion`, `merma` y `consumo_interno`, también con `reversed: true`;
+    - `sumMovements` de `packages/db/src/prisma-inventory-reports.ts` filtra `quantity < 0` sobre los movimientos de la reversión.
+  - La prueba existente «CA-8 y CA-13» de `api/tests/unit/inventory-reports.test.ts` no tiene reversiones, y por eso no lo detecta.
+- **Impacto:** el total de consumo y cada columna salen inflados con lo revertido, y un Intermedio marcado aparece consumido por producción.
+- **Recomendación:**
+  - Clasificar cada reversión por el signo del movimiento que revierte, no por el suyo, y restarla en su columna.
+  - Excluir la reversión de la entrada del Intermedio, como ya se excluye su entrada.
+  - Aplicarlo igual en el store en memoria y en Prisma.
+- **Prueba funcional propuesta (la más barata, sin cobertura hoy):** ampliar la prueba existente «CA-8 y CA-13» de `restaurante/api/tests/unit/inventory-reports.test.ts`, con el store en memoria. Escenario:
+  - una merma y un consumo interno revertidos en el mismo periodo, que deben quedar netos en 0;
+  - un lote revertido en el mismo periodo: la producción de los ingredientes queda en 0 y el Intermedio marcado no tiene producción;
+  - una reversión en un periodo posterior: el periodo original no cambia y el posterior muestra la cifra con signo negativo en su columna;
+  - la merma de Consumo igual a Mermas limitado a insumos clave.
+
+  Si el arreglo toca la consulta de Prisma, añadir una aserción equivalente en el caso de PR 2 de `restaurante/landing-pages/tests/integration/prisma-inventory-reports.test.ts`, que ya revierte una merma.
+
+##### DEF-003
+
+- **Severidad:** MINOR: la cifra se marca aparte, pero se lee como cero.
+- **Regla afectada:** RN-T5-5 («"Sin costo" nunca vale 0: se cuenta y se muestra aparte»).
+- **Descripción:** en Mermas y Consumo, una celda cuyas líneas son todas sin costo muestra «$0.00» seguido de «• 1 línea sin costo». Valorización (PR 1) muestra «Sin costo» en ese caso.
+- **Pasos para reproducir:** con una merma de un artículo sin CPP («QA Sin CPP», motivo «otro», 1 kg), consultar Mermas y Consumo de noviembre.
+- **Resultado esperado:** la celda no muestra un importe 0 cuando no hay ninguna línea con costo.
+- **Resultado actual:**
+  - Mermas: «Otro | QA Sin CPP | 1 kg | $0.00 | • 1 línea sin costo».
+  - Consumo: merma «1 kg $0.00 • 1 línea sin costo».
+  - La API devuelve `value: "0.00"` con `noCostLines: 1`.
+- **Impacto:** reducido. El aviso aparece al lado y el total cuenta «1 sin costo».
+- **Recomendación:** mostrar «Sin costo» cuando todas las líneas de la celda carecen de costo, como Valorización. Dejar el importe y el aviso cuando solo faltan algunas.
+
+#### Regresión
+
+- `npm test` completo en verde.
+- RG-2: los reportes del PR 1 responden igual en `main` y en la rama.
+- RG-3: la migración no toca otros datos.
+- RG-4: la `api` de `main` convive con la columna nueva.
+- La edición de artículos sigue funcionando: la API y el formulario del admin guardan, y el historial registra los cambios.
+
+#### Responsive y accesibilidad
+
+PASS, según las filas de axe, teclado, sin JavaScript y capturas de la tabla anterior.
+
+#### Performance
+
+R-1 y R-2 (≈60 000 movimientos y 10 peticiones simultáneas) **no se ejecutaron en esta ronda**, y la base de rendimiento no llegó a crearse. El arreglo de DEF-002 tiene que cambiar las consultas de Consumo, y probablemente las de Mermas, que comparten `signedSums` y `sumMovements`. Medirlas ahora daría cifras de un código que va a cambiar. Se ejecutarán completas en la ronda 2. Esto no cuenta como PASS.
+
+#### Pendientes de revisión manual
+
+- No se usó Claude in Chrome. La comprobación visual se hizo con capturas por CDP.
+- Siguen en la lista de revisión manual del usuario OBS-31 y VoiceOver.
+
+#### Preguntas para el usuario
+
+1. **QR-2, filtro por usuario en Mermas.** Hoy, filtrar por un usuario muestra lo que ese usuario registró en el periodo: sus mermas y las reversiones que hizo él. Si otra persona revierte su merma, la reversión aparece en el filtro de esa otra persona, y la merma original del usuario sigue sin restar en su filtro. El Kardex filtrable (PR 1) usa el mismo criterio: el autor del movimiento. ¿Debe quedarse así, o el filtro debe atribuir la reversión al autor de la merma revertida?
+2. **DEF-003.** ¿Se corrige en este PR junto con DEF-002, o se anota como observación?
+
+#### Limpieza
+
+- Base `restaurante_test_qa053pr2_main` borrada. `SHOW DATABASES LIKE 'restaurante\_test%'` queda vacío.
+- La base de rendimiento `restaurante_test_qa053pr2_perf` no se creó.
+- `api`, `inventory-manager` (los dos de la rama, el de la API caída y la `api` de `main`) y Chrome sin interfaz detenidos:
+  - ningún puerto 3101 a 3106 ni 9301 a la escucha;
+  - ningún proceso `src/server.ts`, `vitest` ni `remote-debugging-port=9301`.
+- `git worktree list`: solo el checkout.
+- Borrado `scratchpad/q053pr2`: copia de `main`, axe, sondas, perfil de Chrome, capturas y logs.
+- No se abrieron pestañas de Claude in Chrome.
+- Se dejaron sin tocar `scratchpad/test-full.log`, `checks.log` y `pr-body.md`, que no son de esta ronda.
+
+#### Resultado final
+
+QA_REJECTED
+
+### PR 2: ronda 2 (2026-12-03, senior-qa)
+
+Revalidación de las correcciones de DEF-002 y DEF-003. El usuario la aprobó con "Aprobar y repetir QA". Siguen vigentes, solo para este PR, las autorizaciones del plan: sondas y axe, copia de `main` y base de rendimiento. QR-2 lo decidió el usuario (filtro por el autor del documento del periodo, como el Kardex) y no es defecto. No se añadió ninguna prueba al repositorio ni se tocó código de producción.
+
+#### Qué cambió
+
+Lo describe "Correcciones de la ronda 1 de QA":
+
+- `packages/core/inventory/{inventory-store,memory-inventory-store,report-repository}.ts`;
+- `packages/db/src/prisma-inventory-reports.ts`;
+- `packages/contracts/inventory-reports.ts`;
+- `api/src/admin/inventory-report-routes.ts`;
+- `inventory-manager/src/views/inventory-reports.ts`;
+- 4 pruebas.
+
+La migración, la marca «Insumo clave», los permisos, los controladores del admin y los reportes del PR 1 no cambiaron.
+
+#### Entorno
+
+- Base funcional `restaurante_test_qa053pr2_main`, preparada con el código de la rama:
+  - `migrate deploy`, la semilla de desarrollo y 5 usuarios de QA;
+  - el mismo escenario de la ronda 1, con reloj controlado: mermas de los 5 motivos; una merma revertida el mismo día por otro gerente; consumos internos, uno revertido el mismo día; ajuste; devolución; dos lotes del Intermedio «Salsa base», el segundo revertido el mismo día; conteo; merma con fecha del hecho 30/11 registrada el 01/12; y un artículo inactivo;
+  - para DEF-003, una celda **sin ningún costo**: QA Sin CPP, con una merma «otro» y un consumo interno;
+  - una celda **parcial**: QA Parcial, con una merma sin costo antes de comprar y otra con costo después.
+  - 9 insumos clave marcados por la API como gerente, entre ellos el Intermedio y sus ingredientes Jitomate y Sal.
+  - Después, el 02/12: reversiones de la merma del 05/11, del consumo interno del 07/11, del lote del 15/11 y de la merma sin costo.
+- Base de rendimiento `restaurante_test_qa053pr2_perf`:
+  - **60 009 movimientos** sintéticos del 03/12/2025 al 03/12/2026, insertados por SQL: 10 504 compras, 6 000 mermas de los 5 motivos, 3 000 consumos internos, 3 000 lotes, 1 501 ajustes, 1 500 conteos y 4 501 reversiones de merma, lote y consumo interno;
+  - 40 artículos, de ellos 33 clave e Intermedios, y 1 de cada 97 líneas sin costo;
+  - `ANALYZE TABLE`.
+- Servidores, arrancados con `env -i`:
+  - `api` e `inventory-manager` de la rama en los puertos 3101 y 3102;
+  - la `api` de `main` (copia por `git archive`, con su propio cliente Prisma) en el 3103, para RG-2;
+  - después, la `api` de la rama sobre la base de rendimiento en el 3103.
+- Chrome sin interfaz con CDP en el puerto 9301, y axe-core 4.10.2 (sha256 `9ea2d2d6917da998…`).
+- La sonda de cuadre de la ronda 1 se rehízo y se amplió con:
+  - el valor `null` esperado cuando todas las líneas de una celda son sin costo, y la suma de las filas;
+  - la cantidad, además del valor, en CA-13;
+  - el Intermedio sin producción;
+  - CA-13 contra el Kardex filtrable.
+
+#### Pruebas ejecutadas
+
+| Prueba | Resultado |
+| --- | --- |
+| `npm run build:css` / `typecheck` / `lint` | 0 / 0 / 0. `lint`: «966 archivos revisados, sin datos privados.» |
+| `npm test` | Código 0. api: 59 archivos y 1312 pruebas; landing-pages: 66 y 924; inventory-manager: 22 y 333. |
+| DEF-002, cuadre de Mermas y Consumo contra SQL independiente, 9 rangos (noviembre, 06/11, 08/11, 09/11–11/11, 16/11, 01/11–03/12, 01/12–03/12, 02/12 y 366 días), antes y después de las reversiones del 02/12 | **102 de 102 PASS** antes y **102 de 102** después. Por rango comprueba: filas de Mermas; Σ filas = Σ motivos = Σ artículos = total; columnas de Consumo con las reversiones netas; Intermedio sin producción; CA-13 (merma de Consumo = Mermas de insumos clave, en valor y en cantidad); CA-8 (total = producción + merma + consumo interno, venta `null`, totales = Σ filas); y `null` en los subtotales y totales. |
+| C-3, reversiones en el mismo periodo (noviembre) | Jitomate: producción 1.500 kg, $37.50 (en la ronda 1 salía 3 kg, $75.00). Sal: 0.020 kg, $0.24. **Salsa base no aparece con producción** (en la ronda 1, 1 L, $37.74). QA Masa: merma 1.250 kg, $25.00. QA Queso: consumo interno 0 (en la ronda 1, 1 kg, $100.00). Total de consumo: $299.74. PASS |
+| C-4 / X-1, reversiones en un periodo posterior (02/12) | Consumo del 02/12: Jitomate −1.500 kg / −$37.50; Sal −0.020 kg / −$0.24; QA Masa con merma −1 kg / −$20.00 y consumo interno −1 kg / −$20.00; QA Sin CPP con merma −1 kg «Sin costo»; Salsa base en 0. Mermas del 02/12: −$20.00 y 1 línea sin costo. Noviembre cuadra con SQL antes y después: no cambia. En el rango de 366 días, todo lo revertido queda en 0 (Jitomate, Sal y Salsa base fuera). PASS |
+| CA-13, segunda viñeta: Mermas frente al Kardex filtrable (`tipo=merma` menos `tipo=reversion` de movimientos de merma, paginado) en 3 rangos con fecha del hecho = fecha de registro (01/11–29/11, 02/12 y 06/11–08/11) | Iguales en los 3. La sonda comprueba por SQL que en esos rangos no hay ningún movimiento con fechas distintas. PASS |
+| DEF-003 en la API | Una celda sin ningún costo da `value: null` con `noCostLines`: la fila de Mermas, el subtotal «otro» del 09/11, el total de Mermas del 09/11, y la merma, el consumo interno, el total de la fila y los totales de columna de Consumo. Una celda parcial da importe y `noCostLines`: QA Parcial `"10.00"` con 1; total de Mermas de noviembre `"252.00"` con 2; merma de Consumo `"242.00"` con 2. Una celda sin líneas da `"0.00"`. PASS |
+| DEF-003 en el admin, Mermas | Celda sin costo: «• Sin costo • 1 línea sin costo». Parcial: «$10.00 • 1 línea sin costo». Total parcial: «$252.00 \| 2 sin costo». Total sin ningún costo (09/11): «• Sin costo \| 2 sin costo». Ya no aparece «$0.00» en las celdas sin costo. PASS |
+| DEF-003 en el admin, Consumo | Filas: «Sin costo» en merma, consumo interno y total de QA Sin CPP; QA Parcial con «$10.00 • 1 línea sin costo». Un total de columna sin ningún costo (09/11) muestra «• Sin costo». **Un total de columna parcial muestra solo el importe**, sin el aviso: «Total (valor) \| $37.74 \| $242.00 \| $20.00 \| — \| $299.74», aunque la API trae `noCostLines` 2, 1 y 3 (DEF-004). |
+| Contrato con `value: null` | La API valida su respuesta con el esquema del contrato (`costValue = valueText.nullable()`). El admin interpreta y pinta sin error todas las respuestas con `null`. |
+| CA-1 en las dos rutas (el arreglo cambió las rutas) | Cocina y editor 403; sin sesión 401. PASS |
+| CA-12 en las dos rutas | 9 de 9 casos dan 422 con error en su campo y sin `rows`, también una fecha imposible (30/02). PASS |
+| CA-14 | `CHECKSUM` de documentos, movimientos, existencias y artículos igual antes y después de consultar. `inventory:verify`: `inventory_verify_ok artículos=27 movimientos=48 documentos=38`. PASS |
+| Regresión de accesibilidad: axe por CDP a 360 y 1280 px en Mermas y Consumo (noviembre, 09/11 sin costo, 02/12 en negativo y 422) | **0 violaciones en 16 combinaciones**. Un `h1`, sin desbordamiento horizontal (360/360 y 1280/1280) y 0 errores de consola. «Sin costo» es texto, no solo color. PASS |
+| RG-2: reportes del PR 1 en `main` y en la rama, sobre la misma base | Kardex (rango, página 2 y artículo), Valorización (actual y al 20/11), Compras, Precios (2 artículos), Opciones y Existencias: **10 de 10 idénticos byte a byte**. PASS |
+| R-1: rendimiento sobre 60 009 movimientos, media de 5 tras calentar | Mermas: del mes 31,7 ms; 366 días 125,5 ms; con motivo 29,8 ms; con categoría 136,4 ms; con artículo 15,3 ms; con usuario 129,8 ms. Consumo: del mes 34,2 ms; 366 días 201,9 ms; con categoría 192,2 ms. Todas por debajo del objetivo orientativo de 300 ms. PASS |
+| R-1, `EXPLAIN FORMAT=TREE` de la agregación equivalente a `sumMovements`, original y reversión | Original: búsqueda en `inventory_document_type_id_idx`, después `inventory_movement_document_id_line_key` por documento y el artículo por `PRIMARY`. Reversión: el mismo índice por `type='reversion'`, el revertido por `PRIMARY` y los movimientos por `document_id`. Ningún recorrido completo de tabla; solo la tabla temporal del `GROUP BY` sobre las filas filtradas. |
+| R-2: concurrencia, 3 rondas de 10 peticiones simultáneas (5 de Consumo y 4 de Mermas de 366 días, y Existencias) con el pool de 5 | 30 de 30 respuestas 200, sin códigos de error, sin `P2024` ni 503, y ningún error en el log de la `api`. Latencia máxima por ronda: 688, 686 y 685 ms. PASS |
+| R-1 a volumen: la misma sonda de cuadre sobre la base de rendimiento | **102 de 102 PASS**, con los tres cuadres de CA-13 contra el Kardex filtrable. |
+
+#### Criterios de aceptación
+
+| CA | Resultado |
+| --- | --- |
+| CA-7 | PASS: cuadre con SQL, una merma revertida en el mismo periodo deja 0, y una revertida después resta en su periodo sin cambiar el original. |
+| CA-8 | PASS: cada tipo en su columna, también con lotes revertidos; el Intermedio no tiene producción. Las devoluciones, los artículos sin marca y la venta, verificados en la ronda 1, salen igual en el cuadre de esta ronda. |
+| CA-13 | PASS en las dos viñetas, con datos funcionales y con volumen. |
+| CA-1, CA-12 y CA-14 (rutas del arreglo) | PASS |
+| CA-15 (pantallas del arreglo) | PASS |
+| CA-9 y CA-17 | PASS en la ronda 1, sin cambios por el arreglo. |
+
+#### Defectos
+
+- DEF-002 (CRITICAL): **corregido y verificado** con el escenario de la ronda 1 y en volumen.
+- DEF-003 (MINOR): **corregido y verificado** en las celdas, filas, subtotales y totales de la API, y en las celdas y totales sin ningún costo del admin.
+
+##### DEF-004
+
+- **Severidad:** MINOR. Las filas de la tabla sí muestran el aviso, y el importe del total es correcto (suma de las filas con costo).
+- **Regla afectada:** RN-T5-5 («se cuenta y se muestra aparte»). También la corrección de DEF-003: si solo faltan algunas líneas, se mantienen el importe y el aviso.
+- **Descripción:** en Consumo, la fila «Total (valor)» muestra el importe de una columna parcial sin el aviso «N líneas sin costo». Mermas sí lo muestra en su total («$252.00 \| 2 sin costo»).
+- **Pasos para reproducir:** con una merma sin costo y otra con costo de insumos clave en noviembre, abrir Consumo del 01/11 al 30/11.
+- **Resultado esperado:** el total de merma y el total de consumo dicen cuántas líneas sin costo excluyen, como las filas y el total de Mermas.
+- **Resultado actual:** «$242.00» y «$299.74», sin aviso. La API trae `noCostLines` 2 y 3.
+- **Evidencia:** el HTML del `tfoot` de Consumo: las celdas solo tienen el importe.
+- **Impacto:** reducido. Quien lee solo el total no sabe que excluye líneas sin costo.
+- **Recomendación:** mostrar en las celdas del total de Consumo el mismo aviso que en las filas cuando `noCostLines > 0` y el valor no es `null`.
+- **Prueba:** si se corrige, basta ampliar la aserción de las filas «Sal sin costo» de `inventory-manager/tests/integration/inventory-reports.test.ts` al `tfoot` de Consumo.
+
+#### Regresión
+
+- `npm test` completo en verde.
+- Los reportes del PR 1 responden igual que en `main`.
+- axe en 0 en las pantallas cambiadas.
+- CA-1, CA-12 y CA-14 se mantienen.
+
+#### No repetido y por qué
+
+- **RG-3 y RG-4** (migración sobre datos de T1 a T4, y la `api` de `main` sobre la base migrada): el arreglo no toca la migración, el esquema ni la escritura de la marca.
+- **CA-9** (marca, historial, padre y Compuesto, formulario y `?clave=si`): no cambian `item-schema.ts`, `inventory-repository.ts`, `inventory-routes.ts` ni las vistas de artículos.
+- **CA-17** (API caída): el controlador de reportes y la gestión de fallos del admin no cambiaron.
+- **Teclado y sin JavaScript:** el arreglo solo cambia el contenido de las celdas. La estructura del formulario y de las tablas es la misma, y axe se repitió en las dos pantallas.
+- **Filtros de Mermas por artículo, categoría y motivo, y QR-2:** ya cuadran en la ronda 1. El cuadre de esta ronda cubre el cálculo, que es lo que cambió. QR-2 lo decidió el usuario.
+- **Captura visual:** sustituida por el texto renderizado de las filas y el `tfoot`, que es donde cambió la pantalla.
+
+#### Pendientes de revisión manual
+
+- No se usó Claude in Chrome.
+- Siguen OBS-31 y VoiceOver en la lista del usuario.
+
+#### Limpieza
+
+- Bases `restaurante_test_qa053pr2_main` y `restaurante_test_qa053pr2_perf` borradas. `SHOW DATABASES LIKE 'restaurante\_test%'` queda vacío; las bases de `npm test` se borraron solas.
+- Detenidos las dos `api` de la rama, el `inventory-manager`, la `api` de `main` y Chrome sin interfaz:
+  - ningún puerto 3101 a 3107 ni 9301 a la escucha;
+  - ningún proceso `src/server.ts`, `vitest` ni `remote-debugging-port=9301`.
+- `git worktree list`: solo el checkout.
+- Borrados `scratchpad/q053pr2r2` (copia de `main`, axe, sondas, perfil de Chrome y logs) y `scratchpad/r2-test.log`. El scratchpad queda vacío.
+- No se abrieron pestañas de Claude in Chrome.
+
+#### Resultado final
+
+QA_APPROVED. DEF-004 (MINOR) no bloquea. El usuario decide si se corrige antes del commit o se anota.
+
+**Decisión del usuario sobre DEF-004:** "A: anotar y seguir (Recomendado)". Queda como **observación abierta** y no se corrige en el PR 2:
+- Hoy, la fila «Total (valor)» de Consumo muestra solo el importe cuando a algunas líneas les falta costo, sin el aviso «N líneas sin costo».
+- Propuesta: añadir el aviso y ampliar la aserción de las filas «Sal sin costo» de `inventory-manager/tests/integration/inventory-reports.test.ts` para que compruebe también el pie de la tabla.
+
 ## Historial de cambios
 
 ### Versión 1
@@ -1125,3 +1886,33 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
 
   Estado: `QA_APPROVED`.
 - 2026-12-03, senior-fullstack: commit `c382e71` (`feat: añade los reportes del inventario de movimientos, valorización, compras y precios`) y PR #218 (https://github.com/orvigas/negocio/pull/218) hacia `main`. Estado: `READY_FOR_MERGE`, pendiente de que el CI quede en verde.
+- 2026-12-03, senior-fullstack: CI del PR #218 con el PR ya listo (ejecución 47215135725, commit `8dfc60b`): `calidad`, `docker`, `auditoria`, `pruebas (1/2)`, `pruebas (2/2)`, `cambios`, `verificacion` y GitGuardian en `pass`. `deploy`, `publish`, `validado` y `vigente` quedan en `skipping`, que es lo normal en un PR.
+- 2026-12-03, senior-fullstack: el usuario confirma el merge del PR 1 ("mergeado"): PR #218, merge commit `173a279`.
+  - Se borraron la rama local y la remota `feature/REQ-F-053-reportes-inventario`.
+  - Solo queda el worktree principal.
+  - El PR 2 se trabaja en la rama `feature/REQ-F-053-reportes-inventario-mermas-consumo`, creada desde `main` (`173a279`). Estado: `IN_PROGRESS`.
+- 2026-12-03, senior-fullstack: implementa el PR 2 (marca «Insumo clave» con la columna `key_input`, Mermas y Consumo de insumos clave; CA-7 a CA-9 y CA-13). `build:css`, `typecheck`, `lint` y `npm test` en 0, sin commit. Estado: `NEEDS_IMPLEMENTATION_APPROVAL`.
+- 2026-12-03, senior-qa: el usuario aprueba la implementación del PR 2 ("Aprobar e ir a QA"). Se registra el "QA Action Plan" del PR 2, ronda 1:
+  - Mermas, Consumo y la marca «Insumo clave», con cuadres contra SQL independiente y reversiones en el mismo periodo y en uno posterior;
+  - matriz de roles, accesibilidad con axe por CDP, rendimiento y concurrencia con volumen, migración sobre datos de T1 a T4 y la `api` de `main` con la base migrada.
+
+  Riesgo prioritario QR-1, visto al leer el código y sin ejecutar: Consumo podría no restar las reversiones de merma, consumo interno y lote. Se piden 3 autorizaciones nuevas: sondas y axe, copia de `main` y base de rendimiento. Sin ejecutar pruebas. NotebookLM no expone herramientas en la sesión. Estado: `NEEDS_QA_PLAN_APPROVAL`.
+
+- 2026-12-03 — senior-qa — Q2 del PR 2, ronda 1. Resultado: **QA_REJECTED**.
+  - Plan aprobado con "Aprobar el plan" y las 3 autorizaciones. Sin pruebas permanentes nuevas y sin tocar código de producción.
+  - Pasan: `build:css`, `typecheck`, `lint` y `npm test`; migración y convivencia con `main`; CA-1, CA-7, CA-9, CA-12, CA-14, CA-15 y CA-17.
+  - QR-1 confirmado como DEF-002 (CRITICAL): Consumo no resta las reversiones de lotes, mermas y consumos internos, y cuenta como producción la reversión de la entrada del Intermedio. Fallan CA-13 y CA-8 con reversiones. Se propone ampliar la prueba «CA-8 y CA-13» de `api/tests/unit/inventory-reports.test.ts`.
+  - DEF-003 (MINOR): una celda solo con líneas sin costo muestra «$0.00».
+  - QR-2 (filtro por usuario y reversiones de otra persona) queda como pregunta para el usuario.
+  - Rendimiento aplazado a la ronda 2, porque el arreglo cambia las consultas.
+  - Limpieza comprobada. NotebookLM no expone herramientas en la sesión.
+- 2026-12-03, senior-fullstack: corrige DEF-002 (Consumo resta las reversiones en la columna del movimiento revertido y excluye la reversión de la entrada del Intermedio) y DEF-003 (celdas todas sin costo: «Sin costo», `value: null`) de la ronda 1 del QA del PR 2. QR-2 se deja como en el Kardex, por decisión del usuario. `build:css`, `typecheck`, `lint` y `npm test` en 0. Estado: `NEEDS_IMPLEMENTATION_APPROVAL`.
+- 2026-12-03 — senior-qa — Q2 del PR 2, ronda 2. Resultado: **QA_APPROVED**.
+  - DEF-002 y DEF-003 corregidos y verificados:
+    - cuadre contra SQL de 102 de 102 comprobaciones antes y después de las reversiones tardías, y también con 60 009 movimientos;
+    - CA-13 contra el Kardex filtrable;
+    - `value: null` y «Sin costo» en celdas y totales.
+  - Rendimiento con volumen: medias de 15 a 202 ms; `EXPLAIN` sin recorridos completos; 30 de 30 peticiones concurrentes en 200.
+  - axe en 0 a 360 y 1280 px. Reportes del PR 1 idénticos a `main`. `build:css`, `typecheck`, `lint` y `npm test` en 0.
+  - Nuevo DEF-004 (MINOR, no bloquea): la fila de totales de Consumo no muestra el aviso «N líneas sin costo».
+  - Limpieza comprobada. NotebookLM no expone herramientas en la sesión.

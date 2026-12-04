@@ -129,6 +129,8 @@ export function createAdminRouter({
   router.get('/inventario/reportes/valorizacion', reports.valuation);
   router.get('/inventario/reportes/compras', reports.purchases);
   router.get('/inventario/reportes/precios/:id', reports.prices);
+  router.get('/inventario/reportes/mermas', reports.waste);
+  router.get('/inventario/reportes/consumo', reports.consumption);
   router.get('/inventario/categorias', inventory.listCategories);
   router.post('/inventario/categorias', inventory.createCategory);
   router.put('/inventario/categorias/:id', inventory.renameCategory);

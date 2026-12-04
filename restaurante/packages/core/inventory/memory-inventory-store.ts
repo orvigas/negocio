@@ -9,6 +9,7 @@ import type {
   InventoryStore,
   InventoryStoreTx,
   ItemQuery,
+  MovementSum,
   StoredInventoryChange,
 } from './inventory-store.ts';
 import type { KardexDocument, KardexMovement, StockRow } from './kardex-schema.ts';
@@ -121,6 +122,7 @@ function matches(data: MemoryInventoryState, item: InventoryItem, query: ItemQue
   if (query.status === 'inactive' && item.active) return false;
   if (query.type !== null && item.type !== query.type) return false;
   if (query.categoryId !== null && item.categoryId !== query.categoryId) return false;
+  if (query.keyInput !== null && item.keyInput !== query.keyInput) return false;
   if (query.q === null) return true;
   // Como MySQL (utf8mb4_es_0900_ai_ci): sin distinguir mayúsculas ni acentos (REQ-F-051, OBS-12 b).
   const sku = query.q.toUpperCase();
@@ -359,6 +361,30 @@ export function createMemoryInventoryStore(): MemoryInventoryStore {
           if (document.actorId !== null && !authors.has(document.actorId)) authors.set(document.actorId, document.actorName);
         }
         return [...authors].map(([id, name]) => ({ id, name }));
+      },
+      async sumMovements(query) {
+        const sums = new Map<number, MovementSum>();
+        for (const movement of data.movements) {
+          const document = data.documents.find((other) => other.id === movement.documentId);
+          if (!document || document.occurredOn < query.from || document.occurredOn > query.to) continue;
+          const origin = query.reversed ? (document.type === 'reversion' ? data.documents.find((other) => other.id === document.reversesDocumentId) : undefined) : document.type === query.documentType ? document : undefined;
+          if (!origin || origin.type !== query.documentType || (query.reason !== null && origin.reason !== query.reason)) continue;
+          // Con `reversed`, el signo es el del movimiento revertido: el contrario del de la reversión.
+          const original = query.reversed ? -movement.quantity : movement.quantity;
+          if ((query.sign === 'negative' && original >= 0n) || (query.sign === 'positive' && original <= 0n)) continue;
+          const item = data.items.find((other) => other.id === movement.itemId);
+          if (query.itemId !== null && movement.itemId !== query.itemId) continue;
+          if (query.categoryId !== null && item?.categoryId !== query.categoryId) continue;
+          if (query.keyInputOnly && item?.keyInput !== true) continue;
+          if (query.actorId !== null && document.actorId !== query.actorId) continue;
+          const sum = sums.get(movement.itemId) ?? { itemId: movement.itemId, quantity: 0n, total: 0n, lines: 0, uncosted: 0 };
+          sum.quantity += movement.quantity;
+          sum.lines += 1;
+          if (movement.lineTotal === null) sum.uncosted += 1;
+          else sum.total += movement.lineTotal;
+          sums.set(movement.itemId, sum);
+        }
+        return [...sums.values()].sort((a, b) => a.itemId - b.itemId);
       },
       async getCount(id) {
         return structuredClone(data.counts.find((count) => count.id === id) ?? null);

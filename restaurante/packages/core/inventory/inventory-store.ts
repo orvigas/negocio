@@ -73,6 +73,8 @@ export interface ItemQuery {
   categoryId: number | null;
   /** Texto a buscar: contenido en el nombre (sin distinguir mayúsculas) o en un SKU del artículo. */
   q: string | null;
+  /** REQ-F-053: true, solo los «Insumo clave»; null, todos. */
+  keyInput: boolean | null;
   /** Desde 1. */
   page: number;
   pageSize: number;
@@ -115,6 +117,41 @@ export interface PurchaseQuery {
   itemId: number | null;
   page: number;
   pageSize: number;
+}
+
+/**
+ * Suma por artículo de los movimientos de un tipo de documento con la fecha del hecho en [from, to] (REQ-F-053,
+ * mermas y consumo, DT-T5-8). Con `reversed`, los de las reversiones de ese tipo (documento `reversion` cuya
+ * fecha está en el rango y que revierte un documento de `documentType`, con su motivo si se indica).
+ */
+export interface MovementSumQuery {
+  from: string;
+  to: string;
+  documentType: string;
+  /** Motivo del documento (o del revertido); null: cualquiera. */
+  reason: string | null;
+  reversed: boolean;
+  /**
+   * Solo salidas (cantidad < 0) o solo entradas (> 0) del documento original; null: todas. Con `reversed`, el signo
+   * es el del movimiento revertido (el de la reversión es el contrario): la reversión de una salida es una salida
+   * revertida, y la de la entrada del Intermedio de un lote queda fuera igual que su entrada (DEF-002).
+   */
+  sign: 'negative' | 'positive' | null;
+  itemId: number | null;
+  categoryId: number | null;
+  /** Autor del documento del periodo (el de la reversión, si `reversed`). */
+  actorId: number | null;
+  /** Solo artículos marcados como «Insumo clave». */
+  keyInputOnly: boolean;
+}
+
+/** Suma de un artículo: cantidad (escala 3, con signo), Σ line_total de las líneas con importe (escala 4), líneas y líneas sin importe. */
+export interface MovementSum {
+  itemId: number;
+  quantity: bigint;
+  total: bigint;
+  lines: number;
+  uncosted: number;
 }
 
 export interface CategoryWithUsage extends InventoryCategory {
@@ -199,6 +236,8 @@ export interface InventoryStoreReader {
   itemPurchases(itemId: number): Promise<{ movement: KardexMovement; document: KardexDocument }[]>;
   /** Autores de documentos (usuarios, no el sistema), con el nombre de su documento más reciente. */
   documentAuthors(): Promise<{ id: number; name: string }[]>;
+  /** Mermas y consumo (REQ-F-053): sumas por artículo del filtro, por id de artículo. */
+  sumMovements(query: MovementSumQuery): Promise<MovementSum[]>;
 
   // --- Conteos físicos (REQ-F-052, RF-T4-4) ---
   getCount(id: number): Promise<InventoryCount | null>;

@@ -19,6 +19,8 @@ import {
   purchaseReportResponseSchema,
   reportOptionsResponseSchema,
   valuationReportResponseSchema,
+  wasteReportResponseSchema,
+  consumptionReportResponseSchema,
   inventoryCountApplyResponseSchema,
   inventoryCountDetailResponseSchema,
   inventoryCountResponseSchema,
@@ -500,7 +502,7 @@ describe('conteos físicos (REQ-F-052, RF-T4-4 y RN-T4-4)', () => {
 });
 
 describe('reportes del inventario (REQ-F-053, PR 1)', () => {
-  const REPORTS = [`${I}/reportes/opciones`, `${I}/reportes/kardex`, `${I}/reportes/valorizacion`, `${I}/reportes/compras`, `${I}/reportes/precios/1`];
+  const REPORTS = [`${I}/reportes/opciones`, `${I}/reportes/kardex`, `${I}/reportes/valorizacion`, `${I}/reportes/compras`, `${I}/reportes/precios/1`, `${I}/reportes/mermas`, `${I}/reportes/consumo`];
 
   it('CA-1: Cocina y el editor reciben 403 FORBIDDEN_ROLE sin datos; sin sesión, 401', async () => {
     const h = await startAdmin({ users: [MOLOTES_EDITOR, KITCHEN] });
@@ -549,6 +551,27 @@ describe('reportes del inventario (REQ-F-053, PR 1)', () => {
     expect([unknown.status, Object.keys(validationErrorSchema.parse(await unknown.json()).error.fields ?? {})]).toEqual([422, ['proveedor']]);
     expect((await call(h.url, `${I}/reportes/precios/999`, ana)).status).toBe(404);
     expect((await call(h.url, `${I}/reportes/precios/abc`, ana)).status).toBe(404);
+    const waste = wasteReportResponseSchema.parse(await (await call(h.url, `${I}/reportes/mermas?desde=${TODAY}&hasta=${TODAY}&articulo=${masa.id}`, ana)).json());
+    expect([waste.rows, waste.total]).toEqual([[], { value: '0.00', noCostLines: 0 }]);
+    const consumption = consumptionReportResponseSchema.parse(await (await call(h.url, `${I}/reportes/consumo?desde=${TODAY}&hasta=${TODAY}`, ana)).json());
+    expect([consumption.rows, consumption.totals.total]).toEqual([[], { quantity: '0.000', value: '0.00', noCostLines: 0 }]);
+    const badWaste = await call(h.url, `${I}/reportes/mermas?motivo=robo&usuario=abc&categoria=999`, ana);
+    expect([badWaste.status, Object.keys(validationErrorSchema.parse(await badWaste.json()).error.fields ?? {}).sort()]).toEqual([422, ['motivo', 'usuario']]);
+    const badConsumption = await call(h.url, `${I}/reportes/consumo?categoria=999`, ana);
+    expect([badConsumption.status, Object.keys(validationErrorSchema.parse(await badConsumption.json()).error.fields ?? {})]).toEqual([422, ['categoria']]);
     expect([h.inventoryStore.state.documents.length, h.inventoryStore.state.movements.length]).toEqual([documents, movements]);
+  });
+
+  it('RN-T5-5 (DEF-003): una celda de Mermas o Consumo cuyas líneas son todas sin costo devuelve value null, nunca "0.00"', async () => {
+    const h = await startAdmin({ users: [MANAGER] });
+    const ana = await session(h.url, MANAGER);
+    const { categoryId } = await catalog(h, ana);
+    const created = await call(h.url, `${I}/articulos`, ana, { method: 'POST', body: { categoryId, type: 'insumo', name: 'Sal sin costo', baseUnit: 'kg', keyInput: true } });
+    const sal = inventoryItemResponseSchema.parse(await created.json()).item;
+    expect((await post(h, ana, `${I}/documentos/mermas`, { occurredOn: TODAY, reason: 'otro', note: 'Se mojó', lines: [{ itemId: sal.id, quantity: '1', unit: 'kg' }] })).res.status).toBe(201);
+    const waste = wasteReportResponseSchema.parse(await (await call(h.url, `${I}/reportes/mermas?desde=${TODAY}&hasta=${TODAY}`, ana)).json());
+    expect([waste.rows.map((row) => [row.quantity, row.value, row.noCostLines]), waste.byReason.map((group) => group.value), waste.total]).toEqual([[['1.000', null, 1]], [null], { value: null, noCostLines: 1 }]);
+    const consumption = consumptionReportResponseSchema.parse(await (await call(h.url, `${I}/reportes/consumo?desde=${TODAY}&hasta=${TODAY}`, ana)).json());
+    expect([consumption.rows.map((row) => [row.waste, row.production.value]), consumption.totals.waste]).toEqual([[[{ quantity: '1.000', value: null, noCostLines: 1 }, '0.00']], { quantity: '1.000', value: null, noCostLines: 1 }]);
   });
 });

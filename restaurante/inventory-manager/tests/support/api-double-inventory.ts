@@ -192,11 +192,18 @@ export function handleInventory(ctx: Context, double: InventoryDouble, user: Adm
     if (record.minQuantity !== undefined) minQuantity = threshold(record.minQuantity, 'minQuantity');
     if (record.reorderPoint !== undefined) reorderPoint = threshold(record.reorderPoint, 'reorderPoint');
     if (minQuantity !== null && reorderPoint !== null && Number(reorderPoint) < Number(minQuantity)) errors.reorderPoint = 'El punto de reorden debe ser mayor o igual que el mínimo.';
+    // REQ-F-053 (DT-T5-9): «Insumo clave», nunca en un padre ni en un Compuesto.
+    let keyInput = current?.keyInput ?? false;
+    if (record.keyInput !== undefined) {
+      if (typeof record.keyInput !== 'boolean') errors.keyInput = 'Indica si es insumo clave (sí o no).';
+      else if (record.keyInput && (kind === 'parent' || type === 'compuesto')) errors.keyInput = kind === 'parent' ? 'Un artículo padre no lleva la marca: va en cada variante.' : 'Un Compuesto no puede ser insumo clave.';
+      else keyInput = record.keyInput;
+    }
     if (Object.keys(errors).length > 0) {
       invalid(ctx, errors);
       return null;
     }
-    return { name, baseUnit, units, sku, description, referenceCost, inventoriable, minQuantity, reorderPoint };
+    return { name, baseUnit, units, sku, description, referenceCost, inventoriable, minQuantity, reorderPoint, keyInput };
   }
 
   function detail(item: InventoryItem) {
@@ -275,6 +282,7 @@ export function handleInventory(ctx: Context, double: InventoryDouble, user: Adm
         .filter((item) => (status === 'all' ? true : item.active === (status === 'active')))
         .filter((item) => !ctx.query.tipo || item.type === ctx.query.tipo)
         .filter((item) => !ctx.query.categoria || item.categoryId === Number(ctx.query.categoria))
+        .filter((item) => ctx.query.clave !== 'si' || item.keyInput)
         .filter((item) => q === '' || item.name.toLowerCase().includes(q) || (item.sku ?? '').toLowerCase().includes(q))
         .sort((a, b) => a.name.localeCompare(b.name, 'es'));
       ctx.body = {

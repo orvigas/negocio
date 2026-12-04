@@ -2,11 +2,11 @@ import { addDays, businessDate, businessDayStart } from './business-date.ts';
 import type { InventoryCategory } from './category-schema.ts';
 import { divideRounded } from './decimal.ts';
 import { InventoryValidationError, ItemNotFoundError, type FieldErrors } from './errors.ts';
-import type { InventoryStore, InventoryStoreReader } from './inventory-store.ts';
+import type { InventoryStore, InventoryStoreReader, MovementSumQuery } from './inventory-store.ts';
 import type { InventoryItem } from './item-schema.ts';
 import { stockValue } from './kardex-math.ts';
 import { stockTotals, valuedStock, type StockPage } from './kardex-repository.ts';
-import { KARDEX_PAGE_SIZE, MOVEMENT_TYPES, stockItemProblem, type KardexDocument, type KardexMovement } from './kardex-schema.ts';
+import { KARDEX_PAGE_SIZE, MOVEMENT_TYPES, WASTE_REASONS, stockItemProblem, type KardexDocument, type KardexMovement } from './kardex-schema.ts';
 import { readDateRange, readValuationDate, type DateRange } from './report-schema.ts';
 import type { Supplier } from './supplier-schema.ts';
 import { readId } from './text.ts';
@@ -142,6 +142,62 @@ export interface PriceHistoryReport {
   entries: PriceHistoryEntry[];
 }
 
+export interface WasteReportFilterInput {
+  from?: unknown;
+  to?: unknown;
+  itemId?: unknown;
+  categoryId?: unknown;
+  reason?: unknown;
+  actorId?: unknown;
+}
+
+/** Cantidad perdida (positiva, escala 3), valor al costo de salida (escala 2, redondeado una vez) y líneas sin costo. */
+export interface ReportAmount {
+  quantity: bigint;
+  value: bigint;
+  noCostLines: number;
+  /** Líneas sumadas; si todas son sin costo, el valor se muestra «Sin costo», nunca 0 (RN-T5-5, DEF-003). */
+  lines: number;
+}
+
+export interface WasteRow extends ReportAmount {
+  reason: string;
+  item: InventoryItem;
+}
+
+export interface WasteReport {
+  range: DateRange;
+  /** Por motivo (orden de WASTE_REASONS) y, dentro, por artículo. */
+  rows: WasteRow[];
+  /** Subtotales por motivo: suma de sus filas (P-T1-2). */
+  byReason: { reason: string; count: number; value: bigint; noCostLines: number; lines: number }[];
+  /** Valor por artículo: suma de sus filas. */
+  byItem: { item: InventoryItem; value: bigint; noCostLines: number; lines: number }[];
+  total: { value: bigint; noCostLines: number; lines: number };
+}
+
+export interface ConsumptionRow {
+  item: InventoryItem;
+  /** Salidas por lote (ingredientes; la entrada del Intermedio no cuenta). */
+  production: ReportAmount;
+  waste: ReportAmount;
+  internalUse: ReportAmount;
+  /** Ajustes y conteos, netos con signo (positivo: entró). Aparte del total. */
+  differences: ReportAmount;
+  /** Venta: sin datos hasta E2 (RN-T5-9). */
+  sale: null;
+  /** Producción + merma + consumo interno (+ venta). */
+  total: ReportAmount;
+  /** No lleva existencias: nunca tiene movimientos (consumo 0, con nota). */
+  nonInventoriable: boolean;
+}
+
+export interface ConsumptionReport {
+  range: DateRange;
+  rows: ConsumptionRow[];
+  totals: { production: ReportAmount; waste: ReportAmount; internalUse: ReportAmount; differences: ReportAmount; total: ReportAmount };
+}
+
 export interface ReportRepository {
   options(): Promise<ReportOptions>;
   kardex(filter?: KardexReportFilterInput): Promise<KardexReport>;
@@ -149,6 +205,10 @@ export interface ReportRepository {
   purchases(filter?: PurchaseReportFilterInput): Promise<PurchaseReport>;
   /** ItemNotFoundError si el artículo no existe o no lleva existencias. */
   priceHistory(itemId: number, filter?: { from?: unknown; to?: unknown }): Promise<PriceHistoryReport>;
+  /** Mermas (RF-T5-5) por fecha del hecho, por motivo y artículo. */
+  waste(filter?: WasteReportFilterInput): Promise<WasteReport>;
+  /** Consumo de los insumos clave (RF-T5-6) por fecha del hecho, en columnas por tipo (DT-T5-8). */
+  consumption(filter?: { from?: unknown; to?: unknown; categoryId?: unknown }): Promise<ConsumptionReport>;
 }
 
 const isBlank = (raw: unknown): boolean => raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
@@ -194,6 +254,43 @@ function groupBy(entries: readonly ValuationEntry[], keyOf: (entry: ValuationEnt
   }
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name, 'es') || a.key.localeCompare(b.key));
 }
+
+const ZERO: ReportAmount = Object.freeze({ quantity: 0n, value: 0n, noCostLines: 0, lines: 0 });
+const addAmounts = (a: ReportAmount, b: ReportAmount): ReportAmount => ({ quantity: a.quantity + b.quantity, value: a.value + b.value, noCostLines: a.noCostLines + b.noCostLines, lines: a.lines + b.lines });
+
+/** Suma exacta con signo por artículo: cantidad, valor (escala 4; el signo es el de la cantidad del movimiento) y líneas sin costo. */
+type SignedSums = Map<number, { quantity: bigint; value: bigint; noCostLines: number; lines: number }>;
+
+/**
+ * Movimientos de un tipo de documento en el periodo, con sus reversiones (RN-T5-4: en su propio periodo y con
+ * signo contrario, bajo el tipo y en la columna del movimiento revertido; DEF-002). `line_total` no lleva signo: se lo da la cantidad del movimiento.
+ */
+async function signedSums(reader: InventoryStoreReader, base: Omit<MovementSumQuery, 'reversed' | 'sign'>, signs: readonly ('negative' | 'positive')[]): Promise<SignedSums> {
+  const result: SignedSums = new Map();
+  const parts = await Promise.all(
+    [false, true].flatMap((reversed) => signs.map(async (sign) => ({ sign, reversed, rows: await reader.sumMovements({ ...base, reversed, sign }) }))),
+  );
+  for (const { sign, reversed, rows } of parts) {
+    // El importe lleva el signo del movimiento sumado: el del original o, en una reversión, el contrario.
+    const negative = (sign === 'negative') !== reversed;
+    for (const row of rows) {
+      const sum = result.get(row.itemId) ?? { quantity: 0n, value: 0n, noCostLines: 0, lines: 0 };
+      sum.quantity += row.quantity;
+      sum.value += negative ? -row.total : row.total;
+      sum.noCostLines += row.uncosted;
+      sum.lines += row.lines;
+      result.set(row.itemId, sum);
+    }
+  }
+  return result;
+}
+
+/** Salida como pérdida o consumo: cantidad y valor positivos, valor redondeado una vez a 2 decimales. */
+const asOutflow = (sum: { quantity: bigint; value: bigint; noCostLines: number; lines: number } | undefined): ReportAmount =>
+  sum ? { quantity: -sum.quantity, value: divideRounded(-sum.value, 100n), noCostLines: sum.noCostLines, lines: sum.lines } : ZERO;
+/** Neto con signo (diferencias), valor redondeado una vez. */
+const asNet = (sum: { quantity: bigint; value: bigint; noCostLines: number; lines: number } | undefined): ReportAmount =>
+  sum ? { quantity: sum.quantity, value: divideRounded(sum.value, 100n), noCostLines: sum.noCostLines, lines: sum.lines } : ZERO;
 
 export function createReportRepository({ store, timeZone, now = () => new Date() }: { store: InventoryStore; timeZone: string; now?: () => Date }): ReportRepository {
   if (!store) throw new TypeError('createReportRepository requiere un store');
@@ -372,6 +469,104 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
           });
         }
         return { item, range, entries };
+      });
+    },
+
+    async waste(filter = {}) {
+      const errors: FieldErrors = {};
+      const range = readDateRange(filter, today(), errors);
+      const itemId = readOptionalId(filter.itemId, 'itemId', 'Elige un artículo de la lista.', errors);
+      const categoryId = readOptionalId(filter.categoryId, 'categoryId', 'Elige una categoría de la lista.', errors);
+      const reason = isBlank(filter.reason) ? null : filter.reason;
+      if (reason !== null && !(WASTE_REASONS as readonly unknown[]).includes(reason)) errors.reason = 'Elige un motivo de la lista.';
+      const actorId = readOptionalId(filter.actorId, 'actorId', 'Elige un usuario de la lista.', errors);
+      fail(errors);
+      return store.read(async (reader) => {
+        const [item, category, authors] = await Promise.all([
+          itemId === null ? null : reader.getItem(itemId),
+          categoryId === null ? null : reader.getCategory(categoryId),
+          actorId === null ? [] : reader.documentAuthors(),
+        ]);
+        if (itemId !== null && (!item || !holdsStock(item))) errors.itemId = 'El artículo no existe o no lleva existencias.';
+        if (categoryId !== null && !category) errors.categoryId = 'La categoría no existe.';
+        if (actorId !== null && !authors.some((author) => author.id === actorId)) errors.actorId = 'Ese usuario no registró documentos.';
+        fail(errors);
+        const reasons = reason === null ? WASTE_REASONS : [reason as string];
+        const perReason = await Promise.all(
+          reasons.map(async (current) => ({
+            reason: current,
+            sums: await signedSums(reader, { from: range.from, to: range.to, documentType: 'merma', reason: current, itemId, categoryId, actorId, keyInputOnly: false }, ['negative']),
+          })),
+        );
+        const items = new Map((await reader.itemsByIds([...new Set(perReason.flatMap(({ sums }) => [...sums.keys()]))])).map((entry) => [entry.id, entry]));
+        const rows: WasteRow[] = [];
+        for (const { reason: current, sums } of perReason) {
+          const group: WasteRow[] = [];
+          for (const [id, sum] of sums) {
+            const owner = items.get(id);
+            if (owner) group.push({ reason: current, item: owner, ...asOutflow(sum) });
+          }
+          rows.push(...group.sort((a, b) => byName(a.item, b.item)));
+        }
+        const byReason = reasons.flatMap((current) => {
+          const group = rows.filter((row) => row.reason === current);
+          return group.length === 0 ? [] : [{ reason: current, count: group.length, value: group.reduce((sum, row) => sum + row.value, 0n), noCostLines: group.reduce((sum, row) => sum + row.noCostLines, 0), lines: group.reduce((sum, row) => sum + row.lines, 0) }];
+        });
+        const byItemMap = new Map<number, { item: InventoryItem; value: bigint; noCostLines: number; lines: number }>();
+        for (const row of rows) {
+          const entry = byItemMap.get(row.item.id) ?? { item: row.item, value: 0n, noCostLines: 0, lines: 0 };
+          entry.value += row.value;
+          entry.noCostLines += row.noCostLines;
+          entry.lines += row.lines;
+          byItemMap.set(row.item.id, entry);
+        }
+        return {
+          range,
+          rows,
+          byReason,
+          byItem: [...byItemMap.values()].sort((a, b) => byName(a.item, b.item)),
+          total: { value: rows.reduce((sum, row) => sum + row.value, 0n), noCostLines: rows.reduce((sum, row) => sum + row.noCostLines, 0), lines: rows.reduce((sum, row) => sum + row.lines, 0) },
+        };
+      });
+    },
+
+    async consumption(filter = {}) {
+      const errors: FieldErrors = {};
+      const range = readDateRange(filter, today(), errors);
+      const categoryId = readOptionalId(filter.categoryId, 'categoryId', 'Elige una categoría de la lista.', errors);
+      fail(errors);
+      return store.read(async (reader) => {
+        if (categoryId !== null && !(await reader.getCategory(categoryId))) fail({ categoryId: 'La categoría no existe.' });
+        const base = { from: range.from, to: range.to, reason: null, itemId: null, categoryId, actorId: null, keyInputOnly: true };
+        const [production, waste, internalUse, adjustments, counts] = await Promise.all([
+          signedSums(reader, { ...base, documentType: 'produccion' }, ['negative']),
+          signedSums(reader, { ...base, documentType: 'merma' }, ['negative']),
+          signedSums(reader, { ...base, documentType: 'consumo_interno' }, ['negative']),
+          signedSums(reader, { ...base, documentType: 'ajuste' }, ['negative', 'positive']),
+          signedSums(reader, { ...base, documentType: 'conteo' }, ['negative', 'positive']),
+        ]);
+        // Insumos clave vigentes de la categoría (también los no inventariables) y los que tuvieron movimientos.
+        const marked: InventoryItem[] = [];
+        for (let page = 1; ; page += 1) {
+          const result = await reader.listItems({ status: 'all', type: null, categoryId, q: null, keyInput: true, page, pageSize: KARDEX_PAGE_SIZE });
+          marked.push(...result.items);
+          if (result.items.length === 0 || marked.length >= result.total) break;
+        }
+        const moved = [production, waste, internalUse, adjustments, counts].flatMap((sums) => [...sums.keys()]);
+        const known = new Set(marked.map((entry) => entry.id));
+        const extra = await reader.itemsByIds([...new Set(moved)].filter((id) => !known.has(id)));
+        const items = [...marked.filter((entry) => entry.kind !== 'parent' && (entry.active || moved.includes(entry.id))), ...extra].sort(byName);
+        const rows = items.map((entry): ConsumptionRow => {
+          const differences = addAmounts(asNet(adjustments.get(entry.id)), asNet(counts.get(entry.id)));
+          const row = { production: asOutflow(production.get(entry.id)), waste: asOutflow(waste.get(entry.id)), internalUse: asOutflow(internalUse.get(entry.id)) };
+          return { item: entry, ...row, differences, sale: null, total: addAmounts(addAmounts(row.production, row.waste), row.internalUse), nonInventoriable: !entry.inventoriable };
+        });
+        const sum = (pick: (row: ConsumptionRow) => ReportAmount) => rows.reduce((total, row) => addAmounts(total, pick(row)), ZERO);
+        return {
+          range,
+          rows,
+          totals: { production: sum((row) => row.production), waste: sum((row) => row.waste), internalUse: sum((row) => row.internalUse), differences: sum((row) => row.differences), total: sum((row) => row.total) },
+        };
       });
     },
   });

@@ -145,7 +145,7 @@ describe('catálogo en la API', () => {
     expect(created.status).toBe(201);
     const { item } = inventoryItemResponseSchema.parse(await created.json());
     expect(created.headers.get('location')).toBe(`${I}/articulos/${item.id}`);
-    expect(item).toMatchObject({ kind: 'simple', type: 'insumo', baseUnit: 'kg', units: [{ name: 'bulto', factor: '25.000' }], version: 1, updatedBy: 'Gema Gerente', referenceCost: null, inventoriable: true });
+    expect(item).toMatchObject({ kind: 'simple', type: 'insumo', baseUnit: 'kg', units: [{ name: 'bulto', factor: '25.000' }], version: 1, updatedBy: 'Gema Gerente', referenceCost: null, inventoriable: true, keyInput: false });
 
     const detail = inventoryItemDetailResponseSchema.parse(await (await call(h.url, `${I}/articulos/${item.id}`, gema)).json());
     expect(detail.item.category).toEqual({ id: categoryId, name: 'Abarrotes', active: true });
@@ -159,6 +159,12 @@ describe('catálogo en la API', () => {
     const list = inventoryItemListResponseSchema.parse(await (await call(h.url, `${I}/articulos?estado=active&tipo=insumo&q=masa`, gema)).json());
     expect(list.items.map((entry) => [entry.name, entry.categoryName])).toEqual([['Masa de maíz', 'Abarrotes']]);
     expect(list.page).toEqual({ number: 1, size: 50, total: 1 });
+    // Marca «Insumo clave» (REQ-F-053, RF-T5-7): se edita como dato de costos y filtra la lista con `clave=si`.
+    expect(inventoryItemListResponseSchema.parse(await (await call(h.url, `${I}/articulos?clave=si`, gema)).json()).items).toEqual([]);
+    const marked = await call(h.url, `${I}/articulos/${item.id}`, gema, { method: 'PUT', body: { ...masa(categoryId), version: 1, keyInput: true } });
+    expect([marked.status, inventoryItemResponseSchema.parse(await marked.json()).item.keyInput]).toEqual([200, true]);
+    expect(inventoryItemListResponseSchema.parse(await (await call(h.url, `${I}/articulos?clave=si`, gema)).json()).items.map((entry) => entry.id)).toEqual([item.id]);
+    expect(Object.keys(validationErrorSchema.parse(await (await call(h.url, `${I}/articulos?clave=quiza`, gema)).json()).error.fields)).toEqual(['clave']);
 
     const bultos = await call(h.url, `${I}/articulos/${item.id}/conversion?cantidad=2&unidad=bulto`, gema);
     expect(inventoryConversionResponseSchema.parse(await bultos.json())).toEqual({ quantity: '50.000', unit: 'kg' });

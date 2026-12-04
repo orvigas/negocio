@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED (PR 3 de 3: escandallos, OBS-32 y cierre de E1; rama `feature/REQ-F-053-reportes-inventario-escandallos`, sin commit). QA Report "PR 3: ronda 1": todos los CA del plan pasan. DEF-005 (TRIVIAL: rutas viejas de REQ-F-049 como texto en `done/REQ-F-050:51` y `done/REQ-F-051:1206`) queda a decisión del usuario. Siguiente paso: senior-fullstack para el commit y el Pull Request. El PR 1 (#218, `173a279`) y el PR 2 (#219, `844d370`) están mergeados en `main`.
+READY_FOR_MERGE (PR 3 de 3, el último del ticket): commit `51969bb` y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, pendiente de que el CI quede en verde y de que el usuario lo revise y lo mergee. El PR 1 (#218, `173a279`) y el PR 2 (#219, `844d370`) están mergeados en `main`. Tras el merge del PR #220, el cierre (T5) mueve este ticket a `done/` y corrige en REQ-F-049 los enlaces a `in-progress/REQ-F-053`.
 
 ## Aprobación
 
@@ -2488,3 +2488,4 @@ Descripción inicial, con las decisiones PV-T5-1 a PV-T5-11 (respuestas textuale
   - axe: 0 violaciones en 28 combinaciones. Rendimiento: unos 50 ms por petición.
   - Nuevos: DEF-005 (TRIVIAL, QR-9), OBS-33 (sin índice por fecha en el historial y las versiones) y OBS-34 (foco del calendario nativo, ya en `main`).
   - Sin pruebas nuevas en el repositorio. NotebookLM no expone herramientas en la sesión.
+- 2026-12-04, senior-fullstack: corrige DEF-005 ("A: corregir solo la línea 51 (Recomendado)"). Commit `51969bb` (`feat: añade los escandallos del inventario y cierra la épica de inventario`) y PR #220 (https://github.com/orvigas/negocio/pull/220) hacia `main`, abierto como borrador. Estado: `READY_FOR_MERGE`. El resultado del CI con el PR listo se registra en el cierre (T5), porque no se suben commits después de `gh pr ready`.

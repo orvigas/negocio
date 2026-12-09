@@ -33,7 +33,7 @@ type MovementRow = Prisma.InventoryMovementGetPayload<object>;
 type StockDbRow = Prisma.InventoryStockGetPayload<object>;
 
 /** DECIMAL con signo -> bigint con esa escala, sin pasar por coma flotante. */
-function signed(value: Prisma.Decimal, scale: number): bigint {
+export function signed(value: Prisma.Decimal, scale: number): bigint {
   const text = value.toFixed(scale);
   if (!/^-?\d+(\.\d+)?$/.test(text)) throw new Error('Decimal inválido en la base de datos');
   const negative = text.startsWith('-');

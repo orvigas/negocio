@@ -2,7 +2,7 @@
 
 ## Estado
 
-`DONE`: épica de inventario (E1) cerrada con T5 ([REQ-F-053](REQ-F-053-reportes-inventario.md), PR #218, #219 y el PR 3 de escandallos y cierre; hoja de ruta v7). T1 a T4 están `DONE` y en `main`: T1 (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183), T2 (REQ-F-050) y su seguimiento REQ-F-054, T3 (REQ-F-051, PR #195 a #199; la épica llegó a `main` con el PR #202, merge `c97d54a`, 2026-11-28) y T4 ([REQ-F-052](REQ-F-052-operacion-diaria-inventario.md), PR #213, #215 y #216). `epic/inventario` ya no existe y se quitó de `.github/workflows/ci.yml`. Lo siguiente es E2 (Ventas), que se refina con el business-analyst. Este documento queda como marco histórico de la épica.
+`DONE`: épica de inventario (E1) cerrada con T5 ([REQ-F-053](REQ-F-053-reportes-inventario.md), PR #218, #219 y el PR 3 de escandallos y cierre; hoja de ruta v7). T1 a T4 están `DONE` y en `main`: T1 (PR 0 #180, PR 1 #181, PR 2 #182 y PR 3 #183), T2 (REQ-F-050) y su seguimiento REQ-F-054, T3 (REQ-F-051, PR #195 a #199; la épica llegó a `main` con el PR #202, merge `c97d54a`, 2026-11-28) y T4 ([REQ-F-052](REQ-F-052-operacion-diaria-inventario.md), PR #213, #215 y #216). `epic/inventario` ya no existe y se quitó de `.github/workflows/ci.yml`. E2 (Ventas) en curso: T1 es REQ-F-056 (aprobado el 2026-12-09); la división de E2 en T1 a T6 vive en REQ-F-056. Este documento queda como marco histórico de la épica.
 
 Estado anterior (hasta T4): T1 a T4 `DONE` en `main`; la épica seguía en `in-progress/` hasta T5.
 
@@ -84,7 +84,7 @@ Este documento contiene el **marco de la épica** (reglas comunes, glosario, par
 | PV-7 (conservación) | Movimientos, compras y versiones de receta se conservan indefinidamente. Del proveedor solo se guardan el nombre comercial y un contacto mínimo. | Trazabilidad y minimización de datos personales. |
 | PV-8 (diseño) | Se reutiliza el sistema visual del admin (Decisión B de `restaurante/docs/arquitectura.md`). Stitch solo para pantallas complejas (el editor de recetas de T2), con aprobación previa del usuario (`.claude/rules/stitch-diseno.md`). | No hay diseño en `_stich_source_/` para el admin y el diseño de interfaces está aparcado. |
 | PV-9 (tickets) | REQ-F-049 contiene el marco y T1. T2 a T5 son REQ-F-050 a REQ-F-053, y cada uno se refina con el usuario cuando le toque. | Cada ticket pasa su propia revisión técnica, implementación y QA, y queda revisable. |
-| PV-10 (precio de venta) | Los artículos de inventario **no** llevan precio de venta en esta épica. El precio sigue en el menú y se vinculará en la épica de ventas. **Revisable (v5):** vigente por ahora; se revisa al refinar E2, porque el requerimiento original (Anexo A) lista "precio de venta" entre los datos del producto. Se resolverá enlazando el artículo con el precio del menú. | Evita tener el precio en dos fuentes sin ventas que lo usen. |
+| PV-10 (precio de venta) | Los artículos de inventario **no** llevan precio de venta en esta épica. El precio sigue en el menú y se vinculará en la épica de ventas. **Revisable (v5):** vigente por ahora; se revisa al refinar E2, porque el requerimiento original (Anexo A) lista "precio de venta" entre los datos del producto. Se resolverá enlazando el artículo con el precio del menú. **Resuelta en REQ-F-056 (2026-12-09): se confirma.** Los artículos no llevan precio de venta; el único precio es el del menú y cada venta guarda el vigente. El "precio de venta" del Anexo A lo cubre el enlace producto ↔ artículo. | Evita tener el precio en dos fuentes sin ventas que lo usen. |
 | PV-11 (estado y baja) | "Dar de baja" es pasar a **Inactivo**, y es reversible. No hay un tercer estado "eliminado". | Unifica el estado ACTIVE/INACTIVE con el borrado lógico y evita una diferencia ambigua. |
 | PV-12 (T4 y T5) | Tras llevar `epic/inventario` a `main`, T4 y T5 van directo a `main` y la rama se borra. Sigue vigente (v6): T4 va antes de la épica de Ventas (E2), y T5 se ordena respecto de E2 al refinarlo. | Para entonces el modelo ya es estable y T4 y T5 son aditivos. |
 | PV-13 (precisión) | Cantidades con 3 decimales en la unidad base. Costos unitarios con 4 decimales en MXN. Importes mostrados redondeados a 2 decimales. Nunca coma flotante. Los tipos exactos los confirma senior-fullstack. | Un costo por gramo necesita más de 2 decimales. |
@@ -134,7 +134,7 @@ La versión 7 (2026-12-03) pone T5 antes de E2: T1, T2, T3 → T4 → T5 → E2 
 | Épica | Tickets | Contenido | Cuándo |
 | --- | --- | --- | --- |
 | **E1 — Inventario** | REQ-F-049 a REQ-F-054 | T1, T2, T3 → T4 → T5 | Cerrada: T1 a T5 `DONE` (T4: [REQ-F-052](REQ-F-052-operacion-diaria-inventario.md); T5: [REQ-F-053](REQ-F-053-reportes-inventario.md)) |
-| **E2 — Ventas** | Sin rango reservado: cada ticket toma el siguiente número libre al crearse (hoy, REQ-F-055 o mayor). REQ-F-054 se usó para el seguimiento DEF-007/DEF-008 de T2 (PV-T3-13 de REQ-F-051). | Registro de ventas o POS en el admin (o captura); descuento de insumos por receta al vender, con explosión al vuelo; modificadores fijos, removibles y extras; cancelaciones con reintegro frente a merma; cortesías; formas de pago (efectivo, tarjeta, transferencia y apps de reparto); comisiones de plataformas; rol Cajero; enlace producto del menú ↔ receta o artículo (revisa PV-10). Reportes: corte de caja Zeta con cuadre del fondo de caja, mix de ventas, ventas por horario y día, cancelaciones y cortesías, y comisiones de delivery. | Después de T5 (v7). Se refina con el business-analyst. |
+| **E2 — Ventas** | Sin rango reservado: cada ticket toma el siguiente número libre al crearse (hoy, REQ-F-055 o mayor). REQ-F-054 se usó para el seguimiento DEF-007/DEF-008 de T2 (PV-T3-13 de REQ-F-051). | Registro de ventas o POS en el admin (o captura); descuento de insumos por receta al vender, con explosión al vuelo; modificadores fijos, removibles y extras; cancelaciones con reintegro frente a merma; cortesías; formas de pago (efectivo, tarjeta, transferencia y apps de reparto); comisiones de plataformas; rol Cajero; enlace producto del menú ↔ receta o artículo (revisa PV-10). Reportes: corte de caja Zeta con cuadre del fondo de caja, mix de ventas, ventas por horario y día, cancelaciones y cortesías, y comisiones de delivery. **Refinada en REQ-F-056:** T1 punto de venta mínimo y descuento por receta (REQ-F-056); T2 caja y corte Zeta; T3 modificadores, cortesías y cancelación parcial; T4 reportes de ventas; T5 pedidos del bot; T6 apps de reparto (diferido). Sin rama intermedia (DA-2). | Después de T5 (v7). En curso desde REQ-F-056. |
 | **E3 — Costos y rentabilidad** | Por asignar | Escandallos por porción frente al precio de venta, Food Cost, ingeniería de menú e inventario teórico contra físico. | Después de T5 |
 | **E4 — Finanzas y administración** | Por asignar | Gastos operativos, estado de resultados, flujo de efectivo, cuentas por pagar, nómina y costo laboral. Reporte fiscal y de facturación **solo como estructura pendiente**: el negocio aún no está dado de alta ante el SAT; la facturación y los impuestos reales siguen fuera de alcance. | Después de E3 |
 
@@ -145,13 +145,13 @@ Cada épica posterior tiene sus propias decisiones pendientes (rama intermedia, 
 | Requisito o reporte | Épica | Ticket |
 | --- | --- | --- |
 | Catálogo: nombre, descripción, id único, unidad, costo de adquisición | E1 | T1 (costo: T3) |
-| Precio de venta del producto | E2 | Enlace con el menú (PV-10 revisable) |
+| Precio de venta del producto | E2 | REQ-F-056 (PV-10 confirmada) |
 | Ingredientes anidados (tortilla en pza hecha de masa en g). La "referencia circular" descrita es una **receta anidada**, soportada; lo que se rechaza es un **ciclo real** (RN-5) | E1 | T2 |
 | Unidades de compra y consumo (masa por kg, agua en L, sal en g) | E1 | T1 |
 | Sabores y versiones (refrescos, aguas frescas) | E1 | T1 (variantes) |
 | Recetas libres, editables y versionadas | E1 | T2 |
 | Actualizar y dar de baja sin afectar el historial | E1 | T1 (PV-11, RN-2) |
-| Descuento de insumos al vender | E2 | Siguiente número libre (REQ-F-055+) |
+| Descuento de insumos al vender | E2 | REQ-F-056 |
 | Movimientos históricos de inventario | E1 | T3 (Kardex), T5 (reporte) |
 | Compras y proveedores, variación de precios | E1 | T3, T5 |
 | Cuentas por pagar | E4 | Por asignar |
@@ -159,12 +159,12 @@ Cada épica posterior tiene sus propias decisiones pendientes (rama intermedia, 
 | Consumo de insumos críticos | E1 | T5 |
 | Escandallos (costo por porción) | E1 / E3 | T5 (costo); E3 (frente al precio) |
 | Inventario físico vs. teórico | E3 | Necesita ventas (conteos en T4) |
-| Corte de caja Zeta | E2 | Siguiente número libre (REQ-F-055+) |
-| Mix de ventas | E2 | Siguiente número libre (REQ-F-055+) |
-| Ventas por horario y día | E2 | Siguiente número libre (REQ-F-055+) |
-| Cancelaciones y cortesías | E2 | Siguiente número libre (REQ-F-055+) |
-| Comisiones de delivery | E2 | Siguiente número libre (REQ-F-055+) |
-| Reportes de ventas | E2 | Siguiente número libre (REQ-F-055+) |
+| Corte de caja Zeta | E2 | E2 T2 |
+| Mix de ventas | E2 | E2 T4 |
+| Ventas por horario y día | E2 | E2 T4 |
+| Cancelaciones y cortesías | E2 | E2 T3 (registro), T4 (reporte) |
+| Comisiones de delivery | E2 | E2 T6 (diferido) |
+| Reportes de ventas | E2 | E2 T4 |
 | Food Cost | E3 | Por asignar |
 | Ingeniería de menú | E3 | Por asignar |
 | Estado de resultados | E4 | Por asignar |

@@ -13,6 +13,7 @@
     "./prisma-inventory-store": "./src/prisma-inventory-store.ts",
     "./prisma-page-store": "./src/prisma-page-store.ts",
     "./prisma-product-store": "./src/prisma-product-store.ts",
+    "./prisma-sales-store": "./src/prisma-sales-store.ts",
     "./user-repository": "./src/user-repository.ts",
     "./verify": "./src/verify.ts",
     "./generated/*": "./src/generated/prisma/*"

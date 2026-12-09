@@ -187,9 +187,9 @@ export interface ConsumptionRow {
   internalUse: ReportAmount;
   /** Ajustes y conteos, netos con signo (positivo: entró). Aparte del total. */
   differences: ReportAmount;
-  /** Venta: sin datos hasta E2 (RN-T5-9). */
-  sale: null;
-  /** Producción + merma + consumo interno (+ venta). */
+  /** Salidas por venta (REQ-F-056, RF-10 y CA-15): movimientos `venta` menos sus reversiones. */
+  sale: ReportAmount;
+  /** Producción + merma + consumo interno + venta. */
   total: ReportAmount;
   /** No lleva existencias: nunca tiene movimientos (consumo 0, con nota). */
   nonInventoriable: boolean;
@@ -198,7 +198,7 @@ export interface ConsumptionRow {
 export interface ConsumptionReport {
   range: DateRange;
   rows: ConsumptionRow[];
-  totals: { production: ReportAmount; waste: ReportAmount; internalUse: ReportAmount; differences: ReportAmount; total: ReportAmount };
+  totals: { production: ReportAmount; waste: ReportAmount; internalUse: ReportAmount; sale: ReportAmount; differences: ReportAmount; total: ReportAmount };
 }
 
 /** Tipos que lista el escandallo (RF-T5-8): los Compuestos y, con el filtro, los Intermedios. */
@@ -617,10 +617,11 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
         if (categoryId !== null && !(await reader.getCategory(categoryId))) errors.categoryId = 'La categoría no existe.';
         fail(errors);
         const base = { from: range.from, to: range.to, reason: null, itemId: null, categoryId, actorId: null, keyInputOnly: true };
-        const [production, waste, internalUse, adjustments, counts] = await Promise.all([
+        const [production, waste, internalUse, sales, adjustments, counts] = await Promise.all([
           signedSums(reader, { ...base, documentType: 'produccion' }, ['negative']),
           signedSums(reader, { ...base, documentType: 'merma' }, ['negative']),
           signedSums(reader, { ...base, documentType: 'consumo_interno' }, ['negative']),
+          signedSums(reader, { ...base, documentType: 'venta' }, ['negative']),
           signedSums(reader, { ...base, documentType: 'ajuste' }, ['negative', 'positive']),
           signedSums(reader, { ...base, documentType: 'conteo' }, ['negative', 'positive']),
         ]);
@@ -631,20 +632,21 @@ export function createReportRepository({ store, timeZone, now = () => new Date()
           marked.push(...result.items);
           if (result.items.length === 0 || marked.length >= result.total) break;
         }
-        const moved = [production, waste, internalUse, adjustments, counts].flatMap((sums) => [...sums.keys()]);
+        const moved = [production, waste, internalUse, sales, adjustments, counts].flatMap((sums) => [...sums.keys()]);
         const known = new Set(marked.map((entry) => entry.id));
         const extra = await reader.itemsByIds([...new Set(moved)].filter((id) => !known.has(id)));
         const items = [...marked.filter((entry) => entry.kind !== 'parent' && (entry.active || moved.includes(entry.id))), ...extra].sort(byName);
         const rows = items.map((entry): ConsumptionRow => {
           const differences = addAmounts(asNet(adjustments.get(entry.id)), asNet(counts.get(entry.id)));
-          const row = { production: asOutflow(production.get(entry.id)), waste: asOutflow(waste.get(entry.id)), internalUse: asOutflow(internalUse.get(entry.id)) };
-          return { item: entry, ...row, differences, sale: null, total: addAmounts(addAmounts(row.production, row.waste), row.internalUse), nonInventoriable: !entry.inventoriable };
+          const row = { production: asOutflow(production.get(entry.id)), waste: asOutflow(waste.get(entry.id)), internalUse: asOutflow(internalUse.get(entry.id)), sale: asOutflow(sales.get(entry.id)) };
+          const total = addAmounts(addAmounts(addAmounts(row.production, row.waste), row.internalUse), row.sale);
+          return { item: entry, ...row, differences, total, nonInventoriable: !entry.inventoriable };
         });
         const sum = (pick: (row: ConsumptionRow) => ReportAmount) => rows.reduce((total, row) => addAmounts(total, pick(row)), ZERO);
         return {
           range,
           rows,
-          totals: { production: sum((row) => row.production), waste: sum((row) => row.waste), internalUse: sum((row) => row.internalUse), differences: sum((row) => row.differences), total: sum((row) => row.total) },
+          totals: { production: sum((row) => row.production), waste: sum((row) => row.waste), internalUse: sum((row) => row.internalUse), sale: sum((row) => row.sale), differences: sum((row) => row.differences), total: sum((row) => row.total) },
         };
       });
     },

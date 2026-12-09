@@ -11,7 +11,8 @@
     "./identity": "./identity/index.ts",
     "./bot-control": "./bot-control/index.ts",
     "./cotizador": "./cotizador/index.ts",
-    "./inventory": "./inventory/index.ts"
+    "./inventory": "./inventory/index.ts",
+    "./sales": "./sales/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

@@ -1,8 +1,8 @@
 import { QUANTITY_SCALE, divideRounded, multiplyDecimals } from './decimal.ts';
 import type { FieldErrors } from './errors.ts';
 import type { InventoryItem } from './item-schema.ts';
-import { lineValue } from './kardex-math.ts';
-import { STOCK_ITEM_TYPES, type StockRow } from './kardex-schema.ts';
+import type { StockRow } from './kardex-schema.ts';
+import { isOutflowItem, planOutflow, type PlannedOutflow } from './outflow-plan.ts';
 import type { RecipeVersion } from './recipe-schema.ts';
 import { MAX_QUANTITY } from './units.ts';
 
@@ -23,24 +23,8 @@ import { MAX_QUANTITY } from './units.ts';
  *   costo, entra a 0.0000 (consecuencia de P-T4-4).
  */
 
-export interface ProductionIngredient {
-  itemId: number;
-  name: string;
-  baseUnit: string | null;
-  /** Consumo en la unidad base del ingrediente (escala 3, positivo). */
-  quantity: bigint;
-  /** true: sale del Kardex; false: no inventariable (aporta su costo de referencia, sin movimiento). */
-  inventoriable: boolean;
-  active: boolean;
-  /** CPP (o costo de referencia de un no inventariable), escala 4; null: sin costo. */
-  unitCost: bigint | null;
-  /** Valor del consumo, escala 4; null: sin costo. */
-  value: bigint | null;
-  /** Existencia después de la salida; null en un no inventariable. */
-  balanceAfter: bigint | null;
-  /** La existencia quedará negativa (PV-2: se permite y se señala). */
-  negative: boolean;
-}
+/** Salida de un ingrediente del lote: la regla común de outflow-plan.ts (también la usa la venta, REQ-F-056). */
+export type ProductionIngredient = PlannedOutflow;
 
 export interface ProductionPlan {
   item: InventoryItem;
@@ -71,8 +55,6 @@ export function productionItemProblem(item: InventoryItem | null | undefined): s
   return null;
 }
 
-const holdsStock = (item: InventoryItem): boolean => item.kind !== 'parent' && item.inventoriable && (STOCK_ITEM_TYPES as readonly string[]).includes(item.type);
-
 export interface PlanProductionInput {
   item: InventoryItem;
   version: RecipeVersion;
@@ -99,7 +81,7 @@ export function planProduction({ item, version, ingredients, stocks, batches, ac
   let entryValue = 0n;
   for (const [itemId, perBatch] of gross) {
     const ingredient = ingredients.get(itemId);
-    if (!ingredient || ingredient.kind === 'parent' || !(STOCK_ITEM_TYPES as readonly string[]).includes(ingredient.type)) {
+    if (!isOutflowItem(ingredient)) {
       // El guardado de la receta ya lo impide (RN-T2-3): defensa ante datos inconsistentes.
       errors.recipeVersionId = 'La receta tiene un ingrediente que no se puede descontar: revisa la receta.';
       continue;
@@ -113,15 +95,11 @@ export function planProduction({ item, version, ingredients, stocks, batches, ac
       errors.batches = `Con esas tandas, el consumo de «${ingredient.name}» supera el máximo que se puede guardar.`;
       continue;
     }
-    const inventoriable = holdsStock(ingredient);
-    const row = inventoriable ? stocks.get(itemId) : undefined;
-    const unitCost = inventoriable ? (row?.avgCost ?? null) : ingredient.referenceCost;
-    const value = unitCost === null ? null : lineValue(quantity, unitCost);
-    if (value === null) {
+    const outflow = planOutflow(ingredient, quantity, stocks);
+    if (outflow.value === null) {
       if (!missing.includes(ingredient.name)) missing.push(ingredient.name);
-    } else entryValue += value;
-    const balanceAfter = inventoriable ? (row?.quantity ?? 0n) - quantity : null;
-    list.push({ itemId, name: ingredient.name, baseUnit: ingredient.baseUnit, quantity, inventoriable, active: ingredient.active, unitCost, value, balanceAfter, negative: balanceAfter !== null && balanceAfter < 0n });
+    } else entryValue += outflow.value;
+    list.push(outflow);
   }
   if (Object.keys(errors).length > 0) return { errors };
   // D-SF-4 (CA-1: 100.0000 / 3.800 = 26.3158): el valor (escala 4) entre la cantidad (escala 3), a escala 4.

@@ -40,6 +40,8 @@ export const INVENTORY_KARDEX_ERROR_CODES = Object.freeze({
   INCOMPLETE_COST_UNCONFIRMED: 'INCOMPLETE_COST_UNCONFIRMED',
   /** REQ-F-052 (PV-T4-3): un conteo aplicado no se revierte. */
   COUNT_NOT_REVERSIBLE: 'COUNT_NOT_REVERSIBLE',
+  /** REQ-F-056 (RF-8, DT-15): un documento `venta` solo se revierte anulando la venta. */
+  SALE_DOCUMENT_NOT_REVERSIBLE: 'SALE_DOCUMENT_NOT_REVERSIBLE',
 } as const);
 
 /** Tipos de documento y movimiento (copia de `MOVEMENT_TYPES` de core; una prueba de `api/` lo vigila). */

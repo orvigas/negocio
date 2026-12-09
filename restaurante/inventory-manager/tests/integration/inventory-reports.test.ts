@@ -196,12 +196,12 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
     h.api.inventory.reports.responses.consumption = {
       range: { from: '2026-11-01', to: '2026-11-30' },
       rows: [
-        { item: { ...ITEM, id: 50, name: 'Gas ficticio', inventoriable: false }, production: amount('0.000', '0.00'), waste: amount('0.000', '0.00'), internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: null, total: amount('0.000', '0.00') },
-        { item: { ...ITEM, id: 52, name: 'Sal sin costo', inventoriable: true }, production: amount('0.000', '0.00'), waste: { quantity: '1.000', value: null, noCostLines: 1 }, internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: null, total: { quantity: '1.000', value: null, noCostLines: 1 } },
-        { item: { ...ITEM, inventoriable: true }, production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), sale: null, total: amount('4.500', '90.00') },
+        { item: { ...ITEM, id: 50, name: 'Gas ficticio', inventoriable: false }, production: amount('0.000', '0.00'), waste: amount('0.000', '0.00'), internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: amount('0.000', '0.00'), total: amount('0.000', '0.00') },
+        { item: { ...ITEM, id: 52, name: 'Sal sin costo', inventoriable: true }, production: amount('0.000', '0.00'), waste: { quantity: '1.000', value: null, noCostLines: 1 }, internalUse: amount('0.000', '0.00'), differences: amount('0.000', '0.00'), sale: amount('0.000', '0.00'), total: { quantity: '1.000', value: null, noCostLines: 1 } },
+        { item: { ...ITEM, inventoriable: true }, production: amount('3.000', '60.00'), waste: amount('1.000', '20.00'), internalUse: amount('0.500', '10.00'), differences: amount('-0.500', '-10.00'), sale: amount('2.000', '40.00'), total: amount('6.500', '130.00') },
       ],
       // El pie suma «Sal sin costo»: la merma y el total llevan su línea sin costo junto al importe (DEF-004).
-      totals: { production: amount('3.000', '60.00'), waste: amount('2.000', '20.00', 1), internalUse: { quantity: '0.000', value: null, noCostLines: 1 }, differences: amount('-0.500', '-10.00'), total: amount('5.500', '90.00', 1) },
+      totals: { production: amount('3.000', '60.00'), waste: amount('2.000', '20.00', 1), internalUse: { quantity: '0.000', value: null, noCostLines: 1 }, sale: amount('2.000', '40.00'), differences: amount('-0.500', '-10.00'), total: amount('7.500', '130.00', 1) },
     };
     const res = await browser.get('/inventario/reportes/consumo?desde=2026-11-01&hasta=2026-11-30&categoria=1');
     expect(res.status).toBe(200);
@@ -213,7 +213,9 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
     const sal = [...page.querySelectorAll('.report-table tbody tr')].at(1)?.querySelectorAll('td');
     // Celdas: producción, merma, consumo interno, venta, total y diferencias. La merma y el total, todo sin costo.
     expect([sal?.[1]?.textContent?.includes('Sin costo'), sal?.[1]?.textContent?.includes('$0.00'), sal?.[4]?.textContent?.includes('Sin costo'), sal?.[4]?.textContent?.includes('$0.00')]).toEqual([true, false, true, false]);
-    expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('Sin datos (llega con Ventas)');
+    // Venta (REQ-F-056, CA-15): la columna se llena y entra en el total.
+    expect(masa?.querySelectorAll('td')[3]?.textContent?.replace(/\s+/g, ' ')).toContain('$40.00');
+    expect(masa?.textContent).not.toContain('Sin datos');
     expect(masa?.textContent?.replace(/\s+/g, ' ')).toContain('−0.5 kg');
     expect(text(html)).toContain('No lleva existencias: su consumo es 0.');
     const foot = [...page.querySelectorAll('.report-table tfoot th, .report-table tfoot td')].map((td) => td.textContent?.replace(/\s+/g, ' ').trim());
@@ -222,7 +224,8 @@ describe('mermas y consumo (REQ-F-053, PR 2)', () => {
     expect(foot[2]).toContain('1 línea sin costo');
     expect(foot[3]).toContain('Sin costo');
     expect(foot[3]).not.toContain('línea');
-    expect(foot[5]).toContain('$90.00');
+    expect(foot[4]).toContain('$40.00');
+    expect(foot[5]).toContain('$130.00');
     expect(foot[5]).toContain('1 línea sin costo');
     expect(foot[6]).not.toContain('sin costo');
   });

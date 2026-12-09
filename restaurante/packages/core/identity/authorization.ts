@@ -6,7 +6,8 @@ import type { Role } from './user-schema.ts';
  * - administrador: todo, incluida la gestión de usuarios;
  * - editor: solo sus negocios asignados;
  * - gerente (REQ-F-049, RF-9): solo el inventario; ningún negocio, ni usuarios, bot ni cotizador;
- * - cocina (REQ-F-052, RF-T4-8 y RN-T4-8): solo el inventario, sin costos, y su operación diaria.
+ * - cocina (REQ-F-052, RF-T4-8 y RN-T4-8): solo el inventario, sin costos, y su operación diaria;
+ * - cajero (REQ-F-056, RF-9 y P-3): solo ventas (registrar y consultar las del día), sin costos ni inventario.
  */
 
 export interface Principal {
@@ -31,6 +32,7 @@ const PERMISSIONS_BY_ROLE: Readonly<Record<Role, readonly InventoryPermission[]>
   gerente: INVENTORY_PERMISSIONS,
   cocina: Object.freeze(['read', 'operate'] as const),
   editor: Object.freeze([] as const),
+  cajero: Object.freeze([] as const),
 });
 
 /** ¿El usuario tiene ese permiso del inventario? */
@@ -38,6 +40,28 @@ export const hasInventoryPermission = (user: Pick<Principal, 'role'>, permission
 
 /** Inventario completo (REQ-F-049, PV-1): administradores y gerentes leen y escriben todo. */
 export const canManageInventory = (user: Pick<Principal, 'role'>): boolean => hasInventoryPermission(user, 'manage');
+
+/**
+ * Permisos de ventas (REQ-F-056, RF-9 y P-3):
+ * - `sell`: registrar una venta (con la hora actual);
+ * - `read_today`: consultar las ventas del día del negocio (de todos los cajeros);
+ * - `read_all`: consultar las ventas de cualquier día;
+ * - `costs`: ver el costo de lo vendido;
+ * - `manage`: enlaces, anulación, pendientes y captura diferida.
+ */
+export const SALES_PERMISSIONS = Object.freeze(['sell', 'read_today', 'read_all', 'costs', 'manage'] as const);
+export type SalesPermission = (typeof SALES_PERMISSIONS)[number];
+
+const SALES_PERMISSIONS_BY_ROLE: Readonly<Record<Role, readonly SalesPermission[]>> = Object.freeze({
+  admin: SALES_PERMISSIONS,
+  gerente: SALES_PERMISSIONS,
+  cajero: Object.freeze(['sell', 'read_today'] as const),
+  editor: Object.freeze([] as const),
+  cocina: Object.freeze([] as const),
+});
+
+/** ¿El usuario tiene ese permiso de ventas? */
+export const hasSalesPermission = (user: Pick<Principal, 'role'>, permission: SalesPermission): boolean => SALES_PERMISSIONS_BY_ROLE[user.role].includes(permission);
 
 /** Negocios que puede ver y editar, en el orden de BUSINESS_IDS (explícito por rol). */
 export function allowedBusinesses(user: Principal): BusinessId[] {
@@ -48,6 +72,7 @@ export function allowedBusinesses(user: Principal): BusinessId[] {
       return BUSINESS_IDS.filter((businessId) => user.businesses.includes(businessId));
     case 'gerente':
     case 'cocina':
+    case 'cajero':
       return [];
   }
 }

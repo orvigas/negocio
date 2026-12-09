@@ -590,16 +590,16 @@ export function createReportViews({ render, join, attrs, page, notice, fieldId, 
                     amount(row.production, row.item.baseUnit),
                     amount(row.waste, row.item.baseUnit),
                     amount(row.internalUse, row.item.baseUnit),
-                    cell('Sin datos (llega con Ventas)', RIGHT),
+                    amount(row.sale, row.item.baseUnit),
                     amount(row.total, row.item.baseUnit),
                     amount(row.differences, row.item.baseUnit, true),
                   ]),
                 ),
-                [headText('Total (valor)'), totalCell(data.totals.production), totalCell(data.totals.waste), totalCell(data.totals.internalUse), cell('—', RIGHT), totalCell(data.totals.total), totalCell(data.totals.differences)],
+                [headText('Total (valor)'), totalCell(data.totals.production), totalCell(data.totals.waste), totalCell(data.totals.internalUse), totalCell(data.totals.sale), totalCell(data.totals.total), totalCell(data.totals.differences)],
               )
             : render('partials/empty', { text: 'No hay insumos clave. Márcalos en la ficha del artículo («Insumo clave»).' });
         parts.extra = render('partials/inventory-paragraph', {
-          text: 'Producción: lo que salió de cada insumo en los lotes (la entrada del producto no cuenta). Las devoluciones a proveedor no son consumo. Las diferencias de ajustes y conteos van aparte, con signo (positivo: entró). Una reversión cuenta en su periodo, con signo contrario. El total de consumo suma los valores de cada columna.',
+          text: 'Producción: lo que salió de cada insumo en los lotes (la entrada del producto no cuenta). Venta: lo que salió por las recetas de los productos vendidos, menos lo devuelto al anular ventas. Las devoluciones a proveedor no son consumo. Las diferencias de ajustes y conteos van aparte, con signo (positivo: entró). Una reversión cuenta en su periodo, con signo contrario. El total de consumo suma los valores de cada columna.',
         });
       }
       return listPage(

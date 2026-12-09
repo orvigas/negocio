@@ -40,6 +40,7 @@ import {
   NoActiveRecipeError,
   RecipeVersionChangedError,
   ReversalNotReversibleError,
+  SaleDocumentNotReversibleError,
   TOTAL_SCALE,
   formatDecimal,
   movementTypeLabel,
@@ -256,6 +257,7 @@ export function createInventoryKardexRoutes({ access, kardex, timeZone, logger }
       if (err instanceof DocumentNotReturnableError) throw new ApiHttpError(409, CODES.DOCUMENT_NOT_RETURNABLE, err.message);
       if (err instanceof DocumentReversedError) throw new ApiHttpError(409, CODES.DOCUMENT_REVERSED, err.message);
       if (err instanceof CountNotReversibleError) throw new ApiHttpError(409, CODES.COUNT_NOT_REVERSIBLE, err.message);
+      if (err instanceof SaleDocumentNotReversibleError) throw new ApiHttpError(409, CODES.SALE_DOCUMENT_NOT_REVERSIBLE, err.message);
       if (err instanceof NoActiveRecipeError) throw new ApiHttpError(409, CODES.NO_ACTIVE_RECIPE, err.message);
       if (err instanceof RecipeVersionChangedError) {
         ctx.status = 409;

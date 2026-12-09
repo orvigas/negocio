@@ -1,4 +1,5 @@
 import type { InventoryAuthor, InventoryItem, InventoryRepository, KardexRepository, RecipeRepository, SupplierRepository } from '@restaurante/core/inventory';
+import type { SaleActor, SaleLinkRepository, SaleRepository } from '@restaurante/core/sales';
 
 /**
  * Semilla de desarrollo y pruebas del inventario (REQ-F-049, RF-10, CA-12 y PV-5). Datos ficticios:
@@ -14,6 +15,10 @@ import type { InventoryAuthor, InventoryItem, InventoryRepository, KardexReposit
  * Desde REQ-F-051 (RF-15): proveedores, saldos iniciales y compras ficticios, con CPP, un artículo
  * «Sin costo» (la cebolla, sin movimientos ni referencia), un negativo y un documento revertido
  * (`seedKardexDev`).
+ *
+ * Desde REQ-F-056 (Ventas T1): enlaces ficticios de las unidades de venta del menú con sus artículos
+ * (`seedSaleLinksDev`) y, si la base ya tiene un usuario que pueda ser su autor, unas ventas ficticias
+ * con pago mixto, una sin descuento y una anulada (`seedSalesDev`).
  */
 
 export const DEV_SEED_AUTHOR: InventoryAuthor = Object.freeze({ id: null, name: 'Semilla de desarrollo' });
@@ -212,4 +217,72 @@ export async function seedKardexDev(
   documents += 1;
   await count(kardex.reverseDocument(wrong.document.id, { reason: 'Compra ficticia capturada por error.' }, author));
   return { suppliers: SUPPLIERS.length, documents };
+}
+
+/** Enlaces ficticios (REQ-F-056, RF-1): prefijo del producto (o etiqueta de la variante) → artículo y cantidad. */
+const SALE_LINKS: readonly { match: (unit: { productName: string; label: string | null; kind: string }) => boolean; item: string; quantity: (label: string | null) => string }[] = [
+  { match: (unit) => unit.kind === 'pieza' && unit.productName.toLowerCase().startsWith('molote'), item: 'Molote', quantity: () => '1' },
+  { match: (unit) => unit.kind === 'orden' && unit.productName.toLowerCase().startsWith('molote'), item: 'Molote', quantity: (label) => /(\d+)/.exec(label ?? '')?.[1] ?? '1' },
+  { match: (unit) => unit.productName.toLowerCase().startsWith('quesabirria'), item: 'Quesabirria', quantity: () => '1' },
+  { match: (unit) => unit.productName.toLowerCase().startsWith('taco de birria'), item: 'Taco ficticio', quantity: () => '1' },
+  { match: (unit) => (unit.label ?? '').toLowerCase().startsWith('coca-cola'), item: 'Refresco 600 ml', quantity: () => '1' },
+];
+
+/**
+ * Enlaces ficticios de desarrollo (REQ-F-056, RF-1) sobre el menú cargado y los artículos de `seedInventoryDev`.
+ * Idempotente: si ya hay algún enlace, no hace nada. Devuelve cuántos creó.
+ */
+export async function seedSaleLinksDev(
+  { inventory, links }: { inventory: InventoryRepository; links: SaleLinkRepository },
+  author: InventoryAuthor = DEV_SEED_AUTHOR,
+): Promise<{ links: number }> {
+  const businesses = await Promise.all([links.listUnits({ business: 'molotes' }), links.listUnits({ business: 'birria' })]);
+  const units = businesses.flatMap((entry) => entry.units);
+  if (units.some((entry) => entry.link !== null)) return { links: 0 };
+  const items = new Map<string, number>();
+  for (let page = 1; ; page += 1) {
+    const result = await inventory.listItems({ status: 'active', page });
+    for (const item of result.items) items.set(item.name, item.id);
+    if (page * result.page.size >= result.page.total) break;
+  }
+  let created = 0;
+  for (const { unit } of units) {
+    const rule = SALE_LINKS.find((entry) => entry.match(unit));
+    const itemId = rule ? items.get(rule.item) : undefined;
+    if (!rule || itemId === undefined) continue;
+    await links.setLink(unit.key, { itemId, quantity: rule.quantity(unit.label) }, author);
+    created += 1;
+  }
+  return { links: created };
+}
+
+/**
+ * Ventas ficticias de desarrollo (REQ-F-056): por negocio, dos unidades enlazadas y una sin enlace (para ver
+ * pendientes); la primera con pago mixto y la última anulada. Cada venta necesita un autor real (`actor`).
+ * Idempotente: si ya hay ventas, no hace nada. Devuelve cuántas creó.
+ */
+export async function seedSalesDev({ sales, links }: { sales: SaleRepository; links: SaleLinkRepository }, actor: SaleActor): Promise<{ sales: number }> {
+  if ((await sales.list()).page.total > 0) return { sales: 0 };
+  let created = 0;
+  let last: number | null = null;
+  for (const business of ['molotes', 'birria'] as const) {
+    const [{ units }, linkable] = await Promise.all([sales.options({ business }, actor), links.listUnits({ business })]);
+    const linked = new Set(linkable.units.filter((entry) => entry.link !== null).map((entry) => entry.unit.key));
+    const simple = units.filter((entry) => !entry.variants?.length);
+    const chosen = [...simple.filter((entry) => linked.has(entry.key)).slice(0, 2), ...simple.filter((entry) => !linked.has(entry.key)).slice(0, 1)];
+    for (const unit of chosen) {
+      const quantity = 2;
+      const total = unit.priceCents * quantity;
+      const half = Math.floor(total / 2);
+      const payments = created === 0 ? [{ method: 'efectivo', amountCents: half }, { method: 'tarjeta', amountCents: total - half }] : [{ method: 'efectivo', amountCents: total }];
+      const { sale } = await sales.create({ business, lines: [{ unitKey: unit.key, quantity }], payments, expectedTotalCents: total }, actor, {
+        requestId: `semilla-dev-venta-${String(created + 1).padStart(4, '0')}`,
+        canManage: false,
+      });
+      last = sale.id;
+      created += 1;
+    }
+  }
+  if (last !== null) await sales.cancel(last, { reason: 'Venta ficticia anulada (semilla de desarrollo).' }, actor);
+  return { sales: created };
 }

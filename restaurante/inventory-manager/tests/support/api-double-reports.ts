@@ -44,7 +44,7 @@ export const createReportDouble = (): ReportDouble => ({
     purchases: { range: RANGE, rows: [], page: PAGE },
     prices: { range: RANGE, entries: [] },
     waste: { range: RANGE, rows: [], byReason: [], byItem: [], total: { value: '0.00', noCostLines: 0 } },
-    consumption: { range: RANGE, rows: [], totals: { production: AMOUNT, waste: AMOUNT, internalUse: AMOUNT, differences: AMOUNT, total: AMOUNT } },
+    consumption: { range: RANGE, rows: [], totals: { production: AMOUNT, waste: AMOUNT, internalUse: AMOUNT, sale: AMOUNT, differences: AMOUNT, total: AMOUNT } },
     costSheets: { date: null, type: 'compuesto', entries: [], page: PAGE },
     costSheet: new Map(),
   },

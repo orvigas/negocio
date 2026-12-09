@@ -120,7 +120,7 @@ export const wasteReportResponseSchema = z.object({
 });
 export type WasteReportResponse = z.infer<typeof wasteReportResponseSchema>;
 
-/** Consumo de los insumos clave (RF-T5-6): columnas por tipo; `sale` siempre null hasta E2; las diferencias, aparte del total. */
+/** Consumo de los insumos clave (RF-T5-6): columnas por tipo (`sale`: ventas, REQ-F-056); las diferencias, aparte del total. */
 export const consumptionReportResponseSchema = z.object({
   range,
   rows: z.array(
@@ -130,11 +130,11 @@ export const consumptionReportResponseSchema = z.object({
       waste: amountSchema,
       internalUse: amountSchema,
       differences: amountSchema,
-      sale: z.null(),
+      sale: amountSchema,
       total: amountSchema,
     }),
   ),
-  totals: z.object({ production: amountSchema, waste: amountSchema, internalUse: amountSchema, differences: amountSchema, total: amountSchema }),
+  totals: z.object({ production: amountSchema, waste: amountSchema, internalUse: amountSchema, sale: amountSchema, differences: amountSchema, total: amountSchema }),
 });
 export type ConsumptionReportResponse = z.infer<typeof consumptionReportResponseSchema>;
 

@@ -261,7 +261,8 @@ async function itemWhere(client: Tx, query: ItemQuery): Promise<Prisma.Inventory
   return where;
 }
 
-function readerOn(client: Tx): InventoryStoreReader {
+/** Lecturas del inventario sobre un cliente de transacción (también las compone el store de ventas, REQ-F-056). */
+export function inventoryReaderOn(client: Tx): InventoryStoreReader {
   const getItem = async (id: number): Promise<InventoryItem | null> => {
     const row = await client.inventoryItem.findUnique({ where: { id }, include: ITEM_INCLUDE });
     return row ? toItem(row) : null;
@@ -416,9 +417,10 @@ function readerOn(client: Tx): InventoryStoreReader {
   };
 }
 
-function txOn(tx: Tx): InventoryStoreTx {
+/** Escrituras del inventario sobre una transacción (también las compone el store de ventas, REQ-F-056). */
+export function inventoryTxOn(tx: Tx): InventoryStoreTx {
   return {
-    ...readerOn(tx),
+    ...inventoryReaderOn(tx),
     ...kardexTxOn(tx),
     ...countTxOn(tx),
 
@@ -562,6 +564,30 @@ function txOn(tx: Tx): InventoryStoreTx {
 }
 
 /**
+ * Errores de dominio tal cual (los del inventario y los que diga `isDomainError`, p. ej. los de ventas);
+ * interbloqueo -> se repite la transacción entera; resto -> 503.
+ */
+export async function runInventoryOperation<T>(operation: () => Promise<T>, isDomainError: (err: unknown) => boolean = () => false): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (err) {
+      if (err instanceof InventoryError || isDomainError(err)) throw err;
+      // Espera de bloqueo agotada (el candado de recetas, retenido por otra escritura): sin reintento.
+      if (databaseErrorDetails(err).originalCode === '1205') throw new InventoryBusyError();
+      if (isTransactionConflict(err) && attempt < MAX_ATTEMPTS) {
+        await retryDelay();
+        continue;
+      }
+      throw toUnavailable(err);
+    }
+  }
+}
+
+/** Opciones de la transacción del Kardex (también la usa el store de ventas, REQ-F-056). */
+export const KARDEX_TRANSACTION = KARDEX_TX;
+
+/**
  * `writeTimeoutMs`: tiempo máximo de una transacción de `transaction` (10 s por defecto). Solo la
  * importación única de datos maestros (REQ-F-050, A5), que escribe todo en una transacción, lo sube.
  * `readTimeoutMs`: lo mismo para `read`; solo `inventory:verify` (REQ-F-051), que lee todo el Kardex en
@@ -582,28 +608,10 @@ export function createPrismaInventoryStore({
   const writeTx = { ...WRITE_TX, timeout: writeTimeoutMs };
   const readTx = { ...READ_TX, timeout: readTimeoutMs };
 
-  /** Errores de dominio tal cual; interbloqueo -> se repite la transacción entera; resto -> 503. */
-  async function run<T>(operation: () => Promise<T>): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await operation();
-      } catch (err) {
-        if (err instanceof InventoryError) throw err;
-        // Espera de bloqueo agotada (el candado de recetas, retenido por otra escritura): sin reintento.
-        if (databaseErrorDetails(err).originalCode === '1205') throw new InventoryBusyError();
-        if (isTransactionConflict(err) && attempt < MAX_ATTEMPTS) {
-          await retryDelay();
-          continue;
-        }
-        throw toUnavailable(err);
-      }
-    }
-  }
-
   return Object.freeze<InventoryStore>({
-    read: (task) => run(() => prisma.$transaction((tx) => task(readerOn(tx)), readTx)),
-    transaction: (task) => run(() => prisma.$transaction((tx) => task(txOn(tx)), writeTx)),
-    recipeTransaction: (task) => run(() => prisma.$transaction((tx) => task(txOn(tx)), RECIPE_TX)),
-    kardexTransaction: (task) => run(() => prisma.$transaction((tx) => task(txOn(tx)), KARDEX_TX)),
+    read: (task) => runInventoryOperation(() => prisma.$transaction((tx) => task(inventoryReaderOn(tx)), readTx)),
+    transaction: (task) => runInventoryOperation(() => prisma.$transaction((tx) => task(inventoryTxOn(tx)), writeTx)),
+    recipeTransaction: (task) => runInventoryOperation(() => prisma.$transaction((tx) => task(inventoryTxOn(tx)), RECIPE_TX)),
+    kardexTransaction: (task) => runInventoryOperation(() => prisma.$transaction((tx) => task(inventoryTxOn(tx)), KARDEX_TX)),
   });
 }

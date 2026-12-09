@@ -22,12 +22,14 @@ datasource db {
 }
 
 /// Rol de un usuario de /admin (D-2). `gerente` (REQ-F-049): solo el inventario; `cocina` (REQ-F-052):
-/// solo lectura sin costos y la operación de cocina del inventario. Cada valor nuevo va al final del ENUM.
+/// solo lectura sin costos y la operación de cocina del inventario; `cajero` (REQ-F-056): solo ventas.
+/// Cada valor nuevo va al final del ENUM.
 enum Role {
   admin
   editor
   gerente
   cocina
+  cajero
 }
 
 /// Negocios (mismos ids que src/config/businesses.ts).
@@ -66,6 +68,7 @@ model User {
   recipeVersions     InventoryRecipeVersion[]
   inventoryDocuments InventoryDocument[]
   inventoryMovements InventoryMovement[]
+  sales              Sale[]
 
   @@map("user")
 }
@@ -150,6 +153,8 @@ model Product {
   variants        ProductVariant[]
   chips           ProductChip[]
   changes         ProductChange[]
+  saleLines       SaleLine[]
+  saleLinks       SaleLink[]
 
   @@unique([business, slug])
   @@index([business, category, deleted, position])
@@ -467,6 +472,7 @@ model InventoryItem {
   movements      InventoryMovement[]
   productions    InventoryProduction[]
   countLines     InventoryCountLine[]
+  saleLinks      SaleLink[]
 
   @@index([active, type])
   @@index([categoryId, active])
@@ -680,6 +686,8 @@ model InventoryDocument {
   movements          InventoryMovement[]
   production         InventoryProduction?
   count              InventoryCount?
+  sale               Sale?                @relation("saleDocument")
+  cancelledSale      Sale?                @relation("saleCancelDocument")
 
   @@index([type, id])
   @@index([supplierId, id])
@@ -803,4 +811,156 @@ model InventoryCountLine {
   @@id([countId, itemId])
   @@index([itemId])
   @@map("inventory_count_line")
+}
+
+// --- Ventas (REQ-F-056, E2 T1) --------------------------------------------------------------------
+// Venta, líneas y pagos son solo altas; la anulación solo escribe el estado y las columnas `cancel_*` de
+// `sale` (RF-8). Importes en centavos (INT), cantidades DECIMAL(13,3) y costos DECIMAL(19,4) (RN-8).
+// Estado, forma de pago y motivo de «Sin descuento» son VARCHAR con la lista cerrada en core/sales.
+
+/// Venta registrada en caja (RF-2). Un negocio por venta (DA-1).
+model Sale {
+  id               Int                @id @default(autoincrement())
+  /// Folio global, creciente y sin huecos (DT-1): lo asigna `sale_folio`.
+  folio            Int                @unique
+  business         Business
+  /// vigente | anulada
+  status           String             @db.VarChar(16)
+  /// Instante de la venta: el de registro o el declarado en una captura diferida (DA-6).
+  soldAt           DateTime           @map("sold_at")
+  recordedAt       DateTime           @map("recorded_at")
+  /// Fecha del negocio de `sold_at` en BUSINESS_TIMEZONE (RN-7).
+  businessDate     DateTime           @map("business_date") @db.Date
+  totalCents       Int                @map("total_cents")
+  /// Costo de lo vendido (suma de las líneas, DT-5).
+  costTotal        Decimal            @map("cost_total") @db.Decimal(19, 4)
+  costIncomplete   Boolean            @default(false) @map("cost_incomplete")
+  /// Alguna línea quedó «Sin descuento» (RF-5).
+  noDiscount       Boolean            @default(false) @map("no_discount")
+  /// Nota obligatoria de la captura diferida (DA-6); null si se registró con la hora actual.
+  lateNote         String?            @map("late_note") @db.VarChar(400)
+  /// Documento `venta` del Kardex; null si ninguna línea descontó nada (DT-4).
+  documentId       Int?               @unique @map("document_id")
+  /// `<actorId>:venta:<requestId>` (DT-3).
+  idempotencyKey   String             @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash      String             @map("request_hash") @db.Char(64)
+  actorId          Int                @map("actor_id")
+  actorName        String             @map("actor_name") @db.VarChar(60)
+  cancelledAt      DateTime?          @map("cancelled_at")
+  cancelReason     String?            @map("cancel_reason") @db.VarChar(400)
+  cancelledById    Int?               @map("cancelled_by_id")
+  cancelledByName  String?            @map("cancelled_by_name") @db.VarChar(60)
+  /// Reversión del documento al anular (RF-8).
+  cancelDocumentId Int?               @unique @map("cancel_document_id")
+  document         InventoryDocument? @relation("saleDocument", fields: [documentId], references: [id], onDelete: Restrict)
+  cancelDocument   InventoryDocument? @relation("saleCancelDocument", fields: [cancelDocumentId], references: [id], onDelete: Restrict)
+  actor            User               @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  lines            SaleLine[]
+  payments         SalePayment[]
+
+  @@index([businessDate, id])
+  @@index([business, businessDate])
+  @@index([actorId, id])
+  @@map("sale")
+}
+
+/// Línea de una venta (RF-2): instantánea del producto y del precio (RN-1) y lo que descontó (RF-4).
+model SaleLine {
+  id               Int      @id @default(autoincrement())
+  saleId           Int      @map("sale_id")
+  /// 1..30 dentro de la venta.
+  line             Int
+  productId        Int      @map("product_id")
+  /// Clave de la unidad de venta (DT-8).
+  unitKey          String   @map("unit_key") @db.VarChar(64)
+  productName      String   @map("product_name") @db.VarChar(80)
+  /// «Pieza», «Orden de 3» o la etiqueta de la variante; null en una unidad simple.
+  unitLabel        String?  @map("unit_label") @db.VarChar(48)
+  unitPriceCents   Int      @map("unit_price_cents")
+  quantity         Int
+  amountCents      Int      @map("amount_cents")
+  /// Enlace aplicado (RN-6: se conserva aunque el enlace cambie después).
+  itemId           Int?     @map("item_id")
+  linkQuantity     Decimal? @map("link_quantity") @db.Decimal(13, 3)
+  /// Variante del artículo elegida al vender (DA-3).
+  variantItemId    Int?     @map("variant_item_id")
+  /// Versión de la receta usada (Compuesto).
+  recipeVersionId  Int?     @map("recipe_version_id")
+  /// Costo de lo vendido de la línea; null si no descontó nada.
+  costValue        Decimal? @map("cost_value") @db.Decimal(19, 4)
+  costIncomplete   Boolean  @default(false) @map("cost_incomplete")
+  /// sin_enlace | sin_receta | articulo_inactivo; null si descontó.
+  noDiscountReason String?  @map("no_discount_reason") @db.VarChar(24)
+  sale             Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  product          Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([saleId, line])
+  @@index([productId])
+  @@index([noDiscountReason, saleId])
+  @@map("sale_line")
+}
+
+/// Pago neto de una venta (RF-3, P-5): solo lo cobrado por forma de pago.
+model SalePayment {
+  saleId      Int    @map("sale_id")
+  position    Int
+  /// efectivo | tarjeta | transferencia
+  method      String @db.VarChar(16)
+  amountCents Int    @map("amount_cents")
+  sale        Sale   @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  @@id([saleId, position])
+  @@map("sale_payment")
+}
+
+/// Enlace vigente de una unidad de venta con su artículo (RF-1). Uno por unidad.
+model SaleLink {
+  unitKey       String        @id @map("unit_key") @db.VarChar(64)
+  business      Business
+  productId     Int           @map("product_id")
+  itemId        Int           @map("item_id")
+  /// Cantidad por unidad vendida, en la unidad base del artículo (o de la variante elegida).
+  quantity      Decimal       @db.Decimal(13, 3)
+  version       Int           @default(1)
+  updatedAt     DateTime      @map("updated_at")
+  updatedById   Int?          @map("updated_by_id")
+  updatedByName String        @map("updated_by_name") @db.VarChar(60)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  item          InventoryItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+
+  @@index([business])
+  @@index([itemId])
+  @@map("sale_link")
+}
+
+/// Historial de los enlaces (RF-1, CA-5): quién, cuándo, el valor anterior y el nuevo. Solo altas.
+model SaleLinkChange {
+  id             Int      @id @default(autoincrement())
+  unitKey        String   @map("unit_key") @db.VarChar(64)
+  business       Business
+  productId      Int      @map("product_id")
+  /// Nombre visible de la unidad en ese momento.
+  unitLabel      String   @map("unit_label") @db.VarChar(130)
+  /// crear | cambiar | quitar
+  action         String   @db.VarChar(16)
+  itemIdBefore   Int?     @map("item_id_before")
+  itemNameBefore String?  @map("item_name_before") @db.VarChar(80)
+  quantityBefore Decimal? @map("quantity_before") @db.Decimal(13, 3)
+  itemIdAfter    Int?     @map("item_id_after")
+  itemNameAfter  String?  @map("item_name_after") @db.VarChar(80)
+  quantityAfter  Decimal? @map("quantity_after") @db.Decimal(13, 3)
+  at             DateTime
+  actorId        Int?     @map("actor_id")
+  actorName      String   @map("actor_name") @db.VarChar(60)
+
+  @@index([unitKey, id])
+  @@map("sale_link_change")
+}
+
+/// Contador del folio (DT-1): una sola fila (`id` = 1), bloqueada al final de la transacción de la venta.
+model SaleFolio {
+  id   Int @id @db.TinyInt
+  last Int @default(0)
+
+  @@map("sale_folio")
 }

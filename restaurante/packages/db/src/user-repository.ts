@@ -48,7 +48,7 @@ type UserRow = Prisma.UserGetPayload<{ include: typeof USER_INCLUDE }>;
 type Tx = Prisma.TransactionClient;
 
 function toRecord(row: UserRow): UserRecord {
-  // La columna `role` es un enum de Prisma ('admin' | 'editor' | 'gerente' | 'cocina'); se comprueba por si se editó a mano.
+  // La columna `role` es un enum de Prisma ('admin' | 'editor' | 'gerente' | 'cocina' | 'cajero'); se comprueba por si se editó a mano.
   if (!isRole(row.role)) throw new Error('Rol desconocido en la base de datos');
   const assigned = new Set(row.businesses.map((entry) => entry.business));
   return {

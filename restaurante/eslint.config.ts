@@ -207,6 +207,14 @@ const KARDEX_IMMUTABLE = [
     selector: String.raw`MemberExpression[object.property.name='inventoryStock'][property.name=/^(delete|deleteMany)$/]`,
     message: 'La existencia de un artículo no se borra (REQ-F-051, DT-T3-2): es la proyección del Kardex.',
   },
+  {
+    selector: String.raw`MemberExpression[object.property.name=/^sale(Line|Payment|LinkChange)$/][property.name=/^(update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/]`,
+    message: 'Líneas, pagos e historial de enlaces de las ventas son solo altas (REQ-F-056, RF-8): una venta errónea se anula.',
+  },
+  {
+    selector: String.raw`MemberExpression[object.property.name='sale'][property.name=/^(upsert|delete|deleteMany)$/]`,
+    message: 'Una venta no se borra (REQ-F-056, RF-8): se anula y conserva su folio y su detalle.',
+  },
 ];
 
 export default defineConfig([

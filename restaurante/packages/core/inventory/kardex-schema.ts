@@ -7,7 +7,7 @@ import type { InventoryItem } from './item-schema.ts';
  * versión posterior) se muestra como «tipo no reconocido» sin romper la lectura.
  */
 
-/** Todos los tipos de movimiento y de documento. Los de E2 (`venta` y `devolucion_venta`) están reservados: nadie los escribe aún. */
+/** Todos los tipos de movimiento y de documento. `venta` lo escribe el registro de ventas (REQ-F-056); `devolucion_venta` sigue reservado. */
 export const MOVEMENT_TYPES = Object.freeze([
   'saldo_inicial',
   'compra',
@@ -30,8 +30,11 @@ export type T3DocumentType = (typeof T3_DOCUMENT_TYPES)[number];
 /** Tipos que se escriben en T4 (REQ-F-052): lote de producción, merma y consumo interno. */
 export const T4_DOCUMENT_TYPES = Object.freeze(['produccion', 'merma', 'consumo_interno'] as const satisfies readonly MovementType[]);
 export type T4DocumentType = (typeof T4_DOCUMENT_TYPES)[number];
-/** El documento Conteo (REQ-F-052, RF-T4-4) lo genera el sistema al aplicar un conteo físico; no lo ve Cocina. */
-export type WrittenDocumentType = T3DocumentType | T4DocumentType | 'conteo';
+/**
+ * El documento Conteo (REQ-F-052, RF-T4-4) lo genera el sistema al aplicar un conteo físico; no lo ve Cocina.
+ * El documento Venta (REQ-F-056, RF-4) lo genera el registro de una venta; solo se revierte anulándola (RF-8).
+ */
+export type WrittenDocumentType = T3DocumentType | T4DocumentType | 'conteo' | 'venta';
 
 /**
  * Documentos que ve Cocina (REQ-F-052, DT-T4-2): los de T4 de todos los usuarios y las reversiones de esos

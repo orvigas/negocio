@@ -60,8 +60,8 @@ const id = z.number().int().positive();
 export const loginRequestSchema = z.object({ username: z.string().max(200), password: z.string().max(1024) });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
-/** Roles (copia de `ROLES` de core; una prueba de `api/` comprueba que coinciden). `gerente`: REQ-F-049; `cocina`: REQ-F-052. */
-export const USER_ROLES = Object.freeze(['admin', 'editor', 'gerente', 'cocina'] as const);
+/** Roles (copia de `ROLES` de core; una prueba de `api/` comprueba que coinciden). `gerente`: REQ-F-049; `cocina`: REQ-F-052; `cajero`: REQ-F-056. */
+export const USER_ROLES = Object.freeze(['admin', 'editor', 'gerente', 'cocina', 'cajero'] as const);
 export type UserRole = (typeof USER_ROLES)[number];
 /** Roles que usan el inventario (REQ-F-049, PV-1; REQ-F-052, cocina): solo para la interfaz; la autoridad es la API. */
 export const INVENTORY_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cocina']);

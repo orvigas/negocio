@@ -18,6 +18,7 @@ export * from './kardex-schema.ts';
 export * from './kardex-verify.ts';
 export * from './master-import.ts';
 export * from './memory-inventory-store.ts';
+export * from './outflow-plan.ts';
 export * from './production.ts';
 export * from './recipe-cost.ts';
 export * from './recipe-graph.ts';

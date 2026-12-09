@@ -333,6 +333,14 @@ export class CountNotReversibleError extends InventoryError {
   }
 }
 
+/** REQ-F-056 (RF-8): un documento `venta` solo se revierte anulando su venta, nunca desde el Kardex. */
+export class SaleDocumentNotReversibleError extends InventoryError {
+  constructor() {
+    super('Este documento es de una venta: anula la venta desde Ventas para devolver su inventario.');
+    this.name = 'SaleDocumentNotReversibleError';
+  }
+}
+
 /** REQ-F-052 (RN-T4-1 y CA-3): el Intermedio no tiene receta vigente; no se puede registrar un lote. */
 export class NoActiveRecipeError extends InventoryError {
   constructor() {

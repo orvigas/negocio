@@ -19,7 +19,7 @@ export const userEditPath = (id: number): string => `${userPath(id)}/editar`;
 export const userPasswordPath = (id: number): string => `${userPath(id)}/contrasena`;
 export const userStatusPath = (id: number, active: boolean): string => `${userPath(id)}/${active ? 'desactivar' : 'reactivar'}`;
 
-export const ROLE_LABELS: Readonly<Record<AdminUser['role'], string>> = Object.freeze({ admin: 'Administrador', editor: 'Editor', gerente: 'Gerente', cocina: 'Cocina/Producción' });
+export const ROLE_LABELS: Readonly<Record<AdminUser['role'], string>> = Object.freeze({ admin: 'Administrador', editor: 'Editor', gerente: 'Gerente', cocina: 'Cocina/Producción', cajero: 'Cajero' });
 const BUSINESS_LABELS: Readonly<Record<PublicBusinessId, string>> = Object.freeze({ molotes: 'Molotes', birria: 'Birria El Muñeco' });
 const BUSINESS_ORDER: readonly PublicBusinessId[] = ['molotes', 'birria'];
 
@@ -49,7 +49,7 @@ export function readUserForm(fields: Map<string, string>): UserFormValues {
 export const userFormValues = (user: ManagedUser): UserFormValues => ({ username: user.username, displayName: user.displayName, role: user.role, businesses: [...user.businesses] });
 
 const businessesText = (role: string, businesses: readonly PublicBusinessId[]): string =>
-  role === 'admin' ? 'Todos' : role === 'gerente' || role === 'cocina' ? 'No aplica' : businesses.length > 0 ? businesses.map((business) => BUSINESS_LABELS[business]).join(', ') : 'Ninguno';
+  role === 'admin' ? 'Todos' : role === 'gerente' || role === 'cocina' || role === 'cajero' ? 'No aplica' : businesses.length > 0 ? businesses.map((business) => BUSINESS_LABELS[business]).join(', ') : 'Ninguno';
 
 const FIELD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   username: 'Usuario de acceso',

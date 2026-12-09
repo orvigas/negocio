@@ -300,7 +300,7 @@ describe('mermas (REQ-F-053, RF-T5-5)', () => {
 });
 
 describe('consumo de insumos clave (REQ-F-053, RF-T5-6)', () => {
-  it('CA-8 y CA-13: cada tipo en su columna, total = producción + merma + consumo interno; sin devoluciones ni venta; solo insumos clave; cuadra con los movimientos', async () => {
+  it('CA-8 y CA-13: cada tipo en su columna, total = producción + merma + consumo interno (+ venta); sin devoluciones; solo insumos clave; cuadra con los movimientos', async () => {
     const { at, store, inventory, kardex, reports, abarrotes, masa, purchase } = await setup();
     const now = () => local('2026-11-10', '12:00');
     const recipes = createRecipeRepository({ store, now });
@@ -335,11 +335,11 @@ describe('consumo de insumos clave (REQ-F-053, RF-T5-6)', () => {
     const november = { from: '2026-11-01', to: '2026-11-30' };
     const view = (amount: { quantity: bigint; value: bigint }) => [q3(amount.quantity), m2(amount.value)];
     const rowsOf = (report: Awaited<ReturnType<typeof reports.consumption>>) =>
-      report.rows.map((row) => [row.item.name, view(row.production), view(row.waste), view(row.internalUse), view(row.differences), row.sale, view(row.total), row.nonInventoriable]);
+      report.rows.map((row) => [row.item.name, view(row.production), view(row.waste), view(row.internalUse), view(row.differences), view(row.sale), view(row.total), row.nonInventoriable]);
     const expectedNovember = [
-      ['Gas', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], null, ['0.000', '0.00'], true],
-      ['Salsa', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], null, ['0.000', '0.00'], false],
-      ['Tomate', ['3.000', '60.00'], ['1.000', '20.00'], ['0.500', '10.00'], ['-0.500', '-10.00'], null, ['4.500', '90.00'], false],
+      ['Gas', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], true],
+      ['Salsa', ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], ['0.000', '0.00'], false],
+      ['Tomate', ['3.000', '60.00'], ['1.000', '20.00'], ['0.500', '10.00'], ['-0.500', '-10.00'], ['0.000', '0.00'], ['4.500', '90.00'], false],
     ];
     const report = await reports.consumption(november);
     expect(rowsOf(report)).toEqual(expectedNovember);

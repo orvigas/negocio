@@ -112,7 +112,8 @@ async function writeChildren(tx: Tx, productId: number, product: NewProduct): Pr
   }
 }
 
-async function listBusiness(client: Tx | Database, business: BusinessId): Promise<Product[]> {
+/** Productos del negocio, eliminados incluidos (también los lee el store de ventas, REQ-F-056). */
+export async function listBusiness(client: Tx | Database, business: BusinessId): Promise<Product[]> {
   const rows = await client.product.findMany({ where: { business }, include: PRODUCT_INCLUDE, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
   return rows.map(toProduct);
 }

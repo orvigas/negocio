@@ -21,6 +21,7 @@ import {
   NoActiveRecipeError,
   RecipeVersionChangedError,
   ReversalNotReversibleError,
+  SaleDocumentNotReversibleError,
   type FieldErrors,
 } from './errors.ts';
 import { normalizeAuthor, type InventoryAuthor } from './inventory-repository.ts';
@@ -49,6 +50,7 @@ import {
   type StockRow,
   type WrittenDocumentType,
 } from './kardex-schema.ts';
+import type { PlannedOutflow } from './outflow-plan.ts';
 import { planProduction, productionItemProblem, type ProductionPlan } from './production.ts';
 import type { RecipeVersion } from './recipe-schema.ts';
 import { compareReorder, reorderDeficit, reorderStatus, type ReorderStatus } from './reorder.ts';
@@ -529,6 +531,114 @@ function reversalLines(movements: readonly KardexMovement[]): PlannedLine[] {
     sourceMovementId: movement.id,
     cost: () => ({ unitCost: movement.unitCost, lineTotal: movement.lineTotal }),
   }));
+}
+
+// --- Documentos de una venta (REQ-F-056) --------------------------------------------------------------
+
+/** Documento `venta` (REQ-F-056, RF-4): las salidas ya calculadas por receta y valoradas con las existencias bloqueadas. */
+export interface SaleDocumentInput {
+  /** Fecha del negocio de la venta (`AAAA-MM-DD`). */
+  occurredOn: string;
+  /** `V-<folio>`. */
+  reference: string;
+  note: string | null;
+  /** Solo las salidas inventariables, una por artículo (DT-5). */
+  outflows: readonly PlannedOutflow[];
+  costIncomplete: boolean;
+  idempotencyKey: string;
+  requestHash: string;
+  author: KardexAuthor;
+  at: Date;
+}
+
+/**
+ * Escribe el documento `venta` dentro de una transacción del Kardex ya abierta por el registro de ventas, con
+ * las existencias de sus artículos ya bloqueadas (DT-13). Misma aritmética que el resto del Kardex (`compute`):
+ * cada salida al CPP del momento y sin cambiarlo. Una clave repetida la rechaza el store (IdempotencyRaceError).
+ */
+export async function writeSaleDocumentIn(tx: InventoryStoreTx, input: SaleDocumentInput): Promise<KardexDocument> {
+  const itemIds = input.outflows.map((outflow) => outflow.itemId);
+  const stocks = await tx.stockRows(itemIds);
+  const lines = input.outflows.map((outflow, index): PlannedLine => ({
+    index,
+    itemId: outflow.itemId,
+    enteredQuantity: outflow.quantity,
+    enteredUnit: outflow.baseUnit ?? '',
+    quantity: -outflow.quantity,
+    sourceMovementId: null,
+    cost: () => ({ unitCost: outflow.unitCost, lineTotal: outflow.value }),
+  }));
+  const result = compute('venta', lines, stocks, input.author, input.at);
+  const document = await tx.insertDocument(
+    {
+      type: 'venta',
+      occurredOn: input.occurredOn,
+      recordedAt: input.at,
+      supplierId: null,
+      reference: input.reference,
+      costBasis: null,
+      reason: null,
+      note: input.note,
+      totalCost: result.total,
+      reversesDocumentId: null,
+      sourceDocumentId: null,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: input.requestHash,
+      actorId: input.author.id,
+      actorName: input.author.name,
+      costIncomplete: input.costIncomplete,
+      production: null,
+    },
+    result.movements,
+  );
+  const changed = new Set(result.movements.map((movement) => movement.itemId));
+  await tx.saveStock([...result.stocks.values()].filter((row) => changed.has(row.itemId)));
+  return document;
+}
+
+/**
+ * Reversión del documento `venta` al anular su venta (REQ-F-056, RF-8 y RN-9), dentro de la transacción de la
+ * anulación: el mismo cálculo que la reversión del Kardex (cada movimiento a su costo, RN-T3-6). Bloquea el
+ * documento y después sus existencias (DT-13).
+ */
+export async function reverseSaleDocumentIn(
+  tx: InventoryStoreTx,
+  input: { documentId: number; reason: string; occurredOn: string; author: KardexAuthor; at: Date },
+): Promise<KardexDocument> {
+  if (!(await tx.lockDocument(input.documentId))) throw new DocumentNotFoundError();
+  const movements = await tx.documentMovements(input.documentId);
+  const itemIds = [...new Set(movements.map((movement) => movement.itemId))];
+  await tx.lockStock(itemIds);
+  const original = await tx.documentById(input.documentId);
+  if (!original || original.type !== 'venta') throw new DocumentNotFoundError();
+  if (original.reversedById !== null) throw new AlreadyReversedError(original.reversedById);
+  const stocks = await tx.stockRows(itemIds);
+  const result = compute('reversion', reversalLines(movements), stocks, input.author, input.at);
+  const document = await tx.insertDocument(
+    {
+      type: 'reversion',
+      occurredOn: input.occurredOn,
+      recordedAt: input.at,
+      supplierId: null,
+      reference: original.reference,
+      costBasis: null,
+      reason: null,
+      note: input.reason,
+      totalCost: result.total,
+      reversesDocumentId: input.documentId,
+      sourceDocumentId: null,
+      idempotencyKey: null,
+      requestHash: null,
+      actorId: input.author.id,
+      actorName: input.author.name,
+      costIncomplete: false,
+      production: null,
+    },
+    result.movements,
+  );
+  const changed = new Set(result.movements.map((movement) => movement.itemId));
+  await tx.saveStock([...result.stocks.values()].filter((row) => changed.has(row.itemId)));
+  return document;
 }
 
 /** Lo que queda por devolver de cada línea de una compra: comprado − devuelto en devoluciones no revertidas. */
@@ -1101,6 +1211,8 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
           if (!original) throw new DocumentNotFoundError();
           if (original.type === 'reversion') throw new ReversalNotReversibleError();
           if (original.type === 'conteo') throw new CountNotReversibleError();
+          // REQ-F-056 (RF-8, DT-15): el inventario de una venta solo se devuelve anulando la venta.
+          if (original.type === 'venta') throw new SaleDocumentNotReversibleError();
           if (original.reversedById !== null) throw new AlreadyReversedError(original.reversedById);
           const movements = await tx.documentMovements(id);
           if (original.type === 'compra') {
@@ -1225,6 +1337,7 @@ export function createKardexRepository({ store, timeZone, now = () => new Date()
         if (!original) throw new DocumentNotFoundError();
         if (original.type === 'reversion') throw new ReversalNotReversibleError();
         if (original.type === 'conteo') throw new CountNotReversibleError();
+        if (original.type === 'venta') throw new SaleDocumentNotReversibleError();
         if (original.reversedById !== null) throw new AlreadyReversedError(original.reversedById);
         const movements = await reader.documentMovements(id);
         if (original.type === 'compra') {

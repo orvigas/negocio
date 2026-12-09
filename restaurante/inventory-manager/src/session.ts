@@ -57,6 +57,8 @@ const RETURN_PATTERNS: readonly RegExp[] = [
   // segmentos de minúsculas, dígitos y guiones (sin «//» ni otro origen) y caracteres de una query
   // codificada: sin redirección abierta.
   /^\/inventario(?:\/[a-z0-9-]+)*(?:\?[A-Za-z0-9._~*%&=+,-]*)?$/,
+  // Ventas (REQ-F-056, DEF-004): cualquier pantalla de /ventas con su query, con las mismas garantías.
+  /^\/ventas(?:\/[a-z0-9-]+)*(?:\?[A-Za-z0-9._~*%&=+,-]*)?$/,
 ];
 
 /**

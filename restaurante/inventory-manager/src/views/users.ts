@@ -163,7 +163,7 @@ export function createUserViews({ render, join, attrs, page, notice, displayDate
   function dataSection(values: UserFormValues, errors: Record<string, string>): SafeHtml {
     const role = describe(
       'role',
-      'El administrador tiene todos los negocios y gestiona los usuarios. El gerente gestiona el inventario; no accede a productos, página, usuarios, bot ni cotizador. Cocina/Producción consulta existencias, recetas y lo que hay que reponer, sin costos; no tiene negocios.',
+      'El administrador tiene todos los negocios y gestiona los usuarios. El gerente gestiona el inventario; no accede a productos, página, usuarios, bot ni cotizador. Cocina/Producción consulta existencias, recetas y lo que hay que reponer, sin costos; no tiene negocios. El cajero registra y consulta las ventas del día, sin costos; no tiene negocios ni inventario.',
       errors.role,
     );
     const roleSelect = render('partials/field-select', {
@@ -173,7 +173,7 @@ export function createUserViews({ render, join, attrs, page, notice, displayDate
       span: '',
       attrs: attrs(role.aria),
       options: join(
-        (['editor', 'gerente', 'cocina', 'admin'] as const).map((value) =>
+        (['editor', 'gerente', 'cocina', 'cajero', 'admin'] as const).map((value) =>
           render('partials/option', { value, label: ROLE_LABELS[value], selected: values.role === value ? render('partials/selected') : join([]) }),
         ),
       ),

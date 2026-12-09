@@ -13,11 +13,12 @@ import type { InventorySupplierRoutes } from './inventory-supplier-routes.ts';
 import type { PageRoutes } from './page-routes.ts';
 import type { ProductRoutes } from './product-routes.ts';
 import type { QuoteRoutes } from './quote-routes.ts';
+import type { SalesRoutes } from './sales-routes.ts';
 import type { SessionRoutes } from './session-routes.ts';
 import type { UserRoutes } from './user-routes.ts';
 
 /**
- * Rutas de `/api/v1/admin` (REQ-F-039; usuarios y cuenta propia, REQ-F-040; control del bot, REQ-F-043; datos de página, REQ-F-044; cotizador, REQ-F-046; inventario, REQ-F-049; recetas, REQ-F-050). Una ruta conocida con otro método responde 405 con `Allow`
+ * Rutas de `/api/v1/admin` (REQ-F-039; usuarios y cuenta propia, REQ-F-040; control del bot, REQ-F-043; datos de página, REQ-F-044; cotizador, REQ-F-046; inventario, REQ-F-049; recetas, REQ-F-050; ventas, REQ-F-056). Una ruta conocida con otro método responde 405 con `Allow`
  * (`allowedMethods`; el cuerpo lo pone el manejador central); una ruta desconocida, 404.
  */
 export function createAdminRouter({
@@ -34,6 +35,7 @@ export function createAdminRouter({
   kardex,
   counts,
   reports,
+  sales,
 }: {
   session: SessionRoutes;
   products: ProductRoutes;
@@ -48,6 +50,7 @@ export function createAdminRouter({
   kardex: InventoryKardexRoutes;
   counts: InventoryCountRoutes;
   reports: InventoryReportRoutes;
+  sales: SalesRoutes;
 }): Router {
   const router = new Router({ prefix: ADMIN_API_PREFIX });
 
@@ -138,6 +141,20 @@ export function createAdminRouter({
   router.put('/inventario/categorias/:id', inventory.renameCategory);
   router.post('/inventario/categorias/:id/desactivar', inventory.deactivateCategory);
   router.post('/inventario/categorias/:id/reactivar', inventory.reactivateCategory);
+
+  // REQ-F-056: ventas (Administrador y Gerente; el Cajero vende y consulta el día). Rutas fijas antes de /:id.
+  router.get('/ventas', sales.list);
+  router.post('/ventas', sales.create);
+  router.get('/ventas/opciones', sales.options);
+  router.post('/ventas/vista-previa', sales.preview);
+  router.get('/ventas/pendientes', sales.pending);
+  router.get('/ventas/enlaces', sales.links);
+  router.get('/ventas/enlaces/articulos', sales.linkItems);
+  router.put('/ventas/enlaces/:clave', sales.setLink);
+  router.delete('/ventas/enlaces/:clave', sales.removeLink);
+  router.get('/ventas/enlaces/:clave/historial', sales.linkHistory);
+  router.get('/ventas/:id', sales.get);
+  router.post('/ventas/:id/anulacion', sales.cancel);
 
   router.get('/:business/cotizador', quotes.defaults);
   router.post('/:business/cotizador/calculos', quotes.calculate);

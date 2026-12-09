@@ -43,7 +43,7 @@ async function createItem(browser: Browser, changes: Record<string, string>, pat
 describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
   it('el editor no ve "Inventario" y recibe 403 en las pantallas y acciones, sin pedir nada del inventario a la API', async () => {
     const { h, browser } = await as(ELI);
-    expect(navLabels(await (await browser.get('/molotes/productos')).text())).not.toContain('Inventario');
+    expect(navLabels(await (await browser.get('/molotes/productos')).text())).toEqual(['Molotes']);
     const csrf = formFields(await (await browser.get('/cuenta')).text(), '#user-form')._csrf ?? '';
     for (const path of ['/inventario/articulos', '/inventario/articulos/nuevo', '/inventario/articulos/1', '/inventario/articulos/1/editar', '/inventario/categorias']) {
       const res = await browser.get(path);
@@ -64,13 +64,13 @@ describe('acceso por rol (RF-9, CA-10 y CA-11)', () => {
     expect(inventoryRequests(h)).toEqual([]);
   });
 
-  it('el gerente entra al inventario desde el inicio, solo ve "Inventario" y recibe 403 en usuarios, bot, cotizador, productos y página', async () => {
+  it('el gerente entra al inventario desde el inicio, solo ve "Inventario" y "Ventas" (REQ-F-056) y recibe 403 en usuarios, bot, cotizador, productos y página', async () => {
     const { browser } = await as(GEMA);
     const home = await browser.get('/');
     expect(home.status).toBe(303);
     expect(home.headers.get('location')).toBe('/inventario/articulos');
     const list = await (await browser.get('/inventario/articulos')).text();
-    expect(navLabels(list)).toEqual(['Inventario']);
+    expect(navLabels(list)).toEqual(['Inventario', 'Ventas']);
     expect(dom(list).querySelector('.admin-header__nav a[aria-current="page"]')?.textContent).toBe('Inventario');
     expect([...dom(list).querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Artículos', 'Categorías', 'Recetas', 'Existencias', 'Por reordenar', 'Documentos', 'Conteos', 'Proveedores', 'Reportes']);
     for (const path of ['/usuarios', '/bot', '/birria/cotizador', '/molotes/productos', '/birria/pagina']) expect((await browser.get(path)).status, path).toBe(403);

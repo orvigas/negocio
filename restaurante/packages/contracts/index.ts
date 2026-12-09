@@ -16,3 +16,4 @@ export * from './product-form.ts';
 export * from './products.ts';
 export * from './public-client.ts';
 export * from './quote.ts';
+export * from './sales.ts';

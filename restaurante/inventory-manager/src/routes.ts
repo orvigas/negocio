@@ -12,6 +12,7 @@ import type { RecipeController } from './controllers/inventory-recipes.ts';
 import type { InventoryController } from './controllers/inventory.ts';
 import type { PageController } from './controllers/page.ts';
 import type { QuoteController } from './controllers/quote.ts';
+import type { SalesController } from './controllers/sales.ts';
 import type { UsersController } from './controllers/users.ts';
 
 /**
@@ -87,6 +88,7 @@ export function createRouter({
   production,
   counts,
   reports,
+  sales,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -101,6 +103,7 @@ export function createRouter({
   production: ProductionController;
   counts: CountController;
   reports: ReportController;
+  sales: SalesController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -170,6 +173,17 @@ export function createRouter({
   router.get('/inventario/conteos/:id/cancelar', counts.cancelForm);
   router.post('/inventario/conteos/:id/cancelar', counts.cancel);
   // REQ-F-053: reportes del inventario (solo lectura; administradores y gerentes).
+  // REQ-F-056 (PR 2): gestión de ventas; las rutas fijas antes que /ventas/:id.
+  router.get('/ventas', sales.list);
+  router.get('/ventas/pendientes', sales.pending);
+  router.get('/ventas/enlaces', sales.links);
+  router.get('/ventas/enlaces/editar', sales.linkPage);
+  router.post('/ventas/enlaces/editar', sales.saveLink);
+  router.post('/ventas/enlaces/quitar', sales.removeLink);
+  router.get('/ventas/enlaces/historial', sales.linkHistory);
+  router.get('/ventas/:id', sales.detail);
+  router.get('/ventas/:id/anular', sales.cancelPage);
+  router.post('/ventas/:id/anular', sales.cancel);
   router.get('/inventario/reportes', reports.index);
   router.get('/inventario/reportes/kardex', reports.kardex);
   router.get('/inventario/reportes/valorizacion', reports.valuation);

@@ -20,6 +20,7 @@ import type { InventoryConfig } from '../config.ts';
 import { clearSessionId, readSessionId, sanitizeNext, writeSessionId } from '../session.ts';
 import { SMALL_BODY_LIMIT, createControllerKit, type Ctx, type Session } from './common.ts';
 import { BUSINESS_NAMES, NEW_TITLES, displayDate, inventoryHome, productPath, productsPath, type PageContext, type Views } from '../views/index.ts';
+import { SALES_PATH } from '../views/sales.ts';
 
 /**
  * Pantallas del admin nuevo (REQ-F-039, RF-1 a RF-11). El navegador solo habla con este servidor;
@@ -215,6 +216,8 @@ export function createAdminController({
     async home(ctx) {
       const auth = await session(ctx, '/');
       if (!auth) return;
+      // REQ-F-056: el Cajero no tiene negocios ni inventario; su inicio son las ventas.
+      if (auth.user.role === 'cajero') return seeOther(ctx, SALES_PATH);
       const [only] = auth.user.businesses;
       if (auth.user.businesses.length === 1 && only) return seeOther(ctx, productsPath(only));
       // REQ-F-049: el gerente no tiene negocios; su inicio es el inventario (no "Elige un negocio" vacío).

@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED (PR 2, 2026-12-10). Todos los criterios del PR 2 están en PASS, con evidencia de las rondas 1 y 2. DEF-005 está corregido y no hay defectos abiertos. La regresión completa está en verde. La revisión visual en el navegador (desbordamiento a 360, 768 y 1440 px, teclado y foco, y contraste) queda como revisión manual del usuario antes del merge. Decisión del usuario: «Revisión manual mía (Recomendado)». La lista de qué mirar está en «QA Report — PR 2» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
+QA_APPROVED (PR 2, 2026-12-10). Pull Request del PR 2: https://github.com/orvigas/negocio/pull/230 (commit `2264ee1`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. No trae migración nueva ni activa la obligación de caja abierta (PR 3). Todos los criterios del PR 2 están en PASS, con evidencia de las rondas 1 y 2. DEF-005 está corregido y no hay defectos abiertos. La regresión completa está en verde. La revisión visual en el navegador (desbordamiento a 360, 768 y 1440 px, teclado y foco, y contraste) queda como revisión manual del usuario antes del merge. Decisión del usuario: «Revisión manual mía (Recomendado)». La lista de qué mirar está en «QA Report — PR 2» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
 
 Anterior: NEEDS_USER_DECISION (QA del PR 2, ronda 2, 2026-12-10). Se revalidó el delta: DEF-005 está corregido (axe, 0 violaciones), MU-6 y MU-8 mueren, y la regresión completa está en verde. Los criterios de aceptación siguen en PASS y no hay defectos abiertos. La validación visual en Chrome sigue bloqueada: `tabs_context_mcp` sigue viendo dos navegadores conectados («Browser 1» y «Browser 2»). Ver «QA Report — PR 2» → «Ronda 2». Correcciones aprobadas por el usuario: «Aprobar y volver a QA (Recomendado)».
 
@@ -2008,6 +2008,10 @@ Remanentes, comprobados de nuevo al cerrar:
 **Resultado final:** QA_APPROVED
 
 ## Historial de cambios
+
+### Commit y Pull Request del PR 2 (2026-12-10)
+
+senior-fullstack (T4): commit `2264ee1` y PR #230 hacia `main` (https://github.com/orvigas/negocio/pull/230), abierto como borrador y marcado listo tras su CI de borrador. No incluye `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
 
 ### Cierre del QA del PR 2 (2026-12-10)
 

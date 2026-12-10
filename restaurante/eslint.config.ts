@@ -212,6 +212,29 @@ const KARDEX_IMMUTABLE = [
     message: 'Líneas, pagos e historial de enlaces de las ventas son solo altas (REQ-F-056, RF-8): una venta errónea se anula.',
   },
   {
+    selector: String.raw`MemberExpression[object.property.name=/^(cashMovement|cashCountLine|cashCut|cashCutLine|cashCutBreakdown|cashCutAdjustment|paymentMethodChange|cashSettingChange)$/][property.name=/^(update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/]`,
+    message: 'Movimientos, conteos, cortes Z, su anexo y los historiales de la caja son solo altas (REQ-F-057, RN-T2-4): lo posterior a un Z va a su anexo.',
+  },
+  {
+    selector: String.raw`MemberExpression[object.property.name=/^(cashSession|paymentMethod)$/][property.name=/^(delete|deleteMany)$/]`,
+    message: 'Las sesiones de caja y las formas de pago no se borran (REQ-F-057, RN-T2-5).',
+  },
+  // DEF-003: el código de una forma de pago es inmutable (DT-T2-1). Las llaves foráneas hacia
+  // `payment_method.code` son ON UPDATE CASCADE, así que cambiarlo reescribiría los pagos históricos.
+  // Solo se edita con `updateMany` y un `data` literal, sin `code` ni propagaciones (`...`).
+  {
+    selector: String.raw`MemberExpression[object.property.name='paymentMethod'][property.name=/^(update|updateManyAndReturn|upsert)$/]`,
+    message: 'Una forma de pago se edita solo con updateMany y sin cambiar su código (REQ-F-057, DT-T2-1).',
+  },
+  {
+    selector: String.raw`CallExpression[callee.object.property.name='paymentMethod'][callee.property.name='updateMany'] > ObjectExpression > Property[key.name='data'][value.type!='ObjectExpression']`,
+    message: 'El data de paymentMethod.updateMany debe ser un objeto literal, sin la propiedad code (REQ-F-057, DT-T2-1).',
+  },
+  {
+    selector: String.raw`CallExpression[callee.object.property.name='paymentMethod'][callee.property.name='updateMany'] > ObjectExpression > Property[key.name='data'] > ObjectExpression > :matches(SpreadElement, Property[key.name='code'], Property[key.value='code'], Property[computed=true])`,
+    message: 'El código de una forma de pago no cambia (REQ-F-057, DT-T2-1): sin code, propagaciones ni claves calculadas en el data.',
+  },
+  {
     selector: String.raw`MemberExpression[object.property.name='sale'][property.name=/^(upsert|delete|deleteMany)$/]`,
     message: 'Una venta no se borra (REQ-F-056, RF-8): se anula y conserva su folio y su detalle.',
   },

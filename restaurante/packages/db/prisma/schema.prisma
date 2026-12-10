@@ -820,47 +820,61 @@ model InventoryCountLine {
 
 /// Venta registrada en caja (RF-2). Un negocio por venta (DA-1).
 model Sale {
-  id               Int                @id @default(autoincrement())
+  id               Int                 @id @default(autoincrement())
   /// Folio global, creciente y sin huecos (DT-1): lo asigna `sale_folio`.
-  folio            Int                @unique
+  folio            Int                 @unique
   business         Business
   /// vigente | anulada
-  status           String             @db.VarChar(16)
+  status           String              @db.VarChar(16)
   /// Instante de la venta: el de registro o el declarado en una captura diferida (DA-6).
-  soldAt           DateTime           @map("sold_at")
-  recordedAt       DateTime           @map("recorded_at")
+  soldAt           DateTime            @map("sold_at")
+  recordedAt       DateTime            @map("recorded_at")
   /// Fecha del negocio de `sold_at` en BUSINESS_TIMEZONE (RN-7).
-  businessDate     DateTime           @map("business_date") @db.Date
-  totalCents       Int                @map("total_cents")
+  businessDate     DateTime            @map("business_date") @db.Date
+  totalCents       Int                 @map("total_cents")
   /// Costo de lo vendido (suma de las líneas, DT-5).
-  costTotal        Decimal            @map("cost_total") @db.Decimal(19, 4)
-  costIncomplete   Boolean            @default(false) @map("cost_incomplete")
+  costTotal        Decimal             @map("cost_total") @db.Decimal(19, 4)
+  costIncomplete   Boolean             @default(false) @map("cost_incomplete")
   /// Alguna línea quedó «Sin descuento» (RF-5).
-  noDiscount       Boolean            @default(false) @map("no_discount")
+  noDiscount       Boolean             @default(false) @map("no_discount")
   /// Nota obligatoria de la captura diferida (DA-6); null si se registró con la hora actual.
-  lateNote         String?            @map("late_note") @db.VarChar(400)
+  lateNote         String?             @map("late_note") @db.VarChar(400)
   /// Documento `venta` del Kardex; null si ninguna línea descontó nada (DT-4).
-  documentId       Int?               @unique @map("document_id")
+  documentId       Int?                @unique @map("document_id")
   /// `<actorId>:venta:<requestId>` (DT-3).
-  idempotencyKey   String             @unique @map("idempotency_key") @db.VarChar(120)
-  requestHash      String             @map("request_hash") @db.Char(64)
-  actorId          Int                @map("actor_id")
-  actorName        String             @map("actor_name") @db.VarChar(60)
-  cancelledAt      DateTime?          @map("cancelled_at")
-  cancelReason     String?            @map("cancel_reason") @db.VarChar(400)
-  cancelledById    Int?               @map("cancelled_by_id")
-  cancelledByName  String?            @map("cancelled_by_name") @db.VarChar(60)
+  idempotencyKey   String              @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash      String              @map("request_hash") @db.Char(64)
+  actorId          Int                 @map("actor_id")
+  actorName        String              @map("actor_name") @db.VarChar(60)
+  cancelledAt      DateTime?           @map("cancelled_at")
+  cancelReason     String?             @map("cancel_reason") @db.VarChar(400)
+  cancelledById    Int?                @map("cancelled_by_id")
+  cancelledByName  String?             @map("cancelled_by_name") @db.VarChar(60)
   /// Reversión del documento al anular (RF-8).
-  cancelDocumentId Int?               @unique @map("cancel_document_id")
-  document         InventoryDocument? @relation("saleDocument", fields: [documentId], references: [id], onDelete: Restrict)
-  cancelDocument   InventoryDocument? @relation("saleCancelDocument", fields: [cancelDocumentId], references: [id], onDelete: Restrict)
-  actor            User               @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  cancelDocumentId Int?                @unique @map("cancel_document_id")
+  document         InventoryDocument?  @relation("saleDocument", fields: [documentId], references: [id], onDelete: Restrict)
+  cancelDocument   InventoryDocument?  @relation("saleCancelDocument", fields: [cancelDocumentId], references: [id], onDelete: Restrict)
+  /// Propina (REQ-F-057, RF-T2-6): aparte del total; los pagos suman total + propina.
+  tipCents         Int                 @default(0) @map("tip_cents")
+  /// Forma de pago de la propina; null sin propina.
+  tipMethod        String?             @map("tip_method") @db.VarChar(16)
+  /// Sesión de caja (REQ-F-057, DT-T2-7); null en `fuera_de_corte` y en las ventas anteriores a la caja.
+  cashSessionId    Int?                @map("cash_session_id")
+  /// sesion | anexo | fuera_de_corte; null: anterior a la caja (PT-1).
+  cashAssignment   String?             @map("cash_assignment") @db.VarChar(16)
+  actor            User                @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  tipPaymentMethod PaymentMethod?      @relation("saleTipMethod", fields: [tipMethod], references: [code], onDelete: Restrict)
+  cashSession      CashSession?        @relation(fields: [cashSessionId], references: [id], onDelete: Restrict)
   lines            SaleLine[]
   payments         SalePayment[]
+  cashAdjustments  CashCutAdjustment[]
 
   @@index([businessDate, id])
   @@index([business, businessDate])
   @@index([actorId, id])
+  @@index([cashSessionId, cashAssignment, status])
+  @@index([cashAssignment, businessDate])
+  @@index([tipMethod])
   @@map("sale")
 }
 
@@ -902,14 +916,16 @@ model SaleLine {
 
 /// Pago neto de una venta (RF-3, P-5): solo lo cobrado por forma de pago.
 model SalePayment {
-  saleId      Int    @map("sale_id")
-  position    Int
-  /// efectivo | tarjeta | transferencia
-  method      String @db.VarChar(16)
-  amountCents Int    @map("amount_cents")
-  sale        Sale   @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  saleId        Int           @map("sale_id")
+  position      Int
+  /// Código del catálogo `payment_method` (REQ-F-057, DT-T2-1).
+  method        String        @db.VarChar(16)
+  amountCents   Int           @map("amount_cents")
+  sale          Sale          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  paymentMethod PaymentMethod @relation(fields: [method], references: [code], onDelete: Restrict)
 
   @@id([saleId, position])
+  @@index([method])
   @@map("sale_payment")
 }
 
@@ -963,4 +979,228 @@ model SaleFolio {
   last Int @default(0)
 
   @@map("sale_folio")
+}
+
+/// Forma de pago del catálogo (REQ-F-057, RF-T2-1 y DT-T2-1). `code` es la clave natural e inmutable que ya
+/// guardaban los pagos de T1 (`efectivo`, `tarjeta`, `transferencia`): ningún pago se migró. Ninguna forma se
+/// borra; Efectivo no se desactiva ni cambia de modo (RN-T2-5).
+model PaymentMethod {
+  code          String                @id @db.VarChar(16)
+  name          String                @db.VarChar(40)
+  /// Nombre normalizado (NFC y minúsculas): único sin distinguir mayúsculas.
+  nameKey       String                @unique @map("name_key") @db.VarChar(48)
+  /// denominaciones | importe | sin_conteo
+  countMode     String                @map("count_mode") @db.VarChar(16)
+  active        Boolean               @default(true)
+  position      Int
+  version       Int                   @default(1)
+  createdAt     DateTime              @map("created_at")
+  updatedAt     DateTime              @map("updated_at")
+  updatedById   Int?                  @map("updated_by_id")
+  updatedByName String                @map("updated_by_name") @db.VarChar(60)
+  payments      SalePayment[]
+  tips          Sale[]                @relation("saleTipMethod")
+  changes       PaymentMethodChange[]
+  cutLines      CashCutLine[]
+  breakdown     CashCutBreakdown[]
+
+  @@map("payment_method")
+}
+
+/// Historial del catálogo (RF-T2-1): quién, cuándo, el valor anterior y el nuevo. Solo altas.
+model PaymentMethodChange {
+  id           Int           @id @default(autoincrement())
+  methodCode   String        @map("method_code") @db.VarChar(16)
+  /// crear | cambiar
+  action       String        @db.VarChar(16)
+  nameBefore   String?       @map("name_before") @db.VarChar(40)
+  nameAfter    String        @map("name_after") @db.VarChar(40)
+  modeBefore   String?       @map("mode_before") @db.VarChar(16)
+  modeAfter    String        @map("mode_after") @db.VarChar(16)
+  activeBefore Boolean?      @map("active_before")
+  activeAfter  Boolean       @map("active_after")
+  at           DateTime
+  actorId      Int?          @map("actor_id")
+  actorName    String        @map("actor_name") @db.VarChar(60)
+  method       PaymentMethod @relation(fields: [methodCode], references: [code], onDelete: Restrict)
+
+  @@index([methodCode, id])
+  @@map("payment_method_change")
+}
+
+/// Fondo sugerido del local (REQ-F-057, RF-T2-2 y DT-T2-4): una sola fila (`id` = 1). Sin fila vale $0 (PT-6).
+model CashSetting {
+  id                  Int       @id @db.TinyInt
+  suggestedFloatCents Int       @map("suggested_float_cents")
+  version             Int       @default(1)
+  updatedAt           DateTime? @map("updated_at")
+  updatedById         Int?      @map("updated_by_id")
+  updatedByName       String?   @map("updated_by_name") @db.VarChar(60)
+
+  @@map("cash_setting")
+}
+
+/// Historial del fondo sugerido (RF-T2-2). Solo altas.
+model CashSettingChange {
+  id          Int      @id @default(autoincrement())
+  beforeCents Int      @map("before_cents")
+  afterCents  Int      @map("after_cents")
+  at          DateTime
+  actorId     Int?     @map("actor_id")
+  actorName   String   @map("actor_name") @db.VarChar(60)
+
+  @@map("cash_setting_change")
+}
+
+/// Sesión de caja del local (REQ-F-057, RF-T2-3 y DT-T2-5). `open_slot` vale 1 mientras está abierta y NULL
+/// después: su clave única garantiza en la base una sola sesión abierta (RN-T2-1).
+model CashSession {
+  id                  Int                 @id @default(autoincrement())
+  /// abierta | cerrada
+  status              String              @db.VarChar(16)
+  openSlot            Int?                @unique @map("open_slot") @db.TinyInt
+  /// Fecha del negocio de la apertura en BUSINESS_TIMEZONE (PC-3).
+  businessDate        DateTime            @map("business_date") @db.Date
+  openedAt            DateTime            @map("opened_at")
+  openedById          Int                 @map("opened_by_id")
+  openedByName        String              @map("opened_by_name") @db.VarChar(60)
+  /// Fondo contado al abrir.
+  floatCents          BigInt              @map("float_cents")
+  /// Fondo sugerido vigente al abrir.
+  suggestedFloatCents Int                 @map("suggested_float_cents")
+  openNote            String?             @map("open_note") @db.VarChar(400)
+  /// `<actorId>:apertura:<requestId>` (DT-T2-5).
+  idempotencyKey      String              @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash         String              @map("request_hash") @db.Char(64)
+  closedAt            DateTime?           @map("closed_at")
+  closedById          Int?                @map("closed_by_id")
+  closedByName        String?             @map("closed_by_name") @db.VarChar(60)
+  countLines          CashCountLine[]
+  movements           CashMovement[]
+  cut                 CashCut?
+  sales               Sale[]
+  adjustments         CashCutAdjustment[]
+
+  @@index([openedAt])
+  @@map("cash_session")
+}
+
+/// Conteo por denominación de la apertura o del corte (PC-1, PC-2 y DT-T2-6). Guarda el valor de cada
+/// denominación: un cambio futuro de la lista no altera los conteos viejos.
+model CashCountLine {
+  sessionId         Int         @map("session_id")
+  /// apertura | corte
+  stage             String      @db.VarChar(16)
+  position          Int         @db.TinyInt
+  /// billete | moneda | otras
+  kind              String      @db.VarChar(16)
+  /// null en «Otras monedas» (por importe).
+  denominationCents Int?        @map("denomination_cents")
+  pieces            Int         @db.SmallInt
+  amountCents       BigInt      @map("amount_cents")
+  session           CashSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@id([sessionId, stage, position])
+  @@map("cash_count_line")
+}
+
+/// Entrada, retiro o pago de propinas (PC-10 y DT-T2-14). Solo altas.
+model CashMovement {
+  id             Int         @id @default(autoincrement())
+  sessionId      Int         @map("session_id")
+  /// entrada | retiro | pago_propinas
+  type           String      @db.VarChar(16)
+  amountCents    Int         @map("amount_cents")
+  reason         String      @db.VarChar(400)
+  at             DateTime
+  actorId        Int         @map("actor_id")
+  actorName      String      @map("actor_name") @db.VarChar(60)
+  /// `<actorId>:movimiento:<requestId>`.
+  idempotencyKey String      @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash    String      @map("request_hash") @db.Char(64)
+  session        CashSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId, id])
+  @@map("cash_movement")
+}
+
+/// Corte Z (RF-T2-9 y DT-T2-11): copia fija e inmutable de la sesión al cerrarla. Lo posterior va al anexo.
+model CashCut {
+  sessionId        Int                @id @map("session_id")
+  closedAt         DateTime           @map("closed_at")
+  closedById       Int                @map("closed_by_id")
+  closedByName     String             @map("closed_by_name") @db.VarChar(60)
+  /// `<actorId>:corte:<requestId>` (DT-T2-13).
+  idempotencyKey   String             @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash      String             @map("request_hash") @db.Char(64)
+  floatCents       BigInt             @map("float_cents")
+  entriesCents     BigInt             @map("entries_cents")
+  withdrawalsCents BigInt             @map("withdrawals_cents")
+  tipPayoutsCents  BigInt             @map("tip_payouts_cents")
+  saleCount        Int                @map("sale_count")
+  cancelledCount   Int                @map("cancelled_count")
+  cancelledCents   BigInt             @map("cancelled_cents")
+  session          CashSession        @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  lines            CashCutLine[]
+  breakdown        CashCutBreakdown[]
+
+  @@map("cash_cut")
+}
+
+/// Línea del Z por forma de pago, con el nombre y el modo de ese momento.
+model CashCutLine {
+  sessionId       Int           @map("session_id")
+  methodCode      String        @map("method_code") @db.VarChar(16)
+  position        Int
+  methodName      String        @map("method_name") @db.VarChar(40)
+  countMode       String        @map("count_mode") @db.VarChar(16)
+  salesCents      BigInt        @map("sales_cents")
+  tipsCents       BigInt        @map("tips_cents")
+  expectedCents   BigInt        @map("expected_cents")
+  /// null en «sin conteo».
+  countedCents    BigInt?       @map("counted_cents")
+  differenceCents BigInt?       @map("difference_cents")
+  cut             CashCut       @relation(fields: [sessionId], references: [sessionId], onDelete: Restrict)
+  method          PaymentMethod @relation(fields: [methodCode], references: [code], onDelete: Restrict)
+
+  @@id([sessionId, methodCode])
+  @@index([methodCode])
+  @@map("cash_cut_line")
+}
+
+/// Desglose del Z por negocio, cajero y forma de pago (D-T2-1, CA-T2-12).
+model CashCutBreakdown {
+  sessionId  Int           @map("session_id")
+  business   Business
+  actorId    Int           @map("actor_id")
+  actorName  String        @map("actor_name") @db.VarChar(60)
+  methodCode String        @map("method_code") @db.VarChar(16)
+  salesCents BigInt        @map("sales_cents")
+  tipsCents  BigInt        @map("tips_cents")
+  saleCount  Int           @map("sale_count")
+  cut        CashCut       @relation(fields: [sessionId], references: [sessionId], onDelete: Restrict)
+  method     PaymentMethod @relation(fields: [methodCode], references: [code], onDelete: Restrict)
+
+  @@id([sessionId, business, actorId, methodCode])
+  @@index([methodCode])
+  @@map("cash_cut_breakdown")
+}
+
+/// Anexo «Ajustes posteriores al corte» (D-T2-9 y DT-T2-11): anulación o captura diferida que afecta a un Z ya
+/// cerrado. Solo altas.
+model CashCutAdjustment {
+  id        Int         @id @default(autoincrement())
+  sessionId Int         @map("session_id")
+  saleId    Int         @map("sale_id")
+  /// anulacion | captura_diferida
+  kind      String      @db.VarChar(16)
+  at        DateTime
+  actorId   Int         @map("actor_id")
+  actorName String      @map("actor_name") @db.VarChar(60)
+  session   CashSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  sale      Sale        @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  @@unique([saleId, kind])
+  @@index([sessionId, id])
+  @@map("cash_cut_adjustment")
 }

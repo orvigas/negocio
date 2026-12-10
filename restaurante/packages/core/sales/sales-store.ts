@@ -1,6 +1,23 @@
 import type { Product } from '../catalog/index.ts';
 import type { InventoryStoreReader, InventoryStoreTx } from '../inventory/index.ts';
 import type { BusinessId } from '../shared/index.ts';
+import type { CutSaleRow } from './cash-math.ts';
+import type {
+  CashAdjustment,
+  CashCut,
+  CashMovement,
+  CashSession,
+  CashSessionStatus,
+  CashSetting,
+  CashSettingChange,
+  NewCashAdjustment,
+  NewCashMovement,
+  NewCashSession,
+  NewCashSettingChange,
+  NewPaymentMethodChange,
+  PaymentMethodChange,
+  PaymentMethodRecord,
+} from './cash-schema.ts';
 import type { NewSale, NewSaleLinkChange, Sale, SaleCancellation, SaleLink, SaleLinkChange, SaleStatus } from './sale-schema.ts';
 
 /**
@@ -9,7 +26,9 @@ import type { NewSale, NewSaleLinkChange, Sale, SaleCancellation, SaleLink, Sale
  * escriben en la misma transacción (RF-4): `saleTransaction` tiene la semántica de `kardexTransaction`
  * (READ COMMITTED, bloqueo de filas en orden, reintento ante interbloqueo y espera agotada = InventoryBusyError).
  *
- * Orden de bloqueo (DT-2): venta (anulación) → documento → existencias por id ascendente → folio (último).
+ * Orden de bloqueo (DT-2, ampliado por DT-T2-8 de REQ-F-057): sesión de caja (compartido en la venta, el
+ * movimiento y la anulación; exclusivo en el Z) → venta (anulación) → documento → existencias por id ascendente →
+ * folio (último). Nadie sube un candado compartido a exclusivo.
  */
 
 export interface SaleQuery {
@@ -47,6 +66,32 @@ export interface SalesStoreReader extends InventoryStoreReader {
   linksOf(business: BusinessId): Promise<SaleLink[]>;
   linksByKeys(keys: readonly string[]): Promise<SaleLink[]>;
   linkHistory(unitKey: string): Promise<SaleLinkChange[]>;
+
+  // Caja (REQ-F-057).
+  /** Catálogo por posición; el inicial si la tabla está vacía. */
+  paymentMethods(): Promise<PaymentMethodRecord[]>;
+  paymentMethodHistory(code: string): Promise<PaymentMethodChange[]>;
+  /** Fondo sugerido; el inicial ($0) si no hay fila. */
+  cashSetting(): Promise<CashSetting>;
+  cashSettingHistory(): Promise<CashSettingChange[]>;
+  /** Sesión abierta (lectura sin candado), o null. */
+  openCashSession(): Promise<CashSession | null>;
+  cashSessionById(id: number): Promise<CashSession | null>;
+  cashSessionByIdempotencyKey(key: string): Promise<CashSession | null>;
+  /** Sesión cerrada cuyo periodo `[opened_at, closed_at)` contiene el instante, o null (PC-8). */
+  closedCashSessionAt(instant: Date): Promise<CashSession | null>;
+  cashMovements(sessionId: number): Promise<CashMovement[]>;
+  cashMovementByIdempotencyKey(key: string): Promise<CashMovement | null>;
+  /** Ventas asignadas a la sesión (`sesion`), vigentes y anuladas. */
+  cutSales(sessionId: number): Promise<CutSaleRow[]>;
+  cashCut(sessionId: number): Promise<CashCut | null>;
+  cashCutByIdempotencyKey(key: string): Promise<CashCut | null>;
+  /** Z del más reciente al más antiguo, y el total. */
+  listCashCuts(query: { page: number; pageSize: number }): Promise<{ cuts: { session: CashSession; cut: CashCut }[]; total: number }>;
+  /** Anexo de la sesión con cada venta, por id. */
+  cashAdjustments(sessionId: number): Promise<(CashAdjustment & { sale: CutSaleRow & { folio: number; soldAt: Date } })[]>;
+  /** Ventas «Fuera de corte», de la más reciente a la más antigua, y el total. */
+  outOfCutSales(query: { page: number; pageSize: number }): Promise<{ sales: Sale[]; total: number }>;
 }
 
 export interface SalesStoreTx extends SalesStoreReader, InventoryStoreTx {
@@ -64,6 +109,28 @@ export interface SalesStoreTx extends SalesStoreReader, InventoryStoreTx {
   saveLink(link: SaleLink): Promise<void>;
   removeLink(unitKey: string): Promise<void>;
   addLinkChange(change: NewSaleLinkChange): Promise<void>;
+
+  // Caja (REQ-F-057).
+  /** Catálogo (lo crea si falta); con `lock`, bloquea todas sus filas (escrituras del catálogo). */
+  ensurePaymentMethods(options: { lock: boolean }): Promise<PaymentMethodRecord[]>;
+  insertPaymentMethod(method: PaymentMethodRecord): Promise<void>;
+  /** Guarda nombre, modo y estado si la versión sigue siendo `expectedVersion`; false si cambió. */
+  updatePaymentMethod(method: PaymentMethodRecord, expectedVersion: number): Promise<boolean>;
+  addPaymentMethodChange(change: NewPaymentMethodChange): Promise<void>;
+  /** Guarda el fondo sugerido si la versión sigue siendo `expectedVersion`; false si cambió. */
+  saveCashSetting(setting: CashSetting, expectedVersion: number): Promise<boolean>;
+  addCashSettingChange(change: NewCashSettingChange): Promise<void>;
+  /** Bloquea la sesión (compartido o exclusivo) hasta el fin de la transacción y devuelve su estado; null si no existe. */
+  lockCashSession(id: number, mode: 'share' | 'update'): Promise<CashSessionStatus | null>;
+  /** Abre la sesión. Otra abierta o una clave repetida lanza IdempotencyRaceError. */
+  insertCashSession(session: NewCashSession): Promise<CashSession>;
+  /** Una clave repetida lanza IdempotencyRaceError. */
+  insertCashMovement(movement: NewCashMovement): Promise<CashMovement>;
+  /** Cierra la sesión si sigue abierta; false si ya no lo estaba. */
+  closeCashSession(id: number, close: { closedAt: Date; closedById: number; closedByName: string }): Promise<boolean>;
+  /** Guarda el Z. Una clave repetida (o un Z ya guardado de la sesión) lanza IdempotencyRaceError. */
+  insertCashCut(cut: CashCut): Promise<void>;
+  insertCashAdjustment(adjustment: NewCashAdjustment): Promise<void>;
 }
 
 export interface SalesStore {

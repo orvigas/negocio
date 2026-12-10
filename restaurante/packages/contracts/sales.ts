@@ -53,10 +53,19 @@ export const SALES_ERROR_CODES = Object.freeze({
   SALE_UNIT_NOT_FOUND: 'SALE_UNIT_NOT_FOUND',
 } as const);
 
-/** Formas de pago (copia de core; una prueba de `api/` lo vigila). */
+/**
+ * Formas de pago que ofrece hoy el punto de venta (REQ-F-056). Desde REQ-F-057 las formas viven en un catálogo
+ * (DT-T2-1): una venta puede traer cualquier código del catálogo (`paymentSchema`), y el punto de venta pasa a
+ * leer las formas activas de la API en el PR 2 (PT-8).
+ */
 export const SALE_PAYMENT_METHODS = Object.freeze(['efectivo', 'tarjeta', 'transferencia'] as const);
 export type SalePaymentMethod = (typeof SALE_PAYMENT_METHODS)[number];
 export const SALE_PAYMENT_LABELS: Readonly<Record<SalePaymentMethod, string>> = Object.freeze({ efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' });
+const CATALOG_LABELS: ReadonlyMap<string, string> = new Map([...Object.entries(SALE_PAYMENT_LABELS), ['vales', 'Vales']]);
+/** Nombre visible de una forma de pago guardada; una forma nueva del catálogo se muestra con su código hasta el PR 2. */
+export const salePaymentLabel = (code: string): string => CATALOG_LABELS.get(code) ?? code;
+/** Código de una forma de pago del catálogo (copia del patrón de core, `PAYMENT_METHOD_CODE`). */
+export const SALE_PAYMENT_CODE = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
 export const SALE_STATUSES = Object.freeze(['vigente', 'anulada'] as const);
 export const SALE_NO_DISCOUNT_REASONS = Object.freeze(['sin_enlace', 'sin_receta', 'articulo_inactivo'] as const);
 export const SALE_NO_DISCOUNT_LABELS: Readonly<Record<(typeof SALE_NO_DISCOUNT_REASONS)[number], string>> = Object.freeze({
@@ -146,7 +155,7 @@ export const salePreviewResponseSchema = z.object({
 export const salePreviewAnyResponseSchema = z.union([salePreviewResponseSchema, salePreviewCashierResponseSchema]);
 export type SalePreviewAnyResponse = z.infer<typeof salePreviewAnyResponseSchema>;
 
-const paymentSchema = z.object({ method: z.enum(SALE_PAYMENT_METHODS), amountCents: cents });
+const paymentSchema = z.object({ method: z.string().regex(SALE_PAYMENT_CODE), amountCents: cents });
 const cashierLineSchema = z.object({
   line: z.number().int().positive(),
   productId: id,

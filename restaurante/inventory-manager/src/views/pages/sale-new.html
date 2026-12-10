@@ -1,0 +1,25 @@
+<p><a class="font-semibold text-maiz underline underline-offset-4" href="{{ backHref }}">Volver a ventas</a></p>
+      {{{ steps }}}
+      <h1 class="mt-2 font-headline text-3xl font-black tracking-tight uppercase">Nueva venta</h1>
+      {{{ notices }}}
+      <form class="sale-business mt-6" method="get" action="{{ action }}">
+        <fieldset class="sale-business__fieldset rounded-2xl border border-rim bg-surface p-4 md:p-6">
+          <legend class="px-2 font-headline text-lg font-bold">Negocio</legend>
+          <div class="sale-business__options grid gap-3 sm:grid-cols-2">{{{ businesses }}}
+          </div>
+          <p class="field__help mt-3 text-sm text-masa">{{ businessHelp }}</p>
+          <button class="button button--secondary mt-4 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border-[1.5px] border-adobo px-4 py-2 font-label text-sm font-bold tracking-wider text-crema uppercase hover:bg-adobo/15" type="submit">Ver productos de este negocio</button>
+        </fieldset>
+      </form>
+      <form id="sale-products-form" class="sale-products mt-6" method="post" action="{{ reviewAction }}" novalidate data-submit-guard data-sale-products>
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />
+        <input type="hidden" name="negocio" value="{{ business }}" />
+        <input type="hidden" name="clave" value="{{ requestId }}" />
+        <h2 class="font-headline text-xl font-extrabold tracking-tight uppercase">Productos de {{ businessName }}</h2>
+        <p class="mt-1 text-sm text-masa">{{ productsHelp }}</p>
+        {{{ products }}}
+        <div class="sale-footer sticky bottom-0 z-10 -mx-4 mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-rim bg-brasa/95 px-4 py-3 md:mx-0 md:rounded-2xl md:border md:bg-surface md:px-6">
+          <p class="sale-footer__summary font-label text-sm font-bold tabular-nums" data-sale-summary aria-live="polite">{{ footerText }}</p>
+          <button class="button button--primary inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent) px-5 py-2.5 font-label text-sm font-bold tracking-wider text-crema uppercase hover:bg-(--accent-strong) active:scale-[0.98] aria-busy:opacity-70" type="submit" name="action" value="review" data-busy-text="Revisando…">Revisar y cobrar</button>
+        </div>
+      </form>

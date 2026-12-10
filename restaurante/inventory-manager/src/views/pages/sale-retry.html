@@ -1,0 +1,6 @@
+<p><a class="font-semibold text-maiz underline underline-offset-4" href="{{ backHref }}">Volver a ventas</a></p>
+      <h1 class="mt-4 font-headline text-3xl font-black tracking-tight uppercase">{{ title }}</h1>
+      {{{ notice }}}
+      <form id="sale-retry-form" class="sale-retry mt-6" method="post" action="{{ action }}" novalidate data-submit-guard>{{{ hidden }}}
+        <button class="button button--primary inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent) px-5 py-2.5 font-label text-sm font-bold tracking-wider text-crema uppercase hover:bg-(--accent-strong) active:scale-[0.98] aria-busy:opacity-70" type="submit" name="action" value="{{ actionValue }}" data-busy-text="Reintentando…">Reintentar</button>
+      </form>

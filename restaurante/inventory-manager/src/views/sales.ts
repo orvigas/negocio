@@ -21,7 +21,7 @@ import { money } from './inventory-recipes.ts';
 
 /**
  * Ventas en el admin (REQ-F-056, PR 2): lista del día, detalle, anulación, pendientes y enlaces con su historial.
- * El punto de venta llega en el PR 3. Sin JavaScript: filtros GET y formularios POST con redirección 303.
+ * El punto de venta (PR 3) está en sales-pos.ts. Sin JavaScript: filtros GET y formularios POST con redirección 303.
  * El Cajero ve solo las ventas de hoy y nunca costos (la API ya no se los manda). Tablas con `caption` y `th`;
  * los estados llevan texto, no solo color.
  */
@@ -32,6 +32,10 @@ export const SALES_LINKS_PATH = `${SALES_PATH}/enlaces`;
 export const SALE_LINK_EDIT_PATH = `${SALES_LINKS_PATH}/editar`;
 export const SALE_LINK_REMOVE_PATH = `${SALES_LINKS_PATH}/quitar`;
 export const SALE_LINK_HISTORY_PATH = `${SALES_LINKS_PATH}/historial`;
+/** Punto de venta (PR 3; vistas en sales-pos.ts): productos, resumen y cobro. */
+export const SALE_NEW_PATH = `${SALES_PATH}/nueva`;
+export const SALE_REVIEW_PATH = `${SALE_NEW_PATH}/resumen`;
+export const SALE_CHECKOUT_PATH = `${SALE_NEW_PATH}/cobro`;
 export const salePath = (id: number): string => `${SALES_PATH}/${id}`;
 export const saleCancelPath = (id: number): string => `${salePath(id)}/anular`;
 const withUnit = (path: string, business: string, unitKey: string): string => `${path}?${new URLSearchParams({ negocio: business, unidad: unitKey }).toString()}`;
@@ -171,7 +175,7 @@ export function createSalesViews({ render, join, attrs, page, notice, errorSumma
         intro: anyDate
           ? 'Ventas registradas en el día elegido (hora del negocio), de la más reciente a la más antigua. Abre una para ver su detalle o anularla.'
           : 'Ventas registradas hoy, de la más reciente a la más antigua.',
-        actions: isManager(context) ? join([actionLink(SALES_PENDING_PATH, 'Pendientes'), actionLink(SALES_LINKS_PATH, 'Enlaces')]) : none(),
+        actions: join([actionLink(SALE_NEW_PATH, 'Nueva venta'), ...(isManager(context) ? [actionLink(SALES_PENDING_PATH, 'Pendientes'), actionLink(SALES_LINKS_PATH, 'Enlaces')] : [])]),
         notices: join([...notices, ...generalErrors(errors, ['date', 'fecha', 'business', 'negocio', 'status', 'estado', 'page'])]),
         action: SALES_PATH,
         filterLabel: 'Filtrar ventas',

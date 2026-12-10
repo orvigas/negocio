@@ -2,7 +2,21 @@
 
 ## Estado
 
-QA_APPROVED (PR 2: API, rol Cajero y pantallas de gestión), rondas 1 y 2; DEF-004 corregido. La revisión en navegador (375/768/1440, teclado, foco, contraste) queda como revisión manual del usuario. Rama `feature/REQ-F-056-ventas-api-gestion`; PR en borrador hacia `main`.
+QA_APPROVED (PR 3 de 3, el último de REQ-F-056: punto de venta y cierre). Commit y Pull Request en borrador hacia `main` desde `feature/REQ-F-056-ventas-pos`. `READY_FOR_MERGE` se registra cuando el CI del PR, ya marcado como listo, esté en verde (`calidad`, `docker`, `auditoria` y `pruebas` en `pass`); el paso a «listo» lo hace la sesión principal. El ticket pasa a `done/` solo cuando el usuario confirme el merge.
+
+Seguimiento fuera de alcance (observación del QA, ronda 2 del PR 3): `submit-guard.js` (REQ-F-039) no reactiva el botón de envío cuando el navegador restaura la página desde su caché de navegación («atrás»); el botón queda deshabilitado hasta recargar. Afecta a todos los formularios del admin y no duplica nada. Propuesta: un ajuste aparte que restablezca el estado en el evento `pageshow` (`event.persisted`).
+
+Anterior: QA_APPROVED (PR 3: punto de venta y cierre; QA ronda 2). DEF-005, DEF-006 y DEF-007 están corregidos y verificados en Chrome sin interfaz. Las siete pruebas permanentes matan sus mutantes. build:css, typecheck, lint y `npm test` terminan en 0. Ver «Ronda 2 de QA del PR 3» en «QA Report — PR 3». Rama `feature/REQ-F-056-ventas-pos`, sin commit ni PR.
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 3: corrección de DEF-005, DEF-006 y DEF-007 del QA ronda 1). Aprobada por el usuario: «Aprobar y volver a QA (Recomendado)».
+
+Anterior: NEEDS_USER_DECISION (PR 3: punto de venta y cierre; QA ronda 1). Ver «QA Report — PR 3». DEF-005 (CA-10: atrás, reenviar y confirmar duplica la venta), DEF-006 (MINOR, foco de las cantidades) y DEF-007 (TRIVIAL) esperan la decisión del usuario. CA-11, CA-17, CA-20, CA-21, CA-18 y CA-19 en PASS. Rama `feature/REQ-F-056-ventas-pos`, sin commit ni PR.
+
+Anterior: NEEDS_QA_PLAN_APPROVAL (PR 3). Plan aprobado: "Aprobar plan"; A-1 a A-7 autorizadas y A-8 no.
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 3: punto de venta y cierre). Rama `feature/REQ-F-056-ventas-pos` desde `main` (`ad80d12`, con los PR 1 #225 y PR 2 #226 mergeados). Ver «Implementation Result — PR 3». Sin commit ni PR.
+
+Anterior: QA_APPROVED (PR 2: API, rol Cajero y pantallas de gestión), rondas 1 y 2; DEF-004 corregido. La revisión en navegador (375/768/1440, teclado, foco, contraste) queda como revisión manual del usuario. Rama `feature/REQ-F-056-ventas-api-gestion`; PR en borrador hacia `main`.
 
 Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 2, corrección tras la ronda 1 del QA): DEF-004 corregido y pruebas añadidas por decisión del usuario; ver «Corrección tras el QA del PR 2, ronda 1» en «Implementation Result — PR 2». Rama `feature/REQ-F-056-ventas-api-gestion`. Sin commit ni PR.
 
@@ -822,6 +836,159 @@ Así no se abre una redirección a otro sitio: `/ventas//evil.example` y `/venta
 - un solo worktree;
 - las copias de la mutación, borradas.
 
+## Implementation Result — PR 3
+
+Alcance: **solo el PR 3** (pantalla del punto de venta y cierre), con el diseño de Stitch aprobado por el usuario (proyecto «Culinary Operations Workstation», pantallas «Nueva venta - Paso 1: Productos» y «Nueva venta - Paso 2: Resumen y cobro») y sus cinco ajustes. No se guardó nada en `_stich_source_/` (no autorizado). Sin commit ni PR.
+
+### Rama
+
+`feature/REQ-F-056-ventas-pos`, desde `main` (`ad80d12`).
+
+### Cambios realizados
+
+- **Punto de venta en `inventory-manager`** (`src/controllers/sale-pos.ts` y `src/views/sales-pos.ts`, nuevos; plantillas `pages/sale-{new,checkout,retry}.html` y `partials/sale-*.html`). Tres pasos que funcionan sin JavaScript, para administradores, gerentes y cajeros:
+  - `GET /ventas/nueva[?negocio=]` (paso 1): indicador «Paso 1 de 3 · Productos» en su propia fila (ajuste 1); negocio con radios grandes, con el propuesto del día marcado por la API (DT-11) y el texto «Propuesto para hoy» (ajuste 3: radio nativo además del rojo); productos del negocio con precio agrupados por producto, una fila por unidad de venta (pieza, orden, unidad o variante del menú) con precio y cantidad de 44 px; marca ámbar con texto «No disponible en la web» (se vende igual; CA-11); lista en dos columnas desde 768 px (ajuste 5); pie fijo con piezas, total y «Revisar y cobrar».
+  - `POST /ventas/nueva/resumen`: vista previa en la API (precios y total del servidor). Una cantidad inválida, ninguna línea o un error de la API por línea vuelven al paso 1 (422) con el error junto a su campo y una alerta con foco que enlaza a cada uno.
+  - Paso 2 (cobro): «Paso 2 de 3 · Resumen y cobro», resumen con cifras tabulares y total; pagos en Efectivo, Tarjeta y Transferencia, un método por fila (Efectivo lleva el total de inicio); saldo «faltan/sobran»; «Efectivo recibido» y «Cambio», calculados en el servidor con «Calcular cambio» (no se guardan, P-5); para administradores y gerentes, la captura diferida con fecha y hora y nota (CA-17); «Confirmar venta» y «Volver a productos» (conserva las cantidades).
+  - `POST /ventas/nueva/cobro` con `confirm`: 303 al detalle con «Venta registrada, folio N.», el cambio si se calculó y el enlace «Nueva venta» (ajuste 4: el paso 3 es el detalle).
+- **Estados de error** (todos con `role="alert"`, foco al cargar, icono y texto; no solo color):
+  - diferencia de pagos (422 de la API con «faltan/sobran»);
+  - error en una línea (paso 1, junto al campo);
+  - precio cambiado (409 `SALE_PRICE_CHANGED`: el cobro vuelve con el total vigente y un aviso; también si cambió entre dos repintados);
+  - venta ya registrada (409 `IDEMPOTENCY_KEY_REUSED`: el folio, «Empezar una venta nueva» y «Ver las ventas de hoy»);
+  - API no disponible (503: página «Reintentar» con todo lo escrito oculto; si la venta ya se había registrado, la clave evita duplicarla).
+- **Idempotencia (CA-10):** la clave del envío (`randomUUID`) se genera al mostrar el cobro y viaja oculta junto con las líneas y el total visto. Un doble toque, una recarga o el botón atrás reenvían la misma clave y la API devuelve la venta ya registrada (303 al mismo detalle).
+- **Formularios cerrados:** el paso 1 solo acepta `q.<unidad>` y `qv.<variante>.<unidad>` con la forma de una clave de unidad; el paso 2, sus campos y `l.N.{u,q,v}`. Un campo desconocido o un valor oculto manipulado es 400. El Cajero que envía `fecha` o `nota` recibe el 403 de la API.
+- **Variantes del artículo enlazado (DA-3):** en lugar de un selector con una sola cantidad, cada variante activa es una fila con su propia cantidad («Coca-Cola Vidrio · Sidral»). Así una venta mezcla variantes (2 Coca y 1 Sidral) sin un paso extra (R-3) y nunca queda una línea sin variante elegida. El estado elegido es el número escrito, no un color. **Decisión a confirmar por el usuario** (se aparta del selector del diseño).
+- **Banners de error:** parcial propio `sale-alert.html` con icono (⚠, `aria-hidden`) y texto, como pide el diseño; los avisos de éxito usan el `notice` del admin.
+- **JS solo como mejora** (`public/js/modules/sale-pos.js`, registrado en `main.js`): muestra los botones menos y más (ocultos sin JS), suma piezas y total en vivo, dice cuánto falta o sobra y calcula el cambio, y oculta «Calcular cambio».
+- **Navegación:** sin barra inferior (ajuste 2); se usa el menú del admin con «Ventas». El inicio del Cajero pasa a `/ventas/nueva` (lo que decía el plan; el PR 2 lo dejó en `/ventas` porque no había punto de venta). La lista de ventas muestra «Nueva venta» a los tres roles.
+- **CA-17 (b):** el PR 2 solo tenía el rechazo de la API al Cajero; el formulario del Gerente se añadió en el paso 2 (no había nada que duplicar).
+- **Documentación:**
+  - `restaurante/docs/arquitectura.md`: punto de venta e inicio del Cajero;
+  - `restaurante/README.md`: sección «Punto de venta»;
+  - `restaurante/docs/despliegue.md` §6: «Volver a una versión anterior a REQ-F-056 con usuarios Cajero o ventas». Cubre `/usuarios` en 503 con un Cajero, que la `api` anterior permitiría revertir un documento `venta` (no hacerlo), que su `inventory:verify` rechaza la base con la migración `ventas`, y la degradación previa de los cajeros;
+  - `.claude/CLAUDE.md` §8: rol Cajero, gerente con ventas, API de ventas, sección «Ventas» y `core/sales`.
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+| --- | --- |
+| CA-10 | Cumplido. Reenviar el mismo «Confirmar venta» lleva al mismo detalle y hay una sola venta; con otro contenido y la misma clave, 409 con el folio (prueba de punta a punta). |
+| CA-11 | Cumplido. Solo los productos del negocio elegido (sin ids de Birria en Molotes); el producto «no disponible» aparece con su marca y su campo de cantidad. Los productos sin precio no llegan desde la API (`saleUnitsOf`, PR 1). |
+| CA-17 | Cumplido. El Gerente o el Administrador registra con fecha pasada y nota, y queda con esa fecha del negocio. Sin nota, 422 junto al campo. El Cajero no ve los campos (y la API le da 403). |
+| CA-20 | Cumplido en el servidor y en el HTML: venta completa sin JavaScript (prueba de punta a punta, con formularios reales), controles nativos navegables con teclado, foco visible del admin, alertas con texto y foco. Capturas a 360 px y 820 px sin desbordes. Falta la comprobación humana con teclado en un navegador (revisión manual). |
+| CA-21 | Cumplido: no cambian landings, menú público ni bot; la suite completa pasa. |
+| CA-1 a CA-9, CA-12 a CA-16, CA-18, CA-19 | Cubiertos en los PR 1 y 2; sin cambios. |
+
+### Validaciones ejecutadas
+
+- `npm run build:css`: correcto.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0, sin avisos (check-private-data: 990 archivos).
+- `npm test`: 0.
+  - landing-pages: 61 archivos y 1331 pruebas;
+  - api: 68 archivos y 930 pruebas;
+  - inventory-manager: 22 archivos y 346 pruebas.
+- `admin-sales-e2e.test.ts` (2 casos, procesos reales y MySQL): unos 7.7 s el archivo.
+- **Pruebas permanentes**, funcionales y en archivos existentes:
+  - `landing-pages/tests/integration/admin-sales-e2e.test.ts`. El caso del Cajero registra ahora la venta por el punto de venta, en lugar de usar el repositorio, y cubre: inicio en `/ventas/nueva`, CA-11, la alerta «faltan», el 303 con folio y cambio, el reenvío sin duplicar (CA-10) y la existencia que baja. Caso nuevo del Gerente: precio cambiado (409 y total vigente), captura diferida sin nota (422 en el campo) y con nota (fecha del negocio de ayer), y la clave reutilizada (409 con el folio).
+  - `inventory-manager/tests/unit/enhancements.test.ts`: dos casos de `sale-pos.js` (menos y más con tope 0-99 y total en vivo; saldo, cambio y botón oculto).
+- **Sonda temporal (borrada)** con la API real, MySQL y la semilla de desarrollo (inventario, Kardex y enlaces):
+  - paso 1 de los dos negocios: Birria con 2 filas por variante y 8 sin variante;
+  - cantidad 100, venta vacía, diferencia de pagos, «Calcular cambio» y «Volver a productos»;
+  - confirmación (303 `?ok=created&cambio=73500`), clave reutilizada y la captura diferida con fecha fuera de la ventana y sin nota;
+  - API detenida: 503 con «Reintentar».
+  - Capturas con Chrome sin interfaz, en un iframe de 360 px y de 820 px: sin desbordes, dos columnas en tableta, alerta con foco visible. Se corrigió la alineación del control de cantidad cuando la etiqueta ocupa dos líneas.
+
+**Medición R-4** (misma sonda, no versionada):
+
+- Entorno: semilla de desarrollo, 2 000 ventas de historia y ventas de 3 líneas de Molotes enlazadas a un Compuesto con receta (pieza ×1, orden ×2, otra pieza ×3).
+
+| Medición | p50 | p95 | Máximo | Respuestas |
+| --- | --- | --- | --- | --- |
+| API directa (`POST /api/v1/admin/ventas`), 1 cajero, 100 ventas | 20 ms | 27 ms | 37 ms | 201 en todas |
+| API directa, 5 cajeros a la vez, 40 ventas cada uno | 37 ms | 45 ms | 59 ms | 201 en las 200, sin 503; unas 131 ventas/s |
+| Punto de venta completo (`POST /ventas/nueva/cobro`: sesión y alta), 1 cajero, 100 ventas | 25 ms | 32 ms | 33 ms | 303 en todas |
+| Punto de venta, 5 cajeros a la vez | 38 ms | 45 ms | 67 ms | 303 en las 200 |
+
+- Objetivo cumplido: p95 < 300 ms con 1 cajero y < 1 s con 5.
+- 2 601 ventas con folios contiguos del 1 al 2 601.
+- `GET /ventas` (hoy, por el admin): 13 ms.
+
+### Archivos afectados
+
+- **Nuevos**:
+  - `restaurante/inventory-manager/src/controllers/sale-pos.ts`;
+  - `restaurante/inventory-manager/src/views/sales-pos.ts`;
+  - `restaurante/inventory-manager/src/views/pages/sale-{new,checkout,retry}.html`;
+  - `restaurante/inventory-manager/src/views/partials/sale-{alert,alert-item,business-option,late,product,product-list,step-segment,steps,summary-line,tag,unit}.html`;
+  - `restaurante/inventory-manager/public/js/modules/sale-pos.js`.
+- **Modificados**:
+  - `restaurante/inventory-manager/src/{app,routes}.ts`;
+  - `restaurante/inventory-manager/src/controllers/{admin,sales}.ts`;
+  - `restaurante/inventory-manager/src/views/{index,sales}.ts`;
+  - `restaurante/inventory-manager/public/js/main.js`;
+  - `restaurante/inventory-manager/tests/unit/enhancements.test.ts`;
+  - `restaurante/landing-pages/tests/integration/admin-sales-e2e.test.ts`;
+  - `restaurante/docs/{arquitectura,despliegue}.md` y `restaurante/README.md`;
+  - `.claude/CLAUDE.md`;
+  - este ticket.
+
+### Riesgos o pendientes
+
+- **Decisión del usuario:** las variantes del artículo enlazado se muestran como una fila con cantidad por variante, no como un selector (ver «Cambios realizados»).
+- **Fuera del alcance:** el detalle de la venta muestra la línea con el producto y la unidad, sin el nombre de la variante del inventario (pantalla del PR 2; la variante se guarda en `variantItemId`).
+- **No consultado:** el HTML de Stitch. La herramienta `download_file` del servidor de Stitch no estaba disponible en la sesión del agente, así que la implementación sigue la descripción del diseño y los cinco ajustes del prompt.
+- **No ejecutado en local:** el procedimiento de vuelta atrás de `despliegue.md` §6 (necesita las imágenes de producción anteriores a REQ-F-056). Lo que dice está comprobado en el código:
+  - `inventory-verify.ts` llama a `verifyDatabase` sin `allowNewerSchema`;
+  - antes de REQ-F-056, `reverseDocument` solo rechazaba `reversion` y `conteo`;
+  - un rol desconocido da 503, igual que con Cocina.
+- **Limpieza comprobada:** 0 bases `restaurante_test*`, ningún proceso de Vitest ni de servidores, un solo worktree. Se borraron la sonda y sus HTML y capturas del scratchpad.
+
+### Lista de revisión manual (usuario)
+
+1. Con un Cajero, en un móvil o a 360 px: entrar al admin lleva a «Nueva venta»; el indicador «Paso 1 de 3» no se corta; no hay barra inferior.
+2. Solo con teclado (Tab, flechas en los radios, Enter): elegir el negocio, escribir cantidades, «Revisar y cobrar», escribir los pagos, «Confirmar venta». El foco se ve en cada control y, tras un error, cae en la alerta.
+3. Con JavaScript: los botones menos y más (44 px), el total del pie y el cambio en vivo. Sin JavaScript (desactivado en el navegador): «Calcular cambio» y la venta completa.
+4. Pagos que no suman, cantidad 100, venta vacía y una variante de bebida (Birria) mezclando dos variantes en la misma venta. Confirmar que la fila por variante es aceptable (decisión pendiente).
+5. Doble toque en «Confirmar venta» y botón atrás tras confirmar: una sola venta en la lista.
+6. Como Gerente: captura diferida con fecha de ayer y nota; sin nota, el error junto al campo; el Cajero no ve esos campos.
+7. Tableta (768-1024 px): la lista de productos en dos columnas.
+8. Contraste de la marca «No disponible en la web» (ámbar sobre superficie) y de las alertas, y la consola del navegador sin errores.
+
+### Corrección de los defectos del QA del PR 3, ronda 1 (2026-12-09)
+
+Decisiones del usuario: DEF-005 «Corregir ahora (Recomendado)»; DEF-006 y DEF-007 «Corregir ambos (Recomendado)»; pruebas permanentes «Las siete (Recomendado)». Sin commit ni PR.
+
+**Cambios:**
+
+- **DEF-005 (CA-10, MAJOR):** la clave del envío ya no nace en `POST /ventas/nueva/resumen`. La genera `GET /ventas/nueva` (`randomUUID`, 122 bits aleatorios: no adivinable) y viaja oculta (`clave`) en el formulario del paso 1, en sus repintados con error, en «Volver a productos», en «Reintentar» y en el cobro. El resumen la exige (`/^[A-Za-z0-9_-]{16,64}$/`; ausente o inválida, 400). Así, atrás tras confirmar y reenviar el formulario del paso 1 vuelve al cobro con la misma clave: confirmar devuelve la venta ya registrada (303 al mismo detalle) o, si cambió el contenido (otros pagos o cantidades), el 409 existente «Esta venta ya se registró (folio N)» con «Empezar una venta nueva». La API guarda la clave por usuario (`${actorId}:venta:${requestId}`), así que no es compartible entre usuarios. Cambiar de negocio (formulario GET) o «Nueva venta» abre una venta nueva con otra clave. Archivos: `inventory-manager/src/controllers/sale-pos.ts`, `src/views/sales-pos.ts`, `src/views/pages/sale-new.html`; `README.md` y `docs/arquitectura.md` actualizados.
+- **DEF-006 (MINOR):** los campos de cantidad (`partials/sale-unit.html`) llevan el mismo contorno de foco que `field-input.html`: `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maiz` (sin colores nuevos).
+- **DEF-007 (TRIVIAL):** sin JavaScript, el radio no puede recargar la lista con HTML nativo sin cambiar el flujo (haría falta mezclar los dos formularios o pintar las dos listas), así que solo se ajustó la ayuda para que sea verdadera: «Para cambiar de negocio, márcalo y pulsa «Ver productos de este negocio»: se muestran sus productos y la venta empieza de nuevo.».
+
+**Pruebas permanentes (las siete), en `landing-pages/tests/integration/admin-sales-e2e.test.ts`** (archivo existente, dentro de sus dos casos, sin arrancar otra pila; el archivo tarda 7.4 s): (1) cobro con un campo desconocido, con una línea incompleta (`l.0.q` ausente) y con una línea saltada (`l.2.*` sin `l.1.*`) → 400, sin venta; (2) POST al cobro desde otro origen con el `_csrf` válido → 403, sin venta; (3) confirmar el cobro repintado tras un 422 y tras «Calcular cambio» → el mismo detalle, una venta; (4) recibido menor que el efectivo → 422 con el error en `#f-recibido-error`; (5) precio cambiado al repintar con «Calcular cambio» → 409 con el aviso; (6) cantidad 100 en el paso 1 → 422 con el error junto a su campo; (7) DEF-005: tras confirmar, reenviar el formulario del paso 1 y confirmar → el mismo detalle, `sale.count() = 1`. No había pruebas equivalentes (la mutación del QA las dejó vivas: MU-2, MU-3, MU-16, MU-6, MU-10, MU-8 y MU-5).
+
+**Cada prueba falla sin el cambio que protege** (mutación sobre una copia de `sale-pos.ts`, restaurada y comprobada con `cmp`):
+
+| Mutación | Resultado | Fallo |
+| --- | --- | --- |
+| M1a: cobro abierto a cualquier campo | muerto | `expected 303 to be 400` |
+| M1b: sin la comprobación de líneas saltadas | muerto (tras añadir el caso de la línea saltada; con solo la línea incompleta quedaba vivo, porque la cubre la validación por línea) | `expected 303 to be 400` |
+| M2: sin `assertSameOrigin` | muerto | `expected 303 to be 403` |
+| M3: clave nueva en cada repintado | muerto | `expected '/ventas/2…' to be '/ventas/1…'` |
+| M4: recibido menor que el efectivo aceptado | muerto | `expected 200 to be 422` |
+| M5: sin el aviso de precio cambiado al repintar | muerto | `expected 200 to be 409` |
+| M6: tope de la cantidad del paso 1 a 999 | muerto | el error llega de la API («de 1 a 99»), no del campo («de 0 a 99») |
+| M7: clave generada en el resumen (el código anterior, DEF-005) | muerto | `expected '/ventas/2…' to be '/ventas/1…'` |
+
+**Validaciones (desde `restaurante/`):** `npm run build:css` → 0; `npm run typecheck` → 0; `npm run lint` → 0 (sin errores ni avisos); `npm test` → 0 (landing-pages 61 archivos / 1331 pruebas, api 68 / 930, inventory-manager 22 / 346).
+
+**Limpieza:** 0 bases `restaurante_test*` en el MySQL de pruebas (comprobado en `information_schema.schemata`); ningún proceso de Vitest ni servidor; `git worktree list` solo con el árbol principal; borrados el script de mutación, la copia de `sale-pos.ts` y el log en el scratchpad. Las evidencias del QA (`qa/rq1-results.json` y capturas) no se tocaron: son del QA.
+
+**Criterios:** CA-10 corregido (doble toque, recarga, reenvío tras atrás, repintados y clave reutilizada → una sola venta); CA-20 con el foco de las cantidades corregido. Pendiente para el QA: repetir RQ-1 y el foco en el navegador.
+
+
 ## QA Action Plan
 
 PR 1 (dominio y persistencia), ronda 1. Fuentes: este ticket, `.claude/CLAUDE.md`, `.claude/rules/`, `git status`/`git diff` del árbol sin commit (base `main` `dc59ea7`) y lecturas dirigidas del código nuevo. CodeGraph solo indexa `main`: el código nuevo (`core/sales`, `outflow-plan.ts`, `prisma-sales-store.ts`, la migración y las pruebas nuevas) se revisó con Read/Grep por rangos. NotebookLM no se consultó: el requisito y el plan técnico aprobados son de hoy y viven en este ticket.
@@ -1618,6 +1785,583 @@ Los archivos sin seguimiento `admin-sales-api.test.ts` y `admin-sales-e2e.test.t
 
 **Resultado final de la ronda 2:** QA_APPROVED. Queda como revisión manual del usuario la parte de navegador (V-1, teclado y foco, contraste y consola).
 
+## QA Action Plan — PR 3
+
+PR 3 (punto de venta y cierre), ronda 1. Fuentes: este ticket (RF-11, CA-10, CA-11, CA-17, CA-20, CA-21, «Implementation Result — PR 3» y su lista de revisión manual; los QA de los PR 1 y 2 no se repiten), `.claude/CLAUDE.md`, `.claude/rules/`, `git status` y `git diff` del árbol sin commit (rama `feature/REQ-F-056-ventas-pos`, base `main` `ad80d12`) y CodeGraph sobre `controllers/sale-pos.ts`, `views/sales-pos.ts`, `public/js/modules/sale-pos.js` y los cambios de `sales.ts`, `admin.ts` y `routes.ts`; las plantillas `sale-*.html`, con lectura directa. `prompt.md` (sin seguimiento) no forma parte del cambio. NotebookLM no se consultó: el requisito, el diseño aprobado y las decisiones viven en este ticket y son de hoy. Decisiones del usuario que se toman como requisito: la fila por variante del artículo enlazado (en lugar del selector) y los cinco ajustes del diseño de Stitch (indicador «Paso N de 3» en fila propia, sin barra inferior, selección con marca además del color, paso 3 como aviso en el detalle y tableta en dos columnas).
+
+### Objetivo
+
+Comprobar con evidencia que el punto de venta en tres pasos registra ventas correctas sin JavaScript y con JavaScript, para Cajero, Gerente y Administrador, que resiste el doble envío, la recarga y el botón atrás (CA-10), que solo ofrece lo vendible del negocio elegido (CA-11), que la captura diferida es solo de administradores y gerentes (CA-17), que es usable solo con teclado y a 360 px con errores anunciados que no dependen del color (CA-20), y que nada fuera de `inventory-manager` cambia (CA-21).
+
+### Requisito bajo prueba
+
+RF-11 (interfaz) y, en lo que la pantalla añade, RF-2 (pasos y líneas), RF-3 (pagos y cambio sin guardarse, P-5), RF-6 (doble envío), RF-9 (permisos del punto de venta), DA-1 (negocio propuesto y cambiable), DA-3 (variante obligatoria, resuelta con una fila por variante), DA-5 (no disponible con marca) y DA-6 (captura diferida). La lógica de dominio y de la API ya validada en los PR 1 y 2 no se repite; se usa como oráculo.
+
+### Criterios de aceptación
+
+| Criterio | Pruebas |
+| --- | --- |
+| CA-10 | F-6, F-7, N-8, N-9, RQ-1, V-3; MU-6, MU-7, MU-15 |
+| CA-11 | F-1, F-2, N-4; MU-1 |
+| CA-17 | F-8, N-10, N-11, P-3; MU-13, MU-14 |
+| CA-20 | F-1 a F-5 sin JS (S-1), A11Y-1 a A11Y-6, V-1, V-2; MU-21 |
+| CA-21 | R-1 a R-5 |
+| CA-18 y CA-19 (en las rutas nuevas) | P-1, P-2, C-1 a C-3; MU-12, MU-16 |
+| Formularios cerrados y privacidad (`.claude/rules/formularios.md`, RF-7, RF-9) | N-1 a N-7, PR-1, L-1; MU-1 a MU-5 |
+
+### Riesgos identificados
+
+- **RQ-1 (CA-10, botón atrás).** Las páginas dinámicas llevan `Cache-Control: no-store` y el paso 2 es la respuesta a un `POST /ventas/nueva/resumen`. Tras confirmar, el botón atrás puede ofrecer «reenviar el formulario»: el reenvío vuelve a ejecutar `review`, que genera una clave nueva (`randomUUID`), y un segundo «Confirmar venta» registraría otra venta. Se reproduce en sonda y en Chrome (V-3). Si ocurre, se informa con la evidencia; si no es evidente que CA-10 lo cubre (el cajero confirma dos veces de forma explícita), se clasifica como `REQUIREMENT_AMBIGUITY` y se pregunta.
+- **RQ-2 (DA-1, sin JS).** El selector de negocio es un formulario GET aparte: si el cajero marca otro negocio y no pulsa «Ver productos de este negocio», el formulario de productos sigue enviando el negocio oculto anterior. Se comprueba qué se registra y si la pantalla lo deja claro (F-1).
+- **RQ-3.** El controlador del punto de venta no tiene pruebas unitarias; solo lo cubren los dos casos de `admin-sales-e2e.test.ts`. Las mutaciones miden ese hueco.
+- **RQ-4.** Los campos `q.<unidad>` aceptan claves `v:.+` arbitrarias que vuelven a pintarse (valores y errores): riesgo de inyección en el HTML o de ids inválidos (N-5).
+- **RQ-5.** El parámetro `cambio` del detalle viene de la URL: solo se pinta si es un entero; se comprueba que no se puede inyectar texto (N-12).
+- **RQ-6.** 360 px: la ventana de Chrome de escritorio puede no bajar de unos 500 px; para 360 px se usa un iframe de 360 px en la pestaña o Chrome sin interfaz (A-6).
+
+### Pruebas funcionales
+
+Con `api` e `inventory-manager` reales contra una base sembrada (A-3 y A-4), salvo que se diga otra cosa:
+
+- **F-1. Paso 1.** `GET /ventas/nueva` para cada rol de ventas: «Paso 1 de 3 · Productos», negocio propuesto del día (DT-11: martes a viernes Molotes, sábado y domingo Birria, lunes el último usado; con fecha simulada en la API) marcado con radio y «Propuesto para hoy»; `?negocio=birria` cambia la lista; `?negocio=otro` → 404. RQ-2.
+- **F-2. Lista de productos (CA-11).** Solo los del negocio elegido (ningún id del otro negocio en el HTML); el producto sin precio no aparece; el «no disponible» aparece con la marca «No disponible en la web» y su campo; Molotes con pieza y orden como filas distintas (DA-4); una fila por variante activa del padre enlazado, ninguna para variantes inactivas.
+- **F-3. Paso 2.** Resumen con precios y total del servidor; Efectivo con el total de inicio; pagos mixtos (Efectivo 100 + Tarjeta 160 sobre 260); «faltan/sobran» de la API con la diferencia; «Calcular cambio» (efectivo recibido mayor, igual y menor que el pago en efectivo; recibido sin pago en efectivo); «Volver a productos» conserva las cantidades.
+- **F-4. Confirmación.** 303 al detalle con «Venta registrada, folio N.», el cambio si se calculó y «Nueva venta»; la venta en la lista de hoy y en el Kardex con su documento; la existencia baja; ni lo recibido ni el cambio se guardan (P-5: no están en la respuesta de la API ni en la base).
+- **F-5. Mezcla de variantes (decisión del usuario).** 2 de una variante y 1 de otra en la misma venta → dos líneas con su `variantItemId`, y salidas de cada variante.
+- **F-6. Doble toque (CA-10).** Dos `POST /ventas/nueva/cobro` iguales y simultáneos (sin JS) → una venta y un documento, ambos 303 al mismo detalle. Con JS, el `data-submit-guard` deshabilita el botón tras el primer envío (V-2).
+- **F-7. Recarga (CA-10).** Reenviar el `POST` de confirmación después del 303, recargar el detalle y recargar un cobro con error (422) y luego confirmar → una sola venta.
+- **F-8. Captura diferida (CA-17).** Gerente y Administrador: fecha de ayer y nota → la venta con la fecha del negocio de ayer; sin nota → 422 junto al campo; fecha futura o fuera de la ventana de 31 días → error junto al campo; nota de 401 caracteres → error.
+- **F-9. Estados de error.** Precio cambiado entre el paso 1 y el 2 (409 con el total vigente y el aviso; también si cambia entre dos «Calcular cambio»); producto eliminado o despublicado entre pasos (vuelve al paso 1 con el error en la línea); API detenida en cada paso (503 «Reintentar» con lo escrito, y el reintento con la API de vuelta registra una sola venta).
+- **F-10. Inicio del Cajero.** `/` redirige a `/ventas/nueva`; administrador y gerente conservan su inicio; «Nueva venta» en la lista de ventas para los tres roles.
+
+### Pruebas negativas y casos límite
+
+- **N-1.** Paso 1 con un campo desconocido, `q.` con clave que no es de unidad, `qv.0.x` o una clave de 65 caracteres → 400 sin escribir.
+- **N-2.** Paso 2 con un campo desconocido, `l.N` incompleto (falta `u`, `q` o `v`), líneas saltadas (`l.0` y `l.2`), 61 líneas, `negocio` inválido, `clave` corta o con caracteres no permitidos, `total` no numérico → 400.
+- **N-3.** Cantidades: vacío y 0 se ignoran; 1 y 99 pasan; 100, −1, 1.5, `1e1` y texto → 422 junto al campo, con la alerta que enlaza al campo; venta vacía → 422 «Agrega al menos un producto».
+- **N-4.** Paso 2 con una unidad de otro negocio, una variante que no es del padre o una línea sin variante de un padre (manipuladas) → error de la API en la línea, de vuelta al paso 1, sin venta.
+- **N-5.** Inyección: claves `v:` con `<`, `"` y `&` en el nombre del campo y en el valor; el HTML de vuelta se escapa y los ids siguen siendo válidos.
+- **N-6.** `total` oculto rebajado → 409 con el total vigente, sin venta al precio manipulado.
+- **N-7.** Cuerpos por encima de 32 KB (paso 1) y 16 KB (paso 2) → 413 sin escribir.
+- **N-8.** Clave reutilizada con otro contenido → 409 «Venta ya registrada» con el folio, «Empezar una venta nueva» y «Ver las ventas de hoy».
+- **N-9.** Botón atrás desde el detalle al cobro y «Confirmar venta» otra vez → mismo detalle, una venta. RQ-1 (reenvío del paso 1 al 2 tras confirmar).
+- **N-10.** Cajero que envía `fecha`, `nota` o ambos → 403 sin venta.
+- **N-11.** Pagos: importes con 3 decimales, negativos, `$1,000.00`, más de 7 cifras, solo espacios → error junto al campo; todos vacíos → error de la API.
+- **N-12.** `GET /ventas/:id?ok=created&cambio=<texto>` → sin «Cambio»; `cambio=999` → cosmético, se informa.
+- **N-13.** Sesión caducada en el paso 2 → acceso y vuelta a `/ventas/nueva`; API sin respuesta al validar la sesión → «Reintentar» con lo escrito.
+- **N-14.** Medianoche en `BUSINESS_TIMEZONE` entre el paso 1 y la confirmación: la fecha del negocio es la del momento de confirmar (con reloj simulado en la API, si el soporte de la sonda lo permite).
+
+### Permisos, CSRF y privacidad
+
+- **P-1.** Editor y Cocina/Producción: `GET /ventas/nueva`, `POST /ventas/nueva/resumen` y `POST /ventas/nueva/cobro` → 403 y sin «Ventas» en el menú; sin sesión → acceso (GET) o 401/acceso (POST) sin escribir.
+- **P-2.** Cajero, Gerente y Administrador: el flujo completo (F-1 a F-4).
+- **P-3.** El Cajero no ve los campos de captura diferida (CA-17) en el HTML.
+- **C-1.** `POST` sin `_csrf`, con un token de otra sesión o con un `Origin` ajeno → rechazo sin escribir, en ambos `POST`.
+- **C-2.** Orden de comprobaciones: formulario cerrado (400) y origen antes que la sesión; se documenta el orden real.
+- **C-3.** La clave de idempotencia de un usuario usada por otro → venta distinta (DT-3), sin fuga del folio ajeno.
+- **PR-1.** El HTML de los pasos 1 y 2 y de los errores para el Cajero no lleva costos, CPP, costo de lo vendido ni datos de inventario (texto, atributos `data-*` ni campos ocultos).
+- **L-1.** Logs de `api` e `inventory-manager` durante F-3 a F-9: ningún importe, nota, cantidad, nombre visible, contraseña ni token de sesión o CSRF; se listan los eventos nuevos (`sale_price_changed`, `sale_key_reused`, `api_unavailable`) y sus campos.
+
+### Pruebas responsive
+
+Viewports 360×800 (CA-20), 375×812, 768×1024 y 1440×900 (A-5 y A-6), en los pasos 1 y 2, el detalle con el aviso y las páginas de error:
+
+- **V-1.** Sin desbordamiento horizontal (`scrollWidth` ≤ `innerWidth`); «Paso N de 3» sin cortes en su fila; sin barra inferior; pie fijo con piezas, total y «Revisar y cobrar» alcanzable y sin tapar el último producto; controles de 44 px (radios, cantidades, menos y más); dos columnas desde 768 px y una en 360/375; tabla del resumen sin cortes.
+- **V-2.** Con JS: menos y más (tope 0 a 99), total del pie en vivo, saldo y cambio en vivo, «Calcular cambio» oculto, bloqueo del doble envío. Sin JS (S-1 en jsdom y A-6 en Chrome sin interfaz con JS desactivado): botones menos y más ocultos, «Calcular cambio» visible y la venta completa.
+- **V-3.** Botón atrás real tras confirmar (RQ-1) y recarga del detalle, en Chrome.
+
+### Pruebas de accesibilidad
+
+En el HTML servido (jsdom en sonda) y en el navegador:
+
+- **A11Y-1.** Un solo `h1` por pantalla y jerarquía sin saltos; landmarks del admin; `fieldset` y `legend` en negocio, pagos, cambio y captura diferida; tabla con `caption` y `th` con `scope`.
+- **A11Y-2.** Cada cantidad con etiqueta que incluye producto y unidad; botones menos y más con nombre accesible propio y `type="button"`; `output` del cambio y saldo con `aria-live`.
+- **A11Y-3.** Errores: alerta con `role="alert"`, icono y texto, foco al cargar; cada campo con `aria-invalid` y `aria-describedby` al mensaje; los enlaces de la alerta llevan a su campo; la marca «No disponible» y la selección del negocio no dependen solo del color.
+- **A11Y-4.** Solo teclado en Chrome (lista de revisión 2): Tab, flechas en los radios, Enter en una cantidad (envía «Revisar y cobrar») y en un pago (envía el primer botón del formulario: «Calcular cambio»), «Confirmar venta»; foco visible en cada control; orden de foco lógico.
+- **A11Y-5.** axe-core (A-7) en los pasos 1 y 2, con y sin errores, y en el detalle con el aviso: sin infracciones `serious` ni `critical`; las `moderate` se informan.
+- **A11Y-6.** Contraste de la marca ámbar, los textos `text-masa` sobre superficie y las alertas (axe y tokens del `@theme`).
+
+### Pruebas UX/UI
+
+Contra el diseño aprobado en Stitch (proyecto 7363205880969846098, pasos 1 y 2) y sus cinco ajustes, con la fila por variante como decisión del usuario. `_stich_source_/` no tiene esta pantalla. Si el servidor de Stitch está disponible en la sesión, solo se consultan las capturas de esas dos pantallas (lectura, sin enviar datos); si no, se compara con la descripción del ticket y lo que no se pueda comprobar queda en la revisión manual del usuario. Se revisan: elementos y textos, pie fijo, radios grandes, cifras tabulares, tokens del admin (colores, tipografía y espaciado) y que no aparezcan componentes inventados.
+
+### Pruebas de performance
+
+- **PF-1.** Revisión de la medición R-4 del agente (metodología, entorno, conteos y que las 200 respuestas concurrentes fueran 201/303). Repetición en una base de A-3 con 2 000 ventas de historia: `POST /ventas/nueva/cobro` con 1 cajero (100 ventas) y 5 a la vez (40 cada uno), p50, p95 y máximo, folios contiguos y sin 503. Objetivo del plan: p95 < 300 ms con 1 y < 1 s con 5. Un incumplimiento es hallazgo, no bloqueo (`rendimiento.md`).
+- **PF-2.** Peso de `sale-pos.js` y del CSS compilado (gzip) frente al presupuesto del admin (JS < 300 kB, CSS < 50 kB); peticiones de la página; consola sin errores (A-5).
+
+### Pruebas de regresión
+
+- **R-1.** `npm run build:css`, `npm run typecheck`, `npm run lint` y `npm test` completos desde `restaurante/`, con sus conteos.
+- **R-2.** CA-21: `git diff main` y `git status` sin cambios en `landing-pages/src`, `landing-pages/public`, `api/`, `packages/` (menú público, bot y catálogo incluidos). En Q1 ya se vio vacío; se repite en Q2. Las pruebas de landings, del menú público y del bot pasan dentro de R-1.
+- **R-3.** Pantallas de ventas del PR 2 (lista, detalle, anulación, pendientes, enlaces): solo cambian «Nueva venta» en la lista y el aviso `ok=created` del detalle; `ok=cancelled` sigue igual.
+- **R-4.** Inicio de administrador, editor, gerente y cocina sin cambios; el del Cajero pasa a `/ventas/nueva` (lo pedía el plan).
+- **R-5.** `main.js`: `initSubmitGuard` e `initReorder` siguen funcionando con `initSalePos` cargado (pruebas de `enhancements.test.ts`) y `sale-pos.js` no actúa fuera de sus formularios.
+- Documentación: `README.md`, `arquitectura.md`, `despliegue.md` §6 y `.claude/CLAUDE.md` §8 coinciden con lo implementado (rutas, roles y procedimiento). El procedimiento de vuelta atrás de §6 se revisa contra el código; no se ejecuta (necesita imágenes de producción).
+
+### Pruebas automatizadas
+
+Existentes: `landing-pages/tests/integration/admin-sales-e2e.test.ts` (2 casos con procesos reales y MySQL) y `inventory-manager/tests/unit/enhancements.test.ts` (2 casos de `sale-pos.js`); toda la suite en R-1.
+
+**Sondas temporales** (A-1; no se commitean y se borran al terminar): F-1 a F-10, N-1 a N-14, P-1 a P-3, C-1 a C-3, PR-1, L-1 y S-1 (el flujo completo con formularios reales y sin JS, siguiendo solo los `action`, `name` y botones del HTML servido, en jsdom). Si una sonda encuentra un defecto o un comportamiento sin prueba permanente, se propone como prueba funcional en el archivo existente más barato; no se añade sin la aprobación del usuario.
+
+**Mutaciones** (A-2, en una copia desechable del árbol; cada mutante solo; se ejecutan `admin-sales-e2e.test.ts`, la suite de `inventory-manager` y, si aplica, las sondas; se revierte). Un mutante vivo es un hueco que se informa:
+
+- MU-1 `stepOneAllowed` acepta cualquier campo; MU-2 `checkoutAllowed` acepta cualquier campo; MU-3 sin la comprobación de `l.N` completas; MU-4 `readCheckout` acepta cantidad 0 o 100; MU-5 `readStepOne` acepta 100;
+- MU-6 la clave se genera en cada repintado del cobro; MU-7 la confirmación usa una clave nueva en lugar de la oculta; MU-8 sin el aviso de precio cambiado (total vigente distinto del visto); MU-9 cambio calculado sobre el total y no sobre el efectivo; MU-10 sin el error de recibido menor que el efectivo;
+- MU-11 los errores de pago al mensaje general; MU-12 sin la comprobación de `SALES_ROLES` en el punto de venta; MU-13 la captura diferida visible para el Cajero; MU-14 `soldAt` y `lateNote` no se envían; MU-15 sin la rama `IDEMPOTENCY_KEY_REUSED`; MU-16 sin `assertSameOrigin` en `readForm`;
+- MU-17 el inicio del Cajero vuelve a `/ventas`; MU-18 el aviso del detalle pinta `cambio` sin validarlo; MU-19 `sale-pos.js` sin el tope 0-99; MU-20 saldo con el signo invertido; MU-21 los errores de línea de la API al mensaje general (sin ir junto al campo); MU-22 `parsePesos` del servidor acepta 3 decimales.
+
+### Pruebas en navegador
+
+Claude in Chrome (A-5), en el único Chrome conectado: `tabs_context_mcp`, una pestaña nueva hacia `127.0.0.1`, cerrada al terminar. Flujo de la lista de revisión manual 1 a 8 con Cajero y Gerente; V-1 a V-3, A11Y-4 a A11Y-6 y consola. No se pulsa nada que abra diálogos del navegador. Si la extensión no responde tras 2 o 3 intentos, la parte visual queda como revisión manual del usuario.
+
+### Evidencia requerida
+
+Salida de cada comando (código de salida, conteos y duraciones); resultado de las sondas por caso; tabla de permisos (ruta × rol: esperado y real); tabla de mutantes (muerto o vivo y qué prueba lo mata); líneas de log de L-1 sin datos privados; números de PF-1 y PF-2; capturas y texto de página de V-1 a V-3 y A11Y-4; salida de axe; resultado de RQ-1 y RQ-2; y la comprobación de limpieza.
+
+### Autorizaciones que se piden (cada una por separado)
+
+- **A-1. Sondas temporales** con prefijo `qa-req-f-056-pr3-`, en `landing-pages/tests/integration/` (dentro del alcance del QA) y también en `inventory-manager/tests/` (fuera de él: se pide permiso expreso), borradas al terminar.
+- **A-2. Mutaciones** MU-1 a MU-22 en una copia desechable del árbol en el scratchpad (con sus `node_modules`), borrada al terminar.
+- **A-3. Bases desechables** `restaurante_test_qa_pr3*` en el MySQL de pruebas (además de las de `makeDatabase()`), con la semilla de desarrollo y 2 000 ventas de historia para PF-1, borradas al terminar.
+- **A-4. Servidores locales**: `api` e `inventory-manager` de la rama solo en `127.0.0.1` con puertos libres, contra una base de A-3, capturando sus logs (L-1) y deteniéndolos al terminar.
+- **A-5. Chrome** (Claude in Chrome, el único conectado): una pestaña nueva hacia `127.0.0.1`, cerrada al terminar.
+- **A-6. Chrome sin interfaz** local con perfil temporal, para 360 px exactos y para la venta sin JavaScript (JS desactivado), cerrado al terminar y su perfil borrado.
+- **A-7. axe-core**: descargar el paquete con `npm pack axe-core` en una carpeta propia del scratchpad (no se añade al proyecto) e inyectarlo en la pestaña de A-5 y en A-6; borrado al terminar.
+- **A-8. Worktree de `main` con `npm ci`** (opcional; recomendación: **no hace falta**). En Q1, `git diff main` no muestra ningún cambio en `landing-pages/src`, `landing-pages/public`, `api/` ni `packages/`: el código de landings, menú público y bot es idéntico al de `main`, y sus pruebas corren en R-1. Solo se usaría si el usuario quiere comparar el HTML servido de las landings; se retiraría al terminar.
+
+### Criterios de aprobación
+
+- CA-10, CA-11, CA-17, CA-20 y CA-21 en PASS con evidencia, y CA-18 y CA-19 en PASS en las rutas nuevas.
+- Sin defectos `BLOCKER` ni `CRITICAL`; los `MAJOR`, solo con decisión del usuario.
+- `build:css`, `typecheck`, `lint` y `npm test` en 0.
+- Sin datos privados en logs ni costos en el HTML del Cajero.
+- Si A-5 y A-6 no se autorizan o fallan, la parte visual queda como revisión manual del usuario; como CA-20 depende en parte del navegador (teclado y 360 px), en ese caso el resultado sería `NEEDS_USER_DECISION`, salvo que la evidencia de jsdom y Chrome sin interfaz baste para lo que se puede automatizar.
+- Limpieza comprobada: sin bases `restaurante_test*` sobrantes, sin procesos ni puertos, un solo worktree, sin archivos `qa-*` y sin pestañas abiertas.
+
+## QA Report — PR 3
+
+### Ronda
+
+1 (2026-12-09). Plan aprobado por el usuario: "Aprobar plan". Autorizaciones: A-1 a A-4 ("Autorizar las cuatro (Recomendado)"), A-5 a A-7 ("Autorizar las tres (Recomendado)") y A-8 no ("No hacerlo (Recomendado)"). Rama `feature/REQ-F-056-ventas-pos`, árbol sin commit, base `main` `ad80d12`. No se modificó código de producción.
+
+### Pruebas ejecutadas
+
+- **R-1, regresión completa (desde `restaurante/`).**
+  - `npm run build:css`: 0.
+  - `npm run typecheck`: 0.
+  - `npm run lint`: 0 (check-private-data, 990 archivos; ESLint `--max-warnings 0`).
+  - `npm test`: 0, con 61 archivos y 1331 pruebas, 68 y 930, y 22 y 346, en los tres workspaces.
+- **Sonda funcional** `landing-pages/tests/integration/qa-req-f-056-pr3-pos.test.ts` (A-1, borrada).
+  - Procesos reales `api` e `inventory-manager` en `127.0.0.1` contra MySQL, sembrados con la semilla de desarrollo: inventario, Kardex y enlaces.
+  - Usuarios Cajero ×2, Gerente, Editor y Cocina.
+  - 8 casos, unos 10 s.
+- **Sonda de caída y rendimiento** `qa-req-f-056-pr3-outage-perf.test.ts` (A-1, A-3 y A-4, borrada).
+  - La API se corta con el proxy TCP de `tests/support/tcp-proxy.ts`, sin reiniciarla.
+  - R-4 con 2 000 ventas de historia.
+- **Navegador.**
+  - Claude in Chrome (A-5) no se pudo usar: la extensión informó de **dos** Chrome conectados («Browser 1» y «Browser 2») y exige que el usuario elija uno. El subagente no puede preguntar, así que no eligió ninguno.
+  - Toda la parte visual, de teclado, sin JS, de axe y del botón atrás real se hizo con **Chrome sin interfaz** (A-6): perfil temporal y protocolo DevTools desde un script del scratchpad.
+  - La pila para el navegador se mantuvo con una sonda de espera (`qa-req-f-056-pr3-hold.test.ts`, borrada).
+- **axe-core 4.14.1** (A-7), con `npm pack` en el scratchpad, inyectado en Chrome sin interfaz (borrado).
+- **Mutaciones MU-1 a MU-22** (A-2), en una copia APFS del árbol en el scratchpad (borrada).
+  - Por mutante: `admin-sales-e2e.test.ts`, la suite completa de `inventory-manager` y la sonda funcional, comparada con una ejecución base.
+- **No repetido ni ejecutado.**
+  - A-8 (worktree de `main`), por decisión del usuario.
+  - N-14 (medianoche entre los pasos): la `api` no acepta reloj simulado por entorno. Lo cubre CA-9 en core (PR 1); el punto de venta no calcula fechas.
+  - El procedimiento de `despliegue.md` §6 no se ejecutó (necesita imágenes de producción); se revisó contra el código (ver «Regresión»).
+
+### Criterios de aceptación
+
+| Criterio | Resultado | Evidencia |
+| --- | --- | --- |
+| CA-10 | **BLOCKED (decisión del usuario)** | Pasa el doble toque simultáneo (2 POST → 303 al mismo detalle, 1 venta). Pasan la recarga del POST confirmado (mismo detalle, 0 ventas nuevas), la recarga de un cobro con error (422 ×2, la clave se conserva, 1 venta) y la clave reutilizada (409 «Esta venta ya se registró (folio N)…» con «Empezar una venta nueva» y «Ver las ventas de hoy»). **Atrás desde el detalle más «Reenviar formulario» más «Confirmar venta» crea una segunda venta** (DEF-005). |
+| CA-11 | PASS | Molotes: 17 campos, ninguno de Birria. El producto sin precio no aparece. El «no disponible» aparece con «No disponible en la web» y se vende. Pieza y orden en filas separadas. Birria: 8 unidades simples y una fila por variante activa del padre enlazado («Coca-Cola Vidrio · Refresco Coca-Cola 600 ml» y «· Refresco Mundet 600 ml»). |
+| CA-17 | PASS | Gerente y Administrador ven la fecha (`datetime-local`) y la nota (`maxlength` 400). Con fecha de ayer y nota → 303, `business_date` = ayer y la nota guardada. Sin nota → 422 en `#f-nota-error`. Fecha futura, de 40 días atrás o solo nota → 422 en `#f-fecha-error`. Nota de 401 → 422. El Cajero no ve los campos; si los envía (fecha, nota o ambas) → 403 «No puedes registrar una venta con otra fecha.», sin venta. |
+| CA-20 | PASS, con DEF-006 (MINOR) | Venta completa **sin JS** a 360 px solo con teclado en Chrome sin interfaz: acceso, cantidad, Enter → paso 2, «Efectivo recibido» + Enter → «Calcular cambio» ($365.00), «Confirmar venta» → «Venta registrada, folio 2. Cambio: $365.00.». También con JS y teclado a 360 px. Sin desbordamiento horizontal a 360, 375, 768 y 1440 (`scrollWidth` = ancho). Errores con `role="alert"`, icono, texto y foco al cargar (el elemento activo es la alerta), `aria-invalid` y `aria-describedby`, y un enlace al campo. axe: 0 infracciones en 6 pantallas. El foco de los campos de cantidad es débil: DEF-006. |
+| CA-21 | PASS | `git diff main` y `git status` sin cambios en `landing-pages/src`, `landing-pages/public`, `api/` ni `packages/`; las pruebas de landings, menú público y bot pasan en R-1. |
+| CA-18 y CA-19 (rutas nuevas) | PASS | Editor y Cocina: GET, resumen y cobro → 403 «No tienes permiso para registrar ventas.», sin «Ventas» en su menú. Sin sesión → acceso (303 con `next`). Sin `_csrf`, con el `_csrf` de otro cajero o con `Origin` ajeno → 403 en resumen y en cobro, 0 ventas. La misma clave usada por otro cajero → otra venta (C-3). |
+
+### Defectos encontrados
+
+#### DEF-005 (REQUIREMENT_AMBIGUITY sobre CA-10; si se confirma, MAJOR)
+
+- **Criterio de aceptación afectado:** CA-10 («el botón atrás después de confirmar… una sola venta»), RF-6.
+- **Descripción:**
+  - El paso 2 es la respuesta a `POST /ventas/nueva/resumen`, y la clave de la venta (`randomUUID`) se genera en ese POST.
+  - Tras confirmar, el botón atrás del navegador lleva a ese POST. Chrome muestra «Confirm Form Resubmission» (las páginas llevan `no-store`).
+  - Si el cajero reenvía el formulario, el servidor genera **otra** clave. Al pulsar «Confirmar venta» se registra una segunda venta igual, con su documento y sus salidas de inventario.
+- **Pasos para reproducir (Chrome sin interfaz, 375 px):**
+  1. Cajero → «Nueva venta» → cantidad 1 → «Revisar y cobrar» → «Confirmar venta» (`/ventas/3?ok=created`).
+  2. Atrás → página «Confirm Form Resubmission».
+  3. Recargar (reenviar) → «Paso 2 de 3», con una clave distinta.
+  4. «Confirmar venta» → `/ventas/4?ok=created`.
+  5. La lista muestra los folios 3 y 4, los dos de $45.00.
+
+  Mismo resultado con la sonda HTTP: reenviar el POST del paso 1 tras confirmar y confirmar → 2 ventas.
+- **Resultado esperado según CA-10:** una sola venta.
+- **Resultado actual:** dos ventas. Hacen falta dos acciones explícitas después de «atrás»: reenviar el formulario y volver a confirmar.
+- **Evidencia:** `/private/tmp/claude-501/s/272227893274/scratchpad/qa/rq1-results.json`, `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/rq1-simple-back.png` y `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/rq1-simple-resubmitted.png`.
+- **Impacto:** venta e inventario duplicados. Se corrige anulando la venta (solo Administrador o Gerente).
+- **Recomendación:** que el reenvío del paso 1 tras confirmar no pueda producir una venta nueva sin que el cajero lo sepa. Por ejemplo, una clave que no cambie para el mismo envío del paso 1, o un aviso de «esta venta ya se registró». Lo decide `senior-fullstack`.
+- La README («el botón atrás no duplican la venta») debe quedar coherente con la decisión.
+
+#### DEF-006 (MINOR)
+
+- **Criterio de aceptación afectado:** CA-20 y RF-11 («foco visible»).
+- **Descripción:**
+  - Los campos de cantidad (`sale-unit.html`) usan `focus:border-adobo focus:ring-0` sin el contorno `focus-visible:outline-maiz` que llevan los campos del admin (`field-input.html`) y los botones menos y más.
+  - Con el teclado, el foco solo cambia el borde de `#ab8985` a `#c2410c`, un tono más oscuro (contraste entre ambos ≈ 1.9:1). El contorno calculado es transparente.
+- **Pasos para reproducir:** a 375 px, Tab desde el botón «−» al campo «Pieza».
+- **Resultado esperado:** foco tan visible como en el resto de campos del admin.
+- **Resultado actual:** borde naranja oscuro fino. Es visible, pero menos destacado que sin foco.
+- **Evidencia:** `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/focus-qty-tab.png` frente a `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/focus-qty-none.png`. Sondeo del foco: `outline: solid 2px rgba(0,0,0,0)` en el campo y `solid 2px rgb(234,179,8)` en los botones.
+- **Impacto:** a un cajero que usa el teclado le cuesta ver en qué cantidad está. Existe alternativa (el cursor de texto).
+- **Recomendación:** dar a los campos de cantidad el mismo indicador de foco que los demás campos del admin.
+
+#### DEF-007 (TRIVIAL)
+
+- **Criterio de aceptación afectado:** ninguno; es de UX (DA-1).
+- **Descripción:**
+  - El selector de negocio es un formulario GET aparte. Marcar otro radio (con clic o con flechas) no cambia la lista: hay que pulsar «Ver productos de este negocio».
+  - El radio marcado («Birria») puede no coincidir con la lista mostrada («Productos de Molotes»), y la venta se registra con el negocio de la lista (campo oculto).
+  - La ayuda dice «Si cambias de negocio, se muestran sus productos…».
+- **Evidencia:** en Chrome sin interfaz, la flecha abajo en los radios dejó marcado `birria` con `?negocio=molotes` en la URL y la lista de Molotes (RQ-2).
+- **Impacto:** bajo. El encabezado «Productos de …» y el resumen «Resumen · Molotes» dicen el negocio real.
+- **Recomendación:** que la ayuda diga que hay que pulsar el botón o, con JS, que la lista cambie al elegir. Sin JS, el botón ya existe.
+
+Observación sin defecto: en las tres pantallas, la consola muestra el bloqueo por CSP de `fonts.googleapis.com` en la conexión de precarga. Ya existía (`layout.html` y `app.ts` no cambian en ese punto respecto a `main`) y no es de este PR.
+
+### Riesgos verificados (RQ-1 a RQ-6)
+
+- **RQ-1:** reproducido (DEF-005).
+- **RQ-2:** confirmado como DEF-007 (TRIVIAL).
+- **RQ-3:** las pruebas permanentes matan 9 de 22 mutantes (ver «Cobertura»).
+- **RQ-4:** sin inyección.
+  - Una clave `q.p1:v:<img src=x onerror=alert(1)>"&` → 422 con el error de la API y sin `<img` en el HTML.
+  - Una cantidad `"><script>…` → 422, escapada.
+  - Ningún `id` con espacios.
+- **RQ-5:** `?cambio=<b>hola` no se pinta. `?cambio=999` pinta «Cambio: $9.99.» (cosmético; solo ve el detalle quien ya tiene acceso).
+- **RQ-6:** 360 px exactos en Chrome sin interfaz (`Emulation.setDeviceMetricsOverride`).
+
+### Funcional y negativas (resumen de las sondas)
+
+- **F-1.**
+  - El Cajero entra en `/ventas/nueva`.
+  - Hoy es miércoles: Molotes marcado con «Propuesto para hoy».
+  - «Paso 1 de 3 · Productos» en una línea a 360 px.
+  - `?negocio=otro` → 404.
+- **F-3.**
+  - Total del servidor ($170.00 con 2 + 1 variantes y una unidad).
+  - Efectivo lleva el total de inicio.
+  - Mixto que no suma → 422 «Los pagos suman $150.00 y el total es $170.00: faltan $20.00».
+  - Cambio: mayor ($12.34), igual ($0.00), recibido menor que el efectivo → 422 junto al campo, y sin efectivo → 422.
+  - La clave se conserva entre repintados.
+  - «Volver a productos» conserva las 3 cantidades.
+- **F-4 y F-5.**
+  - 303 a `/ventas/1?ok=created&cambio=91500` con «Venta registrada, folio 1. Cambio: $915.00. Nueva venta».
+  - Pagos guardados: efectivo 8500 y tarjeta 8500.
+  - `sale` no tiene columnas de recibido ni de cambio (P-5).
+  - Dos líneas de la misma unidad con `variantItemId` 18 y 19, y movimientos −2 y −1 de cada variante.
+- **F-9.**
+  - El precio cambia entre dos «Calcular cambio» → 409 con el aviso y el total vigente ($50.00); confirmar después → 303.
+  - Producto eliminado entre pasos → 422 de vuelta al paso 1 con el error; la otra cantidad se conserva.
+  - API cortada (proxy) en el resumen → 503 «Reintentar» con lo escrito; el reintento → paso 2.
+  - API cortada en el cobro → 503 con la misma clave; reintento ×2 → 303 al mismo detalle, **1 venta**.
+  - Con la API reiniciada (sesiones en memoria) el reintento lleva al acceso (`expirada=1`): es lo esperado.
+- **F-10.**
+  - Inicio del Cajero `/ventas/nueva`; Gerente `/inventario/articulos`; Administrador «Elige un negocio» (200), sin cambios.
+  - «Nueva venta» en la lista para los tres roles.
+- **N-1.** Campo desconocido, `q.hola`, `qv.0.…`, clave de 65, sin `action` o negocio inválido → 400.
+- **N-2.** Paso 2 con campo desconocido, `l.N` incompleta o saltada, 61 líneas, negocio, clave corta o con `<>`, total en texto, cantidad 0 o 100, o acción desconocida → 400, «El formulario tiene campos desconocidos.» o «valores imposibles».
+- **N-3.** Cantidades: 1, 99 y « 7 » → 200; vacío y 0 → «Agrega al menos un producto»; 100, −1, 1.5, 1e1 y abc → 422 junto al campo, con enlace `#sale-q-1`.
+- **N-4.** Unidad de Birria en Molotes, variante ajena o padre sin variante → 422 de vuelta al paso 1 con el mensaje de la API.
+- **N-6.** Total oculto rebajado → 409 con el total vigente, sin venta.
+- **N-7.** 33 KB en el paso 1 y 17 KB en el paso 2 → 413.
+- **N-11.** 1.234, −5, $1,000.00 y 12345678 → 422 en el campo. Espacios o 0 → «Registra al menos un pago». «$150,50» se acepta como 150.50.
+- **N-13.** Sin sesión en el cobro → acceso con `next=/ventas/nueva`.
+- Todas las negativas: 0 ventas nuevas.
+
+### Cobertura (mutación)
+
+Pruebas permanentes: `admin-sales-e2e.test.ts` y la suite de `inventory-manager`.
+
+- **Muertos por las pruebas permanentes (9/22):**
+  - MU-7 (clave nueva al confirmar);
+  - MU-9 (cambio mal calculado);
+  - MU-13 (captura diferida visible al Cajero);
+  - MU-14 (fecha y nota no enviadas);
+  - MU-15 (sin la rama de clave reutilizada);
+  - MU-17 (inicio del Cajero);
+  - MU-18 (`cambio` sin validar);
+  - MU-19 (tope de 0 a 99 en JS);
+  - MU-20 (signo del saldo).
+- **Vivos para las pruebas permanentes, detectados por la sonda (11):**
+  - MU-1 (paso 1 abierto: 400 → 422);
+  - MU-2 (paso 2 abierto: un campo desconocido **registra la venta**);
+  - MU-3 (líneas incompletas o saltadas aceptadas: **venta registrada**);
+  - MU-4 (cantidad 0 o 100 en lo oculto: 400 → 422 de la API);
+  - MU-5 (cantidad 100 en el paso 1);
+  - MU-6 (clave nueva en cada repintado, CA-10: tras un 422 o «Calcular cambio» el reintento ya no se reconoce como la misma venta);
+  - MU-8 (sin el aviso de precio cambiado en el repintado);
+  - MU-10 (recibido menor que el efectivo aceptado);
+  - MU-12 (sin el filtro de rol en el punto de venta; la API sigue dando 403, solo cambia el texto);
+  - MU-16 (sin `assertSameOrigin`: un POST de otro origen con `_csrf` válido **registra la venta**);
+  - MU-22 (3 decimales en el importe).
+- **Vivos sin efecto visible en la sonda (2):**
+  - MU-11 (errores de pago de la API al mensaje general: el formulario impide que la API reciba importes inválidos, así que es casi equivalente);
+  - MU-21 (errores de línea al mensaje general: el texto se ve igual en la alerta, pero sin ir junto al campo; la sonda no lo midió).
+
+### Regresión
+
+- R-1 en 0.
+- CA-21 sin cambios fuera de `inventory-manager`, pruebas y documentación.
+- Pantallas del PR 2: el detalle sigue pintando `ok=cancelled` (prueba permanente en verde); la lista añade «Nueva venta».
+- `main.js`: `initSubmitGuard` e `initReorder` siguen en verde en `enhancements.test.ts`.
+- Documentación revisada:
+  - `README.md` y `arquitectura.md` coinciden con las rutas y roles. La frase sobre el botón atrás depende de DEF-005.
+  - `despliegue.md` §6 coincide con el código y con el procedimiento existente para Cocina:
+    - `session_version` existe;
+    - antes de REQ-F-056, `reverseDocument` solo rechazaba `reversion` y `conteo`.
+  - `.claude/CLAUDE.md` §8 coincide.
+
+### Responsive
+
+| Ancho | Paso 1 | Paso 2 | Detalle |
+| --- | --- | --- | --- |
+| 360 | Sin desbordamiento; una columna (328 px); indicador en una línea; pie `sticky`; sin barra inferior | Sin desbordamiento | Sin desbordamiento de la página; la tabla se desplaza en su contenedor (patrón del PR 2) |
+| 375 | Igual | Igual (Gerente con captura diferida) | — |
+| 768 | Dos columnas (344 + 344 px) | — | — |
+| 1440 | Dos columnas (472 + 472 px) | — | — |
+
+- Botones menos y más de 44×44 px.
+- Los campos de importe miden 42 px de alto (2 px menos que 44): no se clasifica, porque es el `field-input` común del admin.
+
+### Accesibilidad
+
+- **Estructura:**
+  - un `h1` por pantalla;
+  - `fieldset` y `legend` en Negocio, Pagos, Cambio y Captura diferida;
+  - tabla con `caption` y `th` con `scope`;
+  - cada cantidad con `label` («Producto, Unidad»);
+  - botones menos y más con `type="button"` y nombre «Uno más de …»;
+  - `aria-live="polite"` en el pie y en el saldo.
+- **Orden de Tab a 360 px:** saltar al contenido → cabecera → «Volver a ventas» → radios → «Ver productos» → menos/cantidad/más por unidad. Foco visible en todo salvo DEF-006.
+- **Enter:** en una cantidad envía «Revisar y cobrar»; en un pago envía «Calcular cambio» (primer botón del formulario), así que no confirma la venta por accidente.
+- **axe 4.14.1:** 0 infracciones en paso 1 (Birria y Molotes), paso 1 con error, paso 2 con error, paso 2 del Gerente y detalle con el aviso.
+- **La marca «No disponible en la web»:** texto `rgb(234,179,8)` sobre `rgb(38,26,23)`; axe sin infracciones de contraste.
+
+### UX/UI
+
+- El servidor de Stitch no estaba disponible en esta sesión: se comparó con la descripción del diseño y sus cinco ajustes. Los cinco se cumplen:
+  1. «Paso N de 3» en fila propia.
+  2. Sin barra inferior.
+  3. Radio nativo y «Propuesto para hoy» además del color.
+  4. El paso 3 es un aviso en el detalle.
+  5. Dos columnas desde 768 px.
+- La fila por variante (decisión del usuario) se muestra como «Coca-Cola Vidrio · Refresco Mundet 600 ml».
+- Tokens del admin sin colores nuevos.
+
+### Performance
+
+- **PF-1 (R-4)**, `POST /ventas/nueva/cobro` del punto de venta completo, con 2 000 ventas de historia y 3 líneas de Molotes con receta (Compuesto «Molote»: masa y queso).
+
+  | Medición | p50 | p95 | Máximo | Respuestas |
+  | --- | --- | --- | --- | --- |
+  | 1 cajero, 100 ventas | 39 ms | 46 ms | 48 ms | 303 en todas |
+  | 5 cajeros a la vez, 40 cada uno | 74 ms | 91 ms | 151 ms | 303 en las 200 |
+
+  - 5 cajeros a la vez: unas 37 ventas/s, contando también sus resúmenes.
+  - Folios contiguos del 1 al 2 301.
+  - `GET /ventas`: 19 ms.
+  - Objetivo cumplido (p95 < 300 ms y < 1 s). Los números del agente (25/32 ms y 38/45 ms) son del mismo orden. Esta repetición mide en una máquina con la suite de mutación en paralelo.
+- **PF-2:**
+  - `sale-pos.js`: 4.5 kB, 1.8 kB con gzip; todo el JS del admin, 4.4 kB con gzip.
+  - `main.css`: 30.8 kB, 6.6 kB con gzip.
+  - Dentro del presupuesto del admin.
+  - Consola: solo los 422 esperados y el aviso de CSP de las fuentes (anterior a este PR).
+
+### SEO
+
+No aplica (admin interno).
+
+### Privacidad y logs (PR-1 y L-1)
+
+- El HTML de los pasos 1 y 2 y de los errores para el Cajero no contiene «costo», CPP ni existencias.
+- Logs de `api` e `inventory-manager` de todas las sondas: ninguna contraseña, nombre visible, nota, importe, token CSRF ni sesión.
+- Eventos nuevos y sus campos:
+  - `sale_key_reused {path}`;
+  - `sale_price_changed {path}`;
+  - `api_unavailable {path, reason}`;
+  - `admin_forbidden {path, userId}`;
+  - `admin_csrf_rejected {path, reason}`.
+
+### Pruebas funcionales permanentes que se recomiendan
+
+Ninguna se añadió. La decisión es del usuario (`.claude/rules/testing.md`). Por orden de valor, en `admin-sales-e2e.test.ts` o con el doble de la API de `inventory-manager`:
+
+1. Formulario cerrado del cobro: un campo desconocido o una línea incompleta → 400 sin venta (MU-2 y MU-3).
+2. Un POST de otro origen al cobro → 403 sin venta (MU-16).
+3. La clave se conserva tras un 422 o «Calcular cambio» y el reintento no duplica (MU-6, CA-10).
+4. Recibido menor que el efectivo → 422 junto al campo (MU-10).
+5. Precio cambiado al repintar → 409 con el aviso (MU-8).
+6. Cantidad 100 en el paso 1 → 422 junto al campo (MU-5).
+7. La que proteja la corrección de DEF-005, si se corrige.
+
+### Pendientes de revisión manual
+
+- Claude in Chrome no se usó porque hay dos Chrome conectados. Lo cubrió Chrome sin interfaz.
+- Queda para el usuario, en un navegador real con pantalla táctil: la sensación táctil de los controles (lista de revisión 1, 3 y 7) y el contraste percibido de la marca ámbar (8).
+
+### Limpieza
+
+- Sondas `qa-req-f-056-pr3-*` borradas: `git status` no muestra archivos `qa-`.
+- Copia de mutación, scripts CDP, axe-core y perfiles de Chrome borrados.
+- Bases `restaurante_test*` en MySQL: 0.
+- Ningún proceso de Vitest, servidores ni Chrome sin interfaz, y ningún puerto en escucha de `node` o Chrome.
+- `git worktree list`: solo el principal.
+- No se abrió ninguna pestaña de Claude in Chrome.
+- Se conservan como evidencia para la decisión de DEF-005 y DEF-006 (bórralas después) los archivos `/private/tmp/claude-501/s/272227893274/scratchpad/qa/rq1-results.json`, `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/rq1-simple-back.png`, `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/rq1-simple-resubmitted.png`, `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/focus-qty-tab.png` y `/private/tmp/claude-501/s/272227893274/scratchpad/qa/shots/focus-qty-none.png`.
+- La carpeta `/private/tmp/claude-501/s/272227893274/scratchpad/stitch-pos` no es de este QA y no se tocó.
+
+### Resultado final
+
+NEEDS_USER_DECISION
+
+1. **DEF-005 (CA-10):** atrás tras confirmar, reenviar el formulario y volver a confirmar registra una segunda venta. ¿Lo cubre CA-10 y hay que corregirlo antes del merge (MAJOR → `QA_REJECTED`)? ¿O se acepta, porque exige dos acciones explícitas del cajero, y se ajusta la frase de la README?
+2. **DEF-006 (MINOR, foco de los campos de cantidad):** ¿se corrige en este PR o se acepta?
+3. **DEF-007 (TRIVIAL, el radio de negocio no cambia la lista sin el botón):** ¿se corrige, se ajusta solo el texto de ayuda o se acepta?
+4. ¿Qué pruebas permanentes de la lista anterior se añaden (ninguna, algunas o todas)?
+
+Decisiones del usuario sobre la ronda 1:
+- DEF-005: «Corregir ahora (Recomendado)».
+- DEF-006 y DEF-007: «Corregir ambos (Recomendado)».
+- Pruebas permanentes: «Las siete (Recomendado)».
+
+Corrección aprobada: «Aprobar y volver a QA (Recomendado)».
+
+### Ronda 2 de QA del PR 3: delta (2026-12-09, senior-qa)
+
+**Alcance:** solo el delta de «Corrección de los defectos del QA del PR 3, ronda 1»:
+- en `sale-pos.ts`, la clave del envío nace en `GET /ventas/nueva` y el resumen la exige;
+- `sales-pos.ts` y `sale-new.html` (la clave oculta y la ayuda);
+- `sale-unit.html` (el foco);
+- las siete pruebas de `admin-sales-e2e.test.ts`;
+- `README.md` y `arquitectura.md`.
+
+**Autorizaciones:** siguen vigentes A-1 a A-7; A-8 sigue sin autorizar. No se usó Claude in Chrome (dos navegadores conectados en la ronda 1); todo se hizo con Chrome sin interfaz. No se modificó código de producción.
+
+**Pruebas ejecutadas**
+
+- **Regresión completa (desde `restaurante/`):**
+  - `npm run build:css` 0;
+  - `npm run typecheck` 0;
+  - `npm run lint` 0 (check-private-data, 990 archivos, sin avisos);
+  - `npm test` 0, con 61/1331, 68/930 y 22/346 en los tres workspaces.
+- **Chrome sin interfaz**, con perfil temporal, contra una pila real (`api` e `inventory-manager` en `127.0.0.1` y MySQL sembrado). La pila se mantuvo con una sonda de espera temporal, `qa-req-f-056-pr3-hold.test.ts`, ya borrada.
+- **Comprobaciones HTTP** con un script del scratchpad contra la misma pila.
+- **axe-core 4.14.1**, descargado con `npm pack` en el scratchpad y ya borrado.
+- **Mutaciones** sobre una copia APFS desechable del árbol, ya borrada. Con cada mutante se ejecutó `admin-sales-e2e.test.ts`. Sin mutar, el archivo pasa (código 0, unos 7 s).
+
+**(1) CA-10 en el navegador**
+
+| Escenario | Resultado |
+| --- | --- |
+| RQ-1: paso 1 → resumen → «Confirmar venta» → atrás («Confirm Form Resubmission») → recargar (reenviar el POST del paso 1) → «Confirmar venta» | **PASS.** La clave es la misma en el paso 1, el resumen y el reenvío (`3ae3df8a…`), y lleva al **mismo detalle** (`/ventas/1?ok=created`). Queda 1 venta. |
+| El mismo reenvío con otro contenido (el efectivo pasado a tarjeta) | **PASS.** «Venta ya registrada»: «Esta venta ya se registró (folio 1): empieza una venta nueva.», con «Empezar una venta nueva» y «Ver las ventas de hoy». Sin venta nueva. |
+| Atrás dos veces hasta el paso 1 tras confirmar, **sin JS** | **PASS.** Chrome restaura el paso 1 con la misma clave y la cantidad 2. «Revisar y cobrar» y «Confirmar venta» llevan al mismo detalle (`/ventas/6`). 0 ventas nuevas. |
+| Lo mismo **con JS** | **PASS** (sin duplicar). Chrome restaura la página desde su caché de navegación con «Revisar y cobrar» deshabilitado (`aria-busy`), y Enter no envía nada. 0 ventas nuevas. Es el comportamiento de `submit-guard.js` (REQ-F-039), anterior a este PR y común a todo el admin; no es una regresión (ver la observación). |
+| Doble clic en «Confirmar venta» con JS, y recarga del detalle | **PASS.** 1 venta y el mismo detalle. |
+| 422 del paso 1 (cantidad 100) | **PASS.** Conserva la clave, la alerta recibe el foco y no hay venta. |
+| Doble toque simultáneo, recarga de un 422 del cobro y clave reutilizada (409) por HTTP | **PASS** con las pruebas permanentes (asserts de `admin-sales-e2e`) y la regresión. |
+
+**(5) La clave es por usuario**
+
+- Dos GET dan claves distintas.
+- El resumen sin `clave`, con una clave corta o con caracteres no permitidos → 400.
+- Otro cajero que usa la clave del primero con el mismo contenido registra **otra** venta (`/ventas/7` y `/ventas/8`), y su reenvío vuelve a la suya (`/ventas/8`). Las claves guardadas son `2:venta:…` y `3:venta:…`.
+- «Volver a productos» conserva la clave.
+- Con la API detenida, «Reintentar» lleva la misma clave en el resumen y en el cobro (503).
+- La clave no aparece en los logs de `api` ni de `inventory-manager`. Tampoco aparecen contraseñas, nombres visibles, importes ni tokens.
+
+**(2) DEF-006 y regresión visual**
+
+- **Foco:** con Tab, el campo de cantidad tiene `:focus-visible` y un contorno `solid 2px rgb(234,179,8)` con separación de 2 px, el mismo que los demás campos del admin. En la captura se ve el contorno ámbar (antes, un borde oscuro). **Corregido.**
+- **360, 768 y 1440 px**, pasos 1 (Birria) y 2: sin desbordamiento (`scrollWidth` = ancho). La lista tiene 1, 2 y 2 columnas (328 px; 344 + 344; 472 + 472). «Paso N de 3» ocupa una línea. Botones menos y más de 44×44.
+- **axe:** 0 infracciones en el paso 1, el paso 1 con error, el paso 2, el paso 2 con error y el detalle con el aviso.
+- **Consola:** sin errores nuevos. Solo el aviso de CSP de las fuentes de la ronda 1 (anterior al PR) y los 409 y 422 esperados.
+
+**(3) DEF-007**
+
+- La ayuda dice: «Para cambiar de negocio, márcalo y pulsa «Ver productos de este negocio»: se muestran sus productos y la venta empieza de nuevo.».
+- Sin JS y con teclado:
+  - marcar «Birria» con la barra espaciadora deja la lista de Molotes;
+  - al pulsar el botón, la lista pasa a «Productos de Birria El Muñeco» sin cantidades y con una clave nueva.
+- La ayuda es verdadera. **Corregido.**
+
+**(4) Las siete pruebas permanentes**
+
+- Son funcionales: cobro, idempotencia, CSRF y origen, y validación. Están dentro de los dos casos existentes de `landing-pages/tests/integration/admin-sales-e2e.test.ts`, sin otra pila.
+- No duplican otras pruebas: en la ronda 1 esos mutantes quedaron vivos.
+- Todas matan su mutante:
+
+| Mutante | Resultado | Fallo |
+| --- | --- | --- |
+| MU-2 cobro abierto a cualquier campo | muerto | `expected 303 to be 400` |
+| MU-3 sin la comprobación de líneas completas | muerto | `expected 303 to be 400` |
+| MU-5 cantidad del paso 1 hasta 999 | muerto | el error llega de la API, no del campo («de 0 a 99») |
+| MU-6 clave nueva en cada repintado | muerto | `'/ventas/2…' to be '/ventas/1…'` |
+| MU-8 sin el aviso de precio cambiado al repintar | muerto | `expected 200 to be 409` |
+| MU-10 recibido menor que el efectivo aceptado | muerto | `expected 200 to be 422` |
+| MU-16 sin `assertSameOrigin` | muerto | `expected 303 to be 403` |
+| MU-23 la clave nace otra vez en el resumen (el código de DEF-005) | muerto | `'/ventas/2…' to be '/ventas/1…'` |
+| MU-24 «Volver a productos» con una clave nueva (informativo) | vivo | ninguna prueba vuelve a productos después de confirmar |
+| MU-25 el resumen no exige la clave (informativo) | vivo | falla a salvo: sin clave, el cobro responde 400 en `readCheckout` |
+
+- MU-24 y MU-25 no forman parte de las siete. MU-24 es un hueco pequeño de CA-10 (atrás tras «Volver a productos» y confirmar); no se propone prueba sin decisión del usuario.
+
+**(6) CA-21**
+
+`git diff main` y `git status` siguen vacíos en `landing-pages/src`, `landing-pages/public`, `api/` y `packages/`.
+
+**Documentación**
+
+`README.md` y `arquitectura.md` describen la clave que nace en el paso 1 y que el botón atrás, también al reenviar, no duplica la venta. Coincide con lo observado.
+
+**Criterios de aceptación (ronda 2)**
+
+| Criterio | Resultado |
+| --- | --- |
+| CA-10 | PASS (DEF-005 corregido) |
+| CA-20 | PASS (DEF-006 corregido) |
+| CA-11, CA-17, CA-18, CA-19 | PASS (ronda 1; el delta no los toca y la regresión pasa) |
+| CA-21 | PASS |
+
+**Defectos**
+
+- DEF-005, DEF-006 y DEF-007: corregidos y verificados.
+- Sin defectos nuevos.
+
+**Observación (fuera del alcance, no bloquea)**
+
+`submit-guard.js` no reactiva el botón cuando el navegador restaura una página desde su caché de navegación (atrás). Tras volver al paso 1, «Revisar y cobrar» queda deshabilitado hasta recargar. Afecta a todos los formularios del admin desde REQ-F-039 y no duplica nada. Se podría abrir un ajuste aparte (por ejemplo, restablecer el estado en `pageshow`).
+
+**No repetido en esta ronda, y por qué**
+
+- Las pruebas de la ronda 1 de lo que el delta no toca: CA-11, CA-17, permisos, formularios del paso 1, N-1 a N-13 y R-4. Están cubiertas por la regresión completa y por las nuevas pruebas permanentes.
+- Las mutaciones MU-1, MU-4, MU-7, MU-9, MU-11 a MU-15 y MU-17 a MU-22: el delta no cambia ese código.
+
+**Limpieza comprobada**
+
+- Sondas `qa-*`: 0 en `git status`.
+- Bases `restaurante_test*`: 0 en `information_schema`.
+- Sin procesos de Vitest, servidores ni Chrome sin interfaz. El único proceso «Google» en escucha es Google Drive, que no es de esta ronda.
+- `git worktree list`: solo el principal.
+- Borrados la copia de mutación, los scripts, axe-core, los perfiles de Chrome y las capturas y evidencias de las rondas 1 y 2.
+- `/private/tmp/claude-501/s/272227893274/scratchpad/stitch-pos` no es del QA y no se tocó.
+
+**Resultado final de la ronda 2:** QA_APPROVED.
+
 ## Historial de cambios
 
 ### Versión 1 (2026-12-09)
@@ -1674,3 +2418,34 @@ Revalidación del delta: corrección de DEF-004 y pruebas de RQ-1 y RQ-2. Typech
 ### T4, PR 2: commit y Pull Request en borrador (2026-12-09, senior-fullstack)
 
 Commit del PR 2 en `feature/REQ-F-056-ventas-api-gestion` y Pull Request en borrador hacia `main`; el CI y el paso a «listo» los gestiona la sesión principal. Estado: `QA_APPROVED`.
+
+### Implementación T2, PR 3 (2026-12-09, senior-fullstack)
+
+Rama `feature/REQ-F-056-ventas-pos` desde `main` (`ad80d12`). Implementados el punto de venta en tres pasos sin JavaScript, según el diseño de Stitch aprobado y sus cinco ajustes: errores, idempotencia, captura diferida del Gerente y JS de mejora. También la medición de R-4 (dentro del objetivo), la documentación y la lista de revisión manual. Añadida la sección «Implementation Result — PR 3». Estado: `NEEDS_IMPLEMENTATION_APPROVAL`. Sin commit ni PR.
+
+### QA Q1, PR 3 (2026-12-09, senior-qa)
+
+Implementación del PR 3 y fila por variante aprobadas por el usuario. Añadida la sección «QA Action Plan — PR 3» (punto de venta en tres pasos, CA-10, CA-11, CA-17, CA-20 y CA-21, permisos, CSRF, formularios cerrados, privacidad, mutaciones MU-1 a MU-22, R-4, accesibilidad y navegador), con los riesgos RQ-1 a RQ-6. No se ejecutaron pruebas, sondas ni mutaciones. Estado: `NEEDS_QA_PLAN_APPROVAL`, con las autorizaciones A-1 a A-8 pendientes del usuario.
+
+### QA Q2, PR 3, ronda 1 (2026-12-09, senior-qa)
+
+QA Action Plan aprobado ("Aprobar plan"; A-1 a A-7 autorizadas y A-8 no). Ejecutada la validación y añadida la sección «QA Report — PR 3». build:css, typecheck, lint y `npm test` en 0. CA-11, CA-17, CA-20 (con DEF-006 MINOR), CA-21, CA-18 y CA-19 en PASS. CA-10 queda bloqueado por DEF-005: atrás, reenviar el formulario y confirmar duplica la venta. Claude in Chrome no se usó (dos Chrome conectados) y se usó Chrome sin interfaz. Mutación: 9/22 muertos por las pruebas permanentes. Limpieza comprobada. Estado: `NEEDS_USER_DECISION`.
+
+### Corrección DEF-005 a DEF-007, PR 3 (2026-12-09, senior-fullstack)
+
+Decisiones del usuario: DEF-005 «Corregir ahora (Recomendado)»; DEF-006 y DEF-007 «Corregir ambos (Recomendado)»; pruebas «Las siete (Recomendado)». La clave del envío nace en el paso 1 y viaja oculta hasta el cobro (atrás y reenviar ya no duplica); foco visible en las cantidades; ayuda del negocio corregida (sin JS no es viable cambiar la lista con HTML nativo). Siete pruebas funcionales en `admin-sales-e2e.test.ts`, cada una muerta por su mutación. build:css, typecheck, lint y `npm test` en 0. Limpieza comprobada. Estado: `NEEDS_IMPLEMENTATION_APPROVAL`.
+
+### QA Q2, PR 3, ronda 2 (2026-12-09, senior-qa)
+
+Revalidación del delta (corrección de DEF-005, DEF-006 y DEF-007, y las siete pruebas permanentes). Cuatro resultados:
+
+- CA-10 en Chrome sin interfaz: atrás, reenviar y confirmar lleva al mismo detalle y deja una sola venta; con otro contenido, 409.
+- El foco de las cantidades es igual al del admin, y la ayuda del negocio es verdadera.
+- La clave es por usuario.
+- Los 7 mutantes y el de DEF-005 mueren con las pruebas permanentes. Las órdenes de regresión terminan en 0 y CA-21 sigue igual.
+
+Limpieza comprobada. Estado: `QA_APPROVED`.
+
+### T4, PR 3 (el último de REQ-F-056): commit y Pull Request en borrador (2026-12-09, senior-fullstack)
+
+`npm run typecheck` y `npm run lint` en 0 antes del commit. Commit del PR 3 en `feature/REQ-F-056-ventas-pos` y Pull Request en borrador hacia `main` (cierre de REQ-F-056). Registrado como seguimiento fuera de alcance el ajuste de `submit-guard.js` en `pageshow`. El CI, el paso a «listo» y el registro de `READY_FOR_MERGE` con el CI en verde quedan para la sesión principal. Estado: `QA_APPROVED`.

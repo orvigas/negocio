@@ -514,8 +514,18 @@ El admin nuevo de REQ-F-039, REQ-F-040 y REQ-F-043 (paso 4 de [Arquitectura](doc
   (`/ventas/<id>`); solo administradores y gerentes: «Anular» con motivo (`/ventas/<id>/anular`),
   «Pendientes» (`/ventas/pendientes`: líneas sin descuento o con costo incompleto y unidades sin
   enlace) y «Enlaces» (`/ventas/enlaces?negocio=`: enlazar, cambiar o quitar el artículo de cada
-  unidad de venta, con conflicto 409 e historial). Un Cajero entra directo a «Ventas». El punto de
-  venta llega en el PR 3.
+  unidad de venta, con conflicto 409 e historial). Un Cajero entra directo al punto de venta.
+- **Punto de venta (REQ-F-056, PR 3):** «Nueva venta» (`/ventas/nueva`) para administradores, gerentes
+  y cajeros, en tres pasos que funcionan sin JavaScript: 1) negocio (el propuesto del día) y
+  productos con su cantidad (también los «No disponible en la web»; una fila por variante cuando el
+  artículo enlazado tiene variantes), 2) resumen con el total de la API, pagos en Efectivo, Tarjeta y
+  Transferencia (hasta las tres; la suma debe ser el total), efectivo recibido y cambio (no se
+  guardan) y, solo administradores y gerentes, la captura diferida con fecha y nota, y 3) el detalle
+  con «Venta registrada, folio N». La clave del envío nace al abrir el paso 1 y viaja oculta hasta el
+  cobro: un doble envío, una recarga o el botón atrás (también reenviando el formulario tras
+  confirmar) no duplican la venta, y si lo reenviado cambió, avisa de que ya se registró con su
+  folio; para otra venta, «Nueva venta». Si cambió un precio, el cobro vuelve con el total vigente; si la API no responde, «Reintentar»
+  conserva lo escrito. Con JavaScript, botones menos y más y el total y el cambio en vivo.
 - **Cambio de la propia contraseña:** la API devuelve una sesión nueva y el admin reescribe su cookie;
   las demás sesiones del usuario se cierran. Si un administrador
   se degrada, se desactiva o se restablece la contraseña a sí mismo, vuelve al acceso con un aviso.

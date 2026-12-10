@@ -1,0 +1,46 @@
+<p><a class="font-semibold text-maiz underline underline-offset-4" href="{{ backHref }}">Volver a ventas</a></p>
+      {{{ steps }}}
+      <h1 class="mt-2 font-headline text-3xl font-black tracking-tight uppercase">Cobrar</h1>
+      {{{ notices }}}
+      <form id="sale-checkout-form" class="sale-checkout mt-6 space-y-6" method="post" action="{{ action }}" novalidate data-submit-guard data-sale-checkout data-total-cents="{{ totalCents }}">
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />{{{ hidden }}}
+        <section class="sale-summary rounded-2xl border border-rim bg-surface p-4 md:p-6" aria-labelledby="sale-summary-title">
+          <h2 id="sale-summary-title" class="font-headline text-lg font-bold">Resumen · {{ businessName }}</h2>
+          <table class="sale-summary__table mt-3 w-full border-collapse text-left text-sm">
+            <caption class="sr-only">Productos de la venta</caption>
+            <thead>
+              <tr class="border-b border-rim">
+                <th class="py-2 pr-2 font-label text-xs font-bold tracking-wider text-masa uppercase" scope="col">Producto</th>
+                <th class="py-2 pr-2 text-right font-label text-xs font-bold tracking-wider text-masa uppercase" scope="col">Cant.</th>
+                <th class="py-2 text-right font-label text-xs font-bold tracking-wider text-masa uppercase" scope="col">Importe</th>
+              </tr>
+            </thead>
+            <tbody>{{{ lines }}}
+            </tbody>
+            <tfoot>
+              <tr class="border-t-2 border-outline">
+                <th class="pt-3 pr-2 font-headline text-lg font-black uppercase" scope="row" colspan="2">Total</th>
+                <td class="pt-3 text-right font-headline text-2xl font-black tabular-nums" data-sale-total>{{ total }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </section>
+        <fieldset class="sale-payments rounded-2xl border border-rim bg-surface p-4 md:p-6" aria-describedby="sale-payments-help">
+          <legend class="px-2 font-headline text-lg font-bold">Pagos</legend>
+          <p id="sale-payments-help" class="text-sm text-masa">Escribe cuánto se paga con cada forma; puedes combinar hasta las tres. La suma debe ser igual al total. Deja vacías las que no se usan.</p>
+          <div class="sale-payments__grid mt-4 grid gap-4 sm:grid-cols-3">{{{ payments }}}
+          </div>
+          <p class="sale-payments__balance mt-4 font-semibold tabular-nums" data-sale-balance aria-live="polite">{{ balance }}</p>
+        </fieldset>
+        <fieldset class="sale-cash rounded-2xl border border-rim bg-surface p-4 md:p-6">
+          <legend class="px-2 font-headline text-lg font-bold">Cambio</legend>
+          <div class="grid gap-4 sm:grid-cols-2 sm:items-end">{{{ received }}}
+            <p class="sale-cash__change text-lg">Cambio: <output class="font-headline text-2xl font-black tabular-nums" id="sale-change" for="{{ receivedId }} {{ cashId }}" data-sale-change>{{ change }}</output></p>
+          </div>
+          <button class="button button--secondary mt-4 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border-[1.5px] border-adobo px-4 py-2 font-label text-sm font-bold tracking-wider text-crema uppercase hover:bg-adobo/15" type="submit" name="action" value="change" data-sale-change-button>Calcular cambio</button>
+        </fieldset>{{{ late }}}
+        <div class="sale-checkout__actions flex flex-wrap items-center gap-3">
+          <button class="button button--primary inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent) px-5 py-2.5 font-label text-sm font-bold tracking-wider text-crema uppercase hover:bg-(--accent-strong) active:scale-[0.98] aria-busy:opacity-70" type="submit" name="action" value="confirm" data-busy-text="Registrando…">Confirmar venta</button>
+          <button class="button button--ghost inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg px-3 py-2 font-label text-sm font-bold tracking-wider text-maiz uppercase hover:bg-surface-high" type="submit" name="action" value="back">Volver a productos</button>
+        </div>
+      </form>

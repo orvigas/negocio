@@ -12,6 +12,7 @@ import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.t
 import { createPageViews, pagePath } from './page.ts';
 import { QUOTE_BUSINESS, QUOTE_PATH, createQuoteViews } from './quote.ts';
 import { SALES_LINKS_PATH, SALES_PATH, SALES_PENDING_PATH, createSalesViews } from './sales.ts';
+import { createSalePosViews } from './sales-pos.ts';
 import { ACCOUNT_PATH, USERS_PATH, createUserViews } from './users.ts';
 
 /**
@@ -267,6 +268,7 @@ export function createViews(renderer: Renderer) {
     ...createCountViews({ render, join, attrs, page, errorSummary, fieldId, displayDate }),
     ...createReportViews({ render, join, attrs, page, notice, fieldId, displayDate }),
     ...createSalesViews({ render, join, attrs, page, notice, errorSummary, fieldId, displayDate }),
+    ...createSalePosViews({ render, join, attrs, page, fieldId }),
 
     login({ next, problem }: { next: string; problem?: 'invalid' | 'locked' | 'expired' | 'unavailable' | 'closed' | undefined }): SafeHtml {
       const notices: Record<string, NoticeOptions> = {

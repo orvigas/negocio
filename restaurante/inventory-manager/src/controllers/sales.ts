@@ -1,16 +1,16 @@
-import { SALES_MANAGER_ROLES, SALES_ROLES, isPublicBusinessId, type AdminApiClient, type AdminApiResult, type PublicBusinessId } from '@restaurante/contracts';
+import { SALES_MANAGER_ROLES, SALES_ROLES, isPublicBusinessId, pesos, type AdminApiClient, type AdminApiResult, type PublicBusinessId } from '@restaurante/contracts';
 import type { Logger } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import { clearSessionId } from '../session.ts';
 import type { HeaderSection, Views } from '../views/index.ts';
-import { SALES_LINKS_PATH, SALES_PATH, SALES_PENDING_PATH, SALE_LINK_EDIT_PATH, SALE_LINK_HISTORY_PATH, linksPathFor, saleCancelPath, salePath } from '../views/sales.ts';
+import { SALES_LINKS_PATH, SALES_PATH, SALES_PENDING_PATH, SALE_LINK_EDIT_PATH, SALE_NEW_PATH, SALE_LINK_HISTORY_PATH, linksPathFor, saleCancelPath, salePath } from '../views/sales.ts';
 import { createControllerKit, type Ctx, type Session } from './common.ts';
 import { httpFailure, queryText } from './inventory-common.ts';
 
 /**
  * Pantallas de gestión de las ventas (REQ-F-056, PR 2): lista del día, detalle, anulación, pendientes y
- * enlaces con su historial. El punto de venta (alta) llega en el PR 3. La lista y el detalle son de los
+ * enlaces con su historial. El punto de venta (alta, PR 3) está en sale-pos.ts. La lista y el detalle son de los
  * tres roles de ventas (el Cajero, solo hoy y sin costos: la API ya lo decide); la anulación, los
  * pendientes y los enlaces, solo de administradores y gerentes. La API es la autoridad: aquí solo se
  * evita pintar lo que no se puede usar. Nunca se registran importes, motivos ni nombres.
@@ -125,7 +125,22 @@ export function createSalesController({ config, api, views, logger }: { config: 
       if (id === null) return notFound(ctx, auth);
       const result = await api.getSale(credentials(auth), id);
       if (!result.ok) return apiFailure(ctx, result, auth, salePath(id));
-      const notices = queryText(ctx.query.ok) === 'cancelled' ? [views.notice({ tone: 'success', title: 'Venta anulada.', paragraphs: ['Lo que descontó volvió al inventario.'] })] : [];
+      const ok = queryText(ctx.query.ok);
+      // PR 3: el paso 3 del punto de venta es este detalle, con el folio y, si se calculó, el cambio (no se guarda).
+      const change = queryText(ctx.query.cambio);
+      const notices =
+        ok === 'cancelled'
+          ? [views.notice({ tone: 'success', title: 'Venta anulada.', paragraphs: ['Lo que descontó volvió al inventario.'] })]
+          : ok === 'created'
+            ? [
+                views.notice({
+                  tone: 'success',
+                  title: `Venta registrada, folio ${result.data.sale.folio}.`,
+                  paragraphs: /^\d{1,10}$/.test(change) ? [`Cambio: ${pesos(Number(change))}.`] : [],
+                  links: [{ href: SALE_NEW_PATH, label: 'Nueva venta' }],
+                }),
+              ]
+            : [];
       send(ctx, 200, views.saleDetail({ context: auth, data: result.data, notices }));
     },
 

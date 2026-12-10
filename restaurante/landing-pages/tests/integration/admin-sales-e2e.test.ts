@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { pesos } from '@restaurante/contracts';
 import { businessDate, createInventoryRepository, createKardexRepository } from '@restaurante/core/inventory';
 import { createSaleRepository } from '@restaurante/core/sales';
 import { createPrismaInventoryStore } from '@restaurante/db/prisma-inventory-store';
@@ -14,11 +15,14 @@ import { freePorts, startServer } from '../support/process.ts';
 import { databaseUrl } from '../support/test-database-config.ts';
 
 /**
- * Ventas de extremo a extremo con los procesos reales (REQ-F-056, PR 2): la API contra MySQL e
+ * Ventas de extremo a extremo con los procesos reales (REQ-F-056, PR 2 y PR 3): la API contra MySQL e
  * inventory-manager, sin JavaScript. El administrador da de alta un Cajero desde «Usuarios» y enlaza una
- * unidad del menú con una Reventa desde «Ventas → Enlaces»; una venta del Cajero (el punto de venta llega en
- * el PR 3: aquí se registra con el repositorio, como haría la API) descuenta la existencia; el Cajero la ve
- * en su lista sin costos y no puede anularla; el administrador la anula y la existencia vuelve.
+ * unidad del menú con una Reventa desde «Ventas → Enlaces»; el Cajero cobra en el punto de venta (productos,
+ * resumen y cobro, y el detalle con el folio), un reenvío no duplica la venta y la venta descuenta la
+ * existencia (tampoco tras un 422, «Calcular cambio» o atrás y reenviar el paso 1, DEF-005); el formulario del
+ * cobro es cerrado y del mismo origen; el Cajero la ve en su lista sin costos y no puede anularla; el
+ * administrador la anula y la existencia vuelve. Otro caso recorre lo del Gerente y los errores del cobro: precio cambiado, captura
+ * diferida sin nota y con nota, y la clave del envío reutilizada.
  */
 
 const API_ENTRY = join('..', 'api', 'src', 'server.ts');
@@ -60,8 +64,8 @@ function browser(base: string) {
   const headers = () => ({ origin: base, 'sec-fetch-site': 'same-origin', ...(cookies.size > 0 ? { cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') } : {}) });
   return {
     get: async (path: string) => remember(await fetch(`${base}${path}`, { redirect: 'manual', headers: headers() })),
-    post: async (path: string, form: Record<string, string>) =>
-      remember(await fetch(`${base}${path}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers() }, body: new URLSearchParams(form).toString() })),
+    post: async (path: string, form: Record<string, string>, override: Record<string, string> = {}) =>
+      remember(await fetch(`${base}${path}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers(), ...override }, body: new URLSearchParams(form).toString() })),
   };
 }
 
@@ -110,13 +114,87 @@ describe('ventas entre la API real y el admin nuevo', () => {
     const saved = await owner.post('/ventas/enlaces/editar', { ...formFields(linkForm, '#sale-link-form'), action: 'save', itemId: String(soda.id), quantity: '1' });
     expect(saved.headers.get('location')).toBe('/ventas/enlaces?negocio=molotes&ok=saved');
 
-    // El Cajero entra directo a Ventas; su venta de 2 descuenta 2 pza.
+    // Otro producto de Molotes, «no disponible» en la web: se ofrece igual, con su marca (CA-11).
+    const other = (await sales.options({ business: 'molotes' }, author)).units.find((entry) => entry.productId !== unit.productId);
+    if (!other) throw new Error('La semilla de Molotes necesita dos productos');
+    await database.prisma.product.update({ where: { id: other.productId }, data: { available: false } });
+    const birriaIds = new Set((await sales.options({ business: 'birria' }, author)).units.map((entry) => entry.productId));
+
+    // El Cajero entra directo al punto de venta. Paso 1: solo productos de Molotes, el negocio marcado con su radio.
     const caro = browser(adminUrl);
     expect((await caro.post('/acceso', { username: 'caro', password: CARO_PASSWORD })).status).toBe(303);
-    expect((await caro.get('/')).headers.get('location')).toBe('/ventas');
-    const cashier = await database.prisma.user.findFirstOrThrow({ where: { username: 'caro' } });
+    expect((await caro.get('/')).headers.get('location')).toBe('/ventas/nueva');
+    const stepOne = await (await caro.get('/ventas/nueva?negocio=molotes')).text();
+    expect(text(stepOne)).toContain('Paso 1 de 3');
+    expect(page(stepOne).querySelector<HTMLInputElement>('input[name="negocio"][value="molotes"]')?.checked).toBe(true);
+    const quantityNames = [...page(stepOne).querySelectorAll<HTMLInputElement>('[data-sale-quantity]')].map((input) => input.name);
+    expect(quantityNames).toContain(`q.${unit.key}`);
+    expect(quantityNames.some((name) => birriaIds.has(Number(/^qv?\.(?:\d+\.)?p(\d+):/.exec(name)?.[1])))).toBe(false);
+    const otherCard = page(stepOne).querySelector(`input[name="q.${other.key}"]`)?.closest('.sale-product');
+    expect(otherCard?.textContent).toContain('No disponible en la web');
+
+    // Una cantidad fuera de 0 a 99 vuelve al paso 1 con el error junto a su campo (422).
+    const stepOneForm = formFields(stepOne, '#sale-products-form');
+    const tooMany = await caro.post('/ventas/nueva/resumen', { ...stepOneForm, [`q.${unit.key}`]: '100', action: 'review' });
+    expect(tooMany.status).toBe(422);
+    const tooManyPage = page(await tooMany.text());
+    const tooManyId = tooManyPage.querySelector(`input[name="q.${unit.key}"]`)?.id ?? '';
+    expect(tooManyPage.querySelector(`#${tooManyId}-error`)?.textContent).toContain('de 0 a 99');
+
+    // Paso 2: resumen con el total de la API; pagos que no suman, con la diferencia en una alerta (CA-8).
     const total = unit.priceCents * 2;
-    const { sale } = await sales.create({ business: 'molotes', lines: [{ unitKey: unit.key, quantity: 2 }], payments: [{ method: 'efectivo', amountCents: total }], expectedTotalCents: total }, { id: cashier.id, name: cashier.displayName }, { requestId: 'venta-e2e-000000000001', canManage: false });
+    const stepOneSubmit = { ...stepOneForm, [`q.${unit.key}`]: '2', action: 'review' };
+    const review = await caro.post('/ventas/nueva/resumen', stepOneSubmit);
+    expect(review.status).toBe(200);
+    const checkout = await review.text();
+    expect(text(checkout)).toContain('Paso 2 de 3');
+    expect(page(checkout).querySelector('[data-sale-total]')?.textContent).toBe(pesos(total));
+    expect(page(checkout).querySelector('input[name="fecha"]')).toBeNull();
+    const pay = formFields(checkout, '#sale-checkout-form');
+    expect(pay['pago.efectivo']).toBe((total / 100).toFixed(2));
+    const short = await caro.post('/ventas/nueva/cobro', { ...pay, 'pago.efectivo': ((total - 100) / 100).toFixed(2), action: 'confirm' });
+    expect(short.status).toBe(422);
+    const shortHtml = await short.text();
+    const shortAlert = page(shortHtml).querySelector('[role="alert"]');
+    expect(shortAlert?.textContent).toContain(`faltan ${pesos(100)}`);
+
+    // El formulario del cobro es cerrado: un campo desconocido o una línea incompleta son 400 y no registran nada.
+    expect((await caro.post('/ventas/nueva/cobro', { ...pay, action: 'confirm', extra: '1' })).status).toBe(400);
+    const incomplete = Object.fromEntries(Object.entries(pay).filter(([name]) => name !== 'l.0.q'));
+    expect((await caro.post('/ventas/nueva/cobro', { ...incomplete, action: 'confirm' })).status).toBe(400);
+    expect((await caro.post('/ventas/nueva/cobro', { ...pay, 'l.2.u': pay['l.0.u'] ?? '', 'l.2.q': '1', 'l.2.v': '', action: 'confirm' })).status).toBe(400);
+    // Un POST desde otro origen (aun con el token CSRF del formulario) es 403 y no registra nada.
+    expect((await caro.post('/ventas/nueva/cobro', { ...pay, action: 'confirm' }, { origin: 'http://otro.example', 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    // Efectivo recibido menor que el pago en efectivo: 422 con el error junto a «Efectivo recibido».
+    const lowCash = await caro.post('/ventas/nueva/cobro', { ...pay, recibido: ((total - 100) / 100).toFixed(2), action: 'change' });
+    expect(lowCash.status).toBe(422);
+    expect(page(await lowCash.text()).querySelector('#f-recibido-error')?.textContent).toContain('es menor que el pago en efectivo');
+    // «Calcular cambio» repinta el cobro con el cambio y la misma clave del envío.
+    const changeHtml = await (await caro.post('/ventas/nueva/cobro', { ...pay, recibido: ((total + 5000) / 100).toFixed(2), action: 'change' })).text();
+    expect(page(changeHtml).querySelector('[data-sale-change]')?.textContent).toBe(pesos(5000));
+    expect(await database.prisma.sale.count()).toBe(0);
+
+    // Confirmar: 303 al detalle con el folio y el cambio. Un doble toque o el botón atrás reenvían lo mismo: una sola venta (CA-10).
+    const confirmForm = { ...pay, recibido: ((total + 5000) / 100).toFixed(2), action: 'confirm' };
+    const confirmed = await caro.post('/ventas/nueva/cobro', confirmForm);
+    expect(confirmed.status).toBe(303);
+    const location = confirmed.headers.get('location') ?? '';
+    expect(location).toMatch(/^\/ventas\/\d+\?ok=created&cambio=5000$/);
+    expect((await caro.post('/ventas/nueva/cobro', confirmForm)).headers.get('location')).toBe(location);
+    // El cobro repintado tras un 422 o tras «Calcular cambio» lleva la misma clave: confirmarlo no duplica.
+    for (const html of [shortHtml, changeHtml]) {
+      const again = await caro.post('/ventas/nueva/cobro', { ...formFields(html, '#sale-checkout-form'), 'pago.efectivo': (total / 100).toFixed(2), recibido: ((total + 5000) / 100).toFixed(2), action: 'confirm' });
+      expect(again.headers.get('location')).toBe(location);
+    }
+    // Atrás tras confirmar y reenviar el formulario del paso 1 (DEF-005): el cobro vuelve con la misma clave y una sola venta.
+    const resent = await caro.post('/ventas/nueva/resumen', stepOneSubmit);
+    expect(resent.status).toBe(200);
+    expect((await caro.post('/ventas/nueva/cobro', { ...formFields(await resent.text(), '#sale-checkout-form'), recibido: ((total + 5000) / 100).toFixed(2), action: 'confirm' })).headers.get('location')).toBe(location);
+    expect(await database.prisma.sale.count()).toBe(1);
+    const sale = await database.prisma.sale.findFirstOrThrow();
+    const registered = text(await (await caro.get(location)).text());
+    expect(registered).toContain(`Venta registrada, folio ${sale.folio}.`);
+    expect(registered).toContain(`Cambio: ${pesos(5000)}.`);
     expect(await stock()).toBe('8.000');
 
     const list = await (await caro.get('/ventas')).text();
@@ -140,5 +218,51 @@ describe('ventas entre la API real y el admin nuevo', () => {
     expect(detail).toContain('Anulada');
     expect(detail).toContain('Cliente canceló');
     expect(await stock()).toBe('10.000');
+  }, 120_000);
+
+  it('cobro del Gerente: precio cambiado, captura diferida sin nota y con nota, y la clave del envío reutilizada', async () => {
+    const { database, adminUrl } = await startStack();
+    const owner = browser(adminUrl);
+    expect((await owner.post('/acceso', { username: ADMIN_USER, password: ADMIN_PASSWORD })).status).toBe(303);
+    const admin = await database.prisma.user.findFirstOrThrow({ where: { username: ADMIN_USER } });
+    const sales = createSaleRepository({ store: createPrismaSalesStore({ prisma: database.prisma }), timeZone: TIME_ZONE });
+    const unit = (await sales.options({ business: 'molotes' }, { id: admin.id, name: admin.displayName })).units.find((entry) => entry.variants === null && entry.kind !== 'orden');
+    if (!unit) throw new Error('La semilla de Molotes no tiene unidades con precio unitario');
+
+    const stepOne = await (await owner.get('/ventas/nueva?negocio=molotes')).text();
+    const checkout = await (await owner.post('/ventas/nueva/resumen', { ...formFields(stepOne, '#sale-products-form'), [`q.${unit.key}`]: '1', action: 'review' })).text();
+    const pay = formFields(checkout, '#sale-checkout-form');
+
+    // El precio cambia mientras se cobra: al repintar con «Calcular cambio», 409 con el aviso; al confirmar,
+    // 409 con el total vigente y un aviso con foco (DT-7); no se registra nada.
+    const newPrice = unit.priceCents + 1000;
+    await database.prisma.product.update({ where: { id: unit.productId }, data: { priceCents: newPrice } });
+    const repainted = await owner.post('/ventas/nueva/cobro', { ...pay, action: 'change' });
+    expect(repainted.status).toBe(409);
+    expect(page(await repainted.text()).querySelector('[role="alert"]')?.textContent).toContain('Un precio cambió');
+    const changed = await owner.post('/ventas/nueva/cobro', { ...pay, action: 'confirm' });
+    expect(changed.status).toBe(409);
+    const changedHtml = await changed.text();
+    expect(page(changedHtml).querySelector('[role="alert"]')?.textContent).toContain('Un precio cambió');
+    expect(page(changedHtml).querySelector('[data-sale-total]')?.textContent).toBe(pesos(newPrice));
+    expect(await database.prisma.sale.count()).toBe(0);
+
+    // Captura diferida (CA-17): con fecha y sin nota, el error va junto a la nota; con nota, queda con esa fecha del negocio.
+    const yesterday = businessDate(new Date(Date.now() - 86_400_000), TIME_ZONE);
+    const late = { ...formFields(changedHtml, '#sale-checkout-form'), 'pago.efectivo': (newPrice / 100).toFixed(2), fecha: `${yesterday}T12:00`, action: 'confirm' };
+    const noNote = await owner.post('/ventas/nueva/cobro', { ...late, nota: '' });
+    expect(noNote.status).toBe(422);
+    expect(page(await noNote.text()).querySelector('#f-nota-error')?.textContent).toContain('Escribe por qué');
+    const withNote = await owner.post('/ventas/nueva/cobro', { ...late, nota: 'Sin red al mediodía' });
+    expect(withNote.status).toBe(303);
+    const sale = await database.prisma.sale.findFirstOrThrow();
+    expect(sale.businessDate.toISOString().slice(0, 10)).toBe(yesterday);
+    expect(sale.totalCents).toBe(newPrice);
+
+    // La misma pantalla con otro contenido (otro pago): 409, la venta ya se registró con su folio (DT-3).
+    const reused = await owner.post('/ventas/nueva/cobro', { ...late, nota: 'Sin red al mediodía', 'pago.efectivo': '', 'pago.tarjeta': (newPrice / 100).toFixed(2) });
+    expect(reused.status).toBe(409);
+    expect(text(await reused.text())).toContain(`Esta venta ya se registró (folio ${sale.folio})`);
+    expect(await database.prisma.sale.count()).toBe(1);
   }, 120_000);
 });

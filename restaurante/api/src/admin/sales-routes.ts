@@ -1,4 +1,5 @@
 import {
+  CASH_ERROR_CODES,
   SALES_ERROR_CODES as CODES,
   saleAnyResponseSchema,
   saleLinkHistoryResponseSchema,
@@ -21,6 +22,8 @@ import {
 import { hasSalesPermission, type UserRecord } from '@restaurante/core/identity';
 import { COST_SCALE, InventoryBusyError, formatDecimal, type InventoryItem } from '@restaurante/core/inventory';
 import {
+  CashClosedDuringSaleError,
+  CashSessionClosedError,
   SaleAlreadyCancelledError,
   SaleForbiddenError,
   SaleKeyReusedError,
@@ -28,6 +31,8 @@ import {
   SaleNotFoundError,
   SalePriceChangedError,
   SaleValidationError,
+  type CashRepository,
+  type PaymentMethodRepository,
   type Sale,
   type SaleActor,
   type SaleLink,
@@ -67,7 +72,8 @@ export interface SalesRoutes {
 }
 
 export const SALES_BODY_LIMIT = 64 * 1024;
-const SALE_FIELDS = ['business', 'lines', 'payments', 'expectedTotalCents', 'soldAt', 'lateNote'] as const;
+const SALE_FIELDS = ['business', 'lines', 'payments', 'expectedTotalCents', 'soldAt', 'lateNote', 'tip', 'tipConfirmed'] as const;
+const TIP_FIELDS = ['amountCents', 'method'] as const;
 const PREVIEW_FIELDS = ['business', 'lines'] as const;
 const LINE_FIELDS = ['unitKey', 'quantity', 'variantItemId'] as const;
 const PAYMENT_FIELDS = ['method', 'amountCents'] as const;
@@ -92,7 +98,28 @@ function unknownEntryFields(list: unknown, name: string, allowed: readonly strin
 const unitDto = (unit: SaleUnit): SaleUnitDto => ({ key: unit.key, business: unit.business, productId: unit.productId, kind: unit.kind, productName: unit.productName, label: unit.label, priceCents: unit.priceCents, available: unit.available });
 const linkItemDto = (item: InventoryItem) => ({ id: item.id, name: item.name, kind: item.kind, type: item.type, baseUnit: item.baseUnit, active: item.active });
 
-export function createSalesRoutes({ access, sales, links, timeZone, logger }: { access: AdminAccess; sales: SaleRepository; links: SaleLinkRepository; timeZone: string; logger: Logger }): SalesRoutes {
+/** Nombre visible de cada forma de pago (REQ-F-057): el vigente del catálogo, o el código si no está. */
+type MethodNames = ReadonlyMap<string, string>;
+
+export function createSalesRoutes({
+  access,
+  sales,
+  links,
+  methods,
+  cash,
+  timeZone,
+  logger,
+}: {
+  access: AdminAccess;
+  sales: SaleRepository;
+  links: SaleLinkRepository;
+  /** Catálogo de formas de pago (REQ-F-057): nombres de las respuestas y formas activas del punto de venta. */
+  methods: PaymentMethodRepository;
+  /** Caja (REQ-F-057): si está abierta, en las opciones del punto de venta. */
+  cash: CashRepository;
+  timeZone: string;
+  logger: Logger;
+}): SalesRoutes {
   const { send, closedBody } = createResponder(logger);
   const iso = (date: Date) => toZonedIsoString(date, timeZone);
   const saleNotFound = () => new ApiHttpError(404, CODES.SALE_NOT_FOUND, 'Venta no encontrada.');
@@ -100,7 +127,11 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
 
   const linkDto = (link: SaleLink): SaleLinkDto => ({ unitKey: link.unitKey, itemId: link.itemId, quantity: quantity(link.quantity), version: link.version, updatedAt: iso(link.updatedAt), updatedBy: link.updatedByName });
 
-  const cashierDto = (sale: Sale): SaleCashierDto => ({
+  const methodNames = async (): Promise<MethodNames> => new Map((await methods.list()).map((method) => [method.code, method.name]));
+  const paymentsDto = (sale: Sale, names: MethodNames) => sale.payments.map((payment) => ({ method: payment.method, name: names.get(payment.method) ?? payment.method, amountCents: payment.amountCents }));
+  const tipDto = (sale: Sale, names: MethodNames) => (sale.tipMethod === null || sale.tipCents === 0 ? null : { amountCents: sale.tipCents, method: sale.tipMethod, name: names.get(sale.tipMethod) ?? sale.tipMethod });
+
+  const cashierDto = (sale: Sale, names: MethodNames): SaleCashierDto => ({
     id: sale.id,
     folio: sale.folio,
     business: sale.business,
@@ -115,7 +146,9 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
     cancelledAt: sale.cancelledAt ? iso(sale.cancelledAt) : null,
     cancelReason: sale.cancelReason,
     cancelledBy: sale.cancelledByName,
-    payments: sale.payments.map((payment) => ({ ...payment })),
+    payments: paymentsDto(sale, names),
+    tip: tipDto(sale, names),
+    cashAssignment: sale.cashAssignment,
     lines: sale.lines.map((line) => ({
       line: line.line,
       productId: line.productId,
@@ -128,8 +161,8 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
       noDiscountReason: line.noDiscountReason,
     })),
   });
-  const saleDto = (sale: Sale): SaleDto => {
-    const base = cashierDto(sale);
+  const saleDto = (sale: Sale, names: MethodNames): SaleDto => {
+    const base = cashierDto(sale, names);
     return {
       ...base,
       costTotal: formatDecimal(sale.costTotal, COST_SCALE),
@@ -148,8 +181,9 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
     };
   };
   /** Venta con o sin costos según el permiso del usuario; en un alta, con `replayed`. */
-  function sendSale(ctx: RouteContext, user: UserRecord, sale: Sale, extra: { replayed?: boolean } = {}, status = 200): void {
-    const body = can(user, 'costs') ? { costsVisible: true, sale: saleDto(sale), ...extra } : { costsVisible: false, sale: cashierDto(sale), ...extra };
+  async function sendSale(ctx: RouteContext, user: UserRecord, sale: Sale, extra: { replayed?: boolean } = {}, status = 200): Promise<void> {
+    const names = await methodNames();
+    const body = can(user, 'costs') ? { costsVisible: true, sale: saleDto(sale, names), ...extra } : { costsVisible: false, sale: cashierDto(sale, names), ...extra };
     send(ctx, extra.replayed === undefined ? saleAnyResponseSchema : saleWriteAnyResponseSchema, body, status);
   }
 
@@ -177,6 +211,8 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
         ctx.body = { error: { code: CODES.SALE_LINK_VERSION_CONFLICT, message: err.message, linkVersion: err.current?.version ?? null } };
         return;
       }
+      if (err instanceof CashSessionClosedError) throw new ApiHttpError(409, CASH_ERROR_CODES.CASH_SESSION_CLOSED, err.message);
+      if (err instanceof CashClosedDuringSaleError) throw new ApiHttpError(409, CASH_ERROR_CODES.CASH_CLOSED_DURING_SALE, err.message);
       if (err instanceof InventoryBusyError) throw inventoryBusy(ctx, logger);
       throw err;
     }
@@ -186,7 +222,11 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
   async function saleBody(ctx: RouteContext, allowed: readonly string[]): Promise<Record<string, unknown> | null> {
     const input = await closedBody(ctx, allowed, SALES_BODY_LIMIT);
     if (!input) return null;
-    const unknownFields = { ...unknownEntryFields(input.lines, 'lines', LINE_FIELDS), ...unknownEntryFields(input.payments, 'payments', PAYMENT_FIELDS) };
+    const unknownFields = {
+      ...unknownEntryFields(input.lines, 'lines', LINE_FIELDS),
+      ...unknownEntryFields(input.payments, 'payments', PAYMENT_FIELDS),
+      ...(isRecord(input.tip) ? Object.fromEntries(Object.keys(input.tip).filter((key) => !(TIP_FIELDS as readonly string[]).includes(key)).map((key) => [`tip.${key}`, 'Campo desconocido.'])) : {}),
+    };
     if (Object.keys(unknownFields).length > 0) {
       validationFailed(ctx, unknownFields);
       return null;
@@ -205,12 +245,14 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
     async options(ctx) {
       const auth = await access.sales(ctx, { write: false, permission: 'sell' });
       await run(ctx, async () => {
-        const options = await sales.options({ business: queryValue(ctx.query.negocio) }, actorOf(auth));
+        const [options, catalog, state] = await Promise.all([sales.options({ business: queryValue(ctx.query.negocio) }, actorOf(auth)), methods.list(), cash.state()]);
         send(ctx, saleOptionsResponseSchema, {
           business: options.business,
           proposedBusiness: options.proposedBusiness,
           today: options.today,
           units: options.units.map((unit) => ({ ...unitDto(unit), variants: unit.variants })),
+          paymentMethods: catalog.filter((method) => method.active).map(({ code, name }) => ({ code, name })),
+          cash: { open: state.session !== null, staleSince: state.staleSince },
         });
       });
     },
@@ -268,7 +310,7 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
         const { sale, replayed } = await sales.create(input, actorOf(auth), { requestId: key, canManage: can(auth.user, 'manage') });
         logger.info(replayed ? 'sale_replayed' : 'sale_created', { saleId: sale.id, folio: sale.folio, business: sale.business, lines: sale.lines.length, durationMs: Date.now() - started });
         if (!replayed) ctx.set('Location', salesPaths.sale(sale.id));
-        sendSale(ctx, auth.user, sale, { replayed }, replayed ? 200 : 201);
+        await sendSale(ctx, auth.user, sale, { replayed }, replayed ? 200 : 201);
       });
     },
 
@@ -279,7 +321,7 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
       const date = queryValue(ctx.query.fecha);
       if (!anyDate && date !== undefined && date !== today) throw onlyToday();
       await run(ctx, async () => {
-        const result = await sales.list({ date: anyDate ? date : today, business: queryValue(ctx.query.negocio), status: queryValue(ctx.query.estado), page: queryValue(ctx.query.pagina) });
+        const [result, names] = await Promise.all([sales.list({ date: anyDate ? date : today, business: queryValue(ctx.query.negocio), status: queryValue(ctx.query.estado), page: queryValue(ctx.query.pagina) }), methodNames()]);
         const summary = (sale: Sale) => ({
           id: sale.id,
           folio: sale.folio,
@@ -291,7 +333,8 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
           noDiscount: sale.noDiscount,
           author: sale.actorName,
           lineCount: sale.lines.length,
-          payments: sale.payments.map((payment) => ({ ...payment })),
+          // CA-T2-15: cada venta con sus pagos (D-T2-3), nunca totales por forma de pago.
+          payments: paymentsDto(sale, names),
         });
         if (!can(auth.user, 'costs')) {
           send(ctx, saleListCashierResponseSchema, { costsVisible: false, anyDate, date: result.date, today, sales: result.sales.map(summary), page: result.page });
@@ -314,7 +357,7 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
       await run(ctx, async () => {
         const sale = await sales.get(id);
         if (!can(auth.user, 'read_all') && sale.businessDate !== sales.today()) throw onlyToday();
-        sendSale(ctx, auth.user, sale);
+        await sendSale(ctx, auth.user, sale);
       });
     },
 
@@ -326,7 +369,7 @@ export function createSalesRoutes({ access, sales, links, timeZone, logger }: { 
       await run(ctx, async () => {
         const sale = await sales.cancel(id, input, actorOf(auth));
         logger.info('sale_cancelled', { saleId: sale.id, folio: sale.folio, business: sale.business });
-        sendSale(ctx, auth.user, sale);
+        await sendSale(ctx, auth.user, sale);
       });
     },
 

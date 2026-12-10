@@ -1,4 +1,4 @@
-import { SALE_PAYMENT_LABELS, SALE_PAYMENT_METHODS, SALES_MANAGER_ROLES, pesos, type PublicBusinessId, type SaleOptionsResponse, type SalePaymentMethod, type SalePreviewAnyResponse } from '@restaurante/contracts';
+import { SALES_MANAGER_ROLES, pesos, type PublicBusinessId, type SaleOptionsResponse, type SalePreviewAnyResponse } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import type { PageContext, PageOptions } from './index.ts';
@@ -16,7 +16,10 @@ import { SALES_PATH, SALE_CHECKOUT_PATH, SALE_NEW_PATH, SALE_REVIEW_PATH } from 
 /** Cantidad de una unidad de venta (`q.p12:pieza`) o de una variante del artículo enlazado (`qv.31.p12:unidad`). */
 export const quantityField = (unitKey: string): string => `q.${unitKey}`;
 export const variantQuantityField = (variantId: number, unitKey: string): string => `qv.${variantId}.${unitKey}`;
-export const paymentField = (method: SalePaymentMethod): string => `pago.${method}`;
+/** Importe pagado con una forma del catálogo (`pago.efectivo`, `pago.vales`; REQ-F-057, PT-8). */
+export const paymentField = (method: string): string => `pago.${method}`;
+/** Forma de pago activa que ofrece el punto de venta (de las opciones de la API). */
+export type PosPaymentMethod = SaleOptionsResponse['paymentMethods'][number];
 export const RECEIVED_FIELD = 'recibido';
 export const LATE_DATE_FIELD = 'fecha';
 export const LATE_NOTE_FIELD = 'nota';
@@ -213,6 +216,7 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       context,
       preview,
       variantNames,
+      paymentMethods,
       lines,
       requestId,
       values,
@@ -223,6 +227,8 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       context: PageContext;
       preview: SalePreviewAnyResponse;
       variantNames: ReadonlyMap<number, string>;
+      /** Formas activas del catálogo, en su orden (PT-8). */
+      paymentMethods: readonly PosPaymentMethod[];
       lines: readonly PosLine[];
       requestId: string;
       values: Readonly<Record<string, string>>;
@@ -246,15 +252,15 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
         const base = line.unitLabel ? `${line.productName} · ${line.unitLabel}` : line.productName;
         return render('partials/sale-summary-line', { name: variant ? `${base} · ${variant}` : base, unitPrice: pesos(line.unitPriceCents), quantity: line.quantity, amount: pesos(line.amountCents) });
       });
-      const payments = SALE_PAYMENT_METHODS.map((method) =>
-        input(paymentField(method), SALE_PAYMENT_LABELS[method], values[paymentField(method)] ?? '', errors[paymentField(method)], null, [
+      const payments = paymentMethods.map(({ code, name }) =>
+        input(paymentField(code), name, values[paymentField(code)] ?? '', errors[paymentField(code)], null, [
           ['inputmode', 'decimal'],
           ['autocomplete', 'off'],
           ['placeholder', '0.00'],
           ['data-sale-payment', true],
         ]),
       );
-      const paid = SALE_PAYMENT_METHODS.reduce((sum, method) => sum + (parsePesos(values[paymentField(method)]) ?? 0), 0);
+      const paid = paymentMethods.reduce((sum, { code }) => sum + (parsePesos(values[paymentField(code)]) ?? 0), 0);
       const difference = paid - preview.totalCents;
       const balance = paid === 0 ? 'Escribe al menos un pago.' : difference === 0 ? 'Los pagos cuadran con el total.' : `Los pagos suman ${pesos(paid)}: ${difference < 0 ? `faltan ${pesos(-difference)}` : `sobran ${pesos(difference)}`}.`;
       const manager = SALES_MANAGER_ROLES.includes(context.user.role);
@@ -283,7 +289,7 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
 
       // Una sola alerta con foco: el precio cambiado, la suma de pagos o la lista de errores.
       const labelOf: Record<string, string> = {
-        ...Object.fromEntries(SALE_PAYMENT_METHODS.map((method) => [paymentField(method), `Pago en ${SALE_PAYMENT_LABELS[method]}`])),
+        ...Object.fromEntries(paymentMethods.map(({ code, name }) => [paymentField(code), `Pago en ${name}`])),
         [RECEIVED_FIELD]: 'Efectivo recibido',
         [LATE_DATE_FIELD]: 'Fecha y hora de la venta',
         [LATE_NOTE_FIELD]: 'Nota de la captura diferida',

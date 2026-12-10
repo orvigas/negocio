@@ -4,6 +4,7 @@ import { ADMIN_API_PREFIX } from '@restaurante/contracts';
 
 import type { AccountRoutes } from './account-routes.ts';
 import type { BotRoutes } from './bot-routes.ts';
+import type { CashRoutes } from './cash-routes.ts';
 import type { InventoryCountRoutes } from './inventory-count-routes.ts';
 import type { InventoryKardexRoutes } from './inventory-kardex-routes.ts';
 import type { InventoryReportRoutes } from './inventory-report-routes.ts';
@@ -36,6 +37,7 @@ export function createAdminRouter({
   counts,
   reports,
   sales,
+  cash,
 }: {
   session: SessionRoutes;
   products: ProductRoutes;
@@ -51,6 +53,7 @@ export function createAdminRouter({
   counts: InventoryCountRoutes;
   reports: InventoryReportRoutes;
   sales: SalesRoutes;
+  cash: CashRoutes;
 }): Router {
   const router = new Router({ prefix: ADMIN_API_PREFIX });
 
@@ -155,6 +158,23 @@ export function createAdminRouter({
   router.get('/ventas/enlaces/:clave/historial', sales.linkHistory);
   router.get('/ventas/:id', sales.get);
   router.post('/ventas/:id/anulacion', sales.cancel);
+
+  // Caja (REQ-F-057, DT-T2-20): antes de las rutas `/:business/...`.
+  router.get('/caja', cash.state);
+  router.post('/caja/aperturas', cash.open);
+  router.get('/caja/movimientos', cash.movements);
+  router.post('/caja/movimientos', cash.addMovement);
+  router.get('/caja/corte-x', cash.cutX);
+  router.get('/caja/cortes', cash.cuts);
+  router.post('/caja/cortes', cash.close);
+  router.get('/caja/cortes/:id', cash.cut);
+  router.get('/caja/fuera-de-corte', cash.outOfCut);
+  router.get('/caja/formas-de-pago', cash.methods);
+  router.post('/caja/formas-de-pago', cash.createMethod);
+  router.patch('/caja/formas-de-pago/:code', cash.updateMethod);
+  router.get('/caja/formas-de-pago/:code/historial', cash.methodHistory);
+  router.get('/caja/fondo', cash.float);
+  router.put('/caja/fondo', cash.setFloat);
 
   router.get('/:business/cotizador', quotes.defaults);
   router.post('/:business/cotizador/calculos', quotes.calculate);

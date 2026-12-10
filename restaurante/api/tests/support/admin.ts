@@ -38,7 +38,18 @@ import {
   type UserRecord,
   type UserRepository,
 } from '@restaurante/core/identity';
-import { createMemorySalesStore, createSaleLinkRepository, createSaleRepository, type SaleLinkRepository, type SaleRepository } from '@restaurante/core/sales';
+import {
+  createCashRepository,
+  createMemorySalesStore,
+  createPaymentMethodRepository,
+  createSaleLinkRepository,
+  createSaleRepository,
+  type CashRepository,
+  type MemorySalesStore,
+  type PaymentMethodRepository,
+  type SaleLinkRepository,
+  type SaleRepository,
+} from '@restaurante/core/sales';
 import { DatabaseUnavailableError, type BusinessId, type Logger } from '@restaurante/core/shared';
 import { createImageChecker, createLogger } from '@restaurante/web';
 
@@ -238,6 +249,9 @@ export interface AdminHarness {
   reports: ReportRepository;
   sales: SaleRepository;
   saleLinks: SaleLinkRepository;
+  cash: CashRepository;
+  paymentMethods: PaymentMethodRepository;
+  salesStore: MemorySalesStore;
   inventoryStore: MemoryInventoryStore;
 }
 
@@ -309,6 +323,9 @@ export async function startAdmin({
   const salesStore = createMemorySalesStore({ inventory: inventoryStore, products: store });
   const sales = createSaleRepository({ store: salesStore, timeZone: 'America/Mexico_City', now });
   const saleLinks = createSaleLinkRepository({ store: salesStore, now });
+  // Caja (REQ-F-057): mismo store de ventas.
+  const cash = createCashRepository({ store: salesStore, timeZone: 'America/Mexico_City', now });
+  const paymentMethods = createPaymentMethodRepository({ store: salesStore, now });
   const admin = createAdminRoutes({
     users,
     products,
@@ -325,13 +342,15 @@ export async function startAdmin({
     reports,
     sales,
     saleLinks,
+    cash,
+    paymentMethods,
     timeZone: 'America/Mexico_City',
     hashParams: TEST_HASH_PARAMS,
     now,
     logger,
   });
   const { url } = await listenLocal(createApiApp({ store, pages, admin, logger }));
-  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, reports, sales, saleLinks, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
+  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, reports, sales, saleLinks, cash, paymentMethods, salesStore, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
 }
 
 export interface Session {

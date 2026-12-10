@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { SALES_ERROR_CODES, SALES_ROLES, SALE_PAYMENT_METHODS, isPublicBusinessId, type AdminApiClient, type AdminApiResult, type PublicBusinessId, type SaleRequest } from '@restaurante/contracts';
+import { CASH_ERROR_CODES, SALES_ERROR_CODES, SALES_ROLES, SALE_PAYMENT_CODE, isPublicBusinessId, type AdminApiClient, type AdminApiResult, type PublicBusinessId, type SaleRequest } from '@restaurante/contracts';
 import { assertSameOrigin, readFormBody, type Logger } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
@@ -43,7 +43,11 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_LINES = 60;
 const STEP_ONE_LIMIT = 32 * 1024;
 const STEP_TWO_LIMIT = 16 * 1024;
-const CHECKOUT_FIELDS = new Set(['_csrf', 'action', 'negocio', 'clave', 'total', RECEIVED_FIELD, LATE_DATE_FIELD, LATE_NOTE_FIELD, ...SALE_PAYMENT_METHODS.map(paymentField)]);
+const CHECKOUT_FIELDS = new Set(['_csrf', 'action', 'negocio', 'clave', 'total', RECEIVED_FIELD, LATE_DATE_FIELD, LATE_NOTE_FIELD]);
+/** Campo de pago de una forma del catálogo (`pago.<código>`; REQ-F-057, PT-8). La API decide si está activa. */
+const PAYMENT_NAME = /^pago\.(.{1,16})$/su;
+/** Tope de formas de pago activas (PT-5): más campos de pago son un formulario manipulado. */
+const MAX_PAYMENT_FIELDS = 12;
 const INVALID_FORM = 'El formulario tiene valores imposibles.';
 
 interface CheckoutState {
@@ -116,7 +120,11 @@ export function createSalePosController({ config, api, views, logger }: { config
     const key = VARIANT_NAME.exec(name)?.[2] ?? QUANTITY_NAME.exec(name)?.[1];
     return key !== undefined && UNIT_KEY.test(key);
   };
-  const checkoutAllowed = (name: string): boolean => CHECKOUT_FIELDS.has(name) || LINE_NAME.test(name);
+  const paymentCodeOf = (name: string): string | null => {
+    const code = PAYMENT_NAME.exec(name)?.[1];
+    return code !== undefined && SALE_PAYMENT_CODE.test(code) ? code : null;
+  };
+  const checkoutAllowed = (name: string): boolean => CHECKOUT_FIELDS.has(name) || LINE_NAME.test(name) || paymentCodeOf(name) !== null;
 
   /** Cantidades del paso 1 en el orden del formulario; errores por campo si no son enteros de 0 a 99. */
   function readStepOne(fields: Map<string, string>): { lines: StepOneLine[]; errors: Record<string, string> } {
@@ -155,6 +163,7 @@ export function createSalePosController({ config, api, views, logger }: { config
     }
     const lineFields = [...fields.keys()].filter((name) => LINE_NAME.test(name)).length;
     if (lines.length === 0 || lineFields !== lines.length * 3) invalidForm(ctx);
+    if ([...fields.keys()].filter((name) => paymentCodeOf(name) !== null).length > MAX_PAYMENT_FIELDS) invalidForm(ctx);
     return { business, requestId, totalCents: Number(total), lines, fields };
   }
 
@@ -199,6 +208,7 @@ export function createSalePosController({ config, api, views, logger }: { config
         context: auth,
         preview: preview.data,
         variantNames,
+        paymentMethods: options.data.paymentMethods,
         lines: state.lines,
         requestId: state.requestId,
         values: Object.fromEntries(state.fields),
@@ -209,14 +219,16 @@ export function createSalePosController({ config, api, views, logger }: { config
     );
   }
 
-  /** Pagos del formulario (uno por forma, en orden) y el cambio; errores por campo si un importe no es válido. */
+  /** Pagos del formulario (uno por forma del catálogo, en el orden del formulario) y el cambio; errores por campo si un importe no es válido. */
   function readPayments(fields: Map<string, string>): { payments: NonNullable<SaleRequest['payments']>; methods: string[]; changeCents: number | null; received: boolean; errors: Record<string, string> } {
     const errors: Record<string, string> = {};
     const payments: NonNullable<SaleRequest['payments']> = [];
     const methods: string[] = [];
     let cashCents = 0;
-    for (const method of SALE_PAYMENT_METHODS) {
-      const amount = parsePesos(fields.get(paymentField(method)));
+    for (const [name, raw] of fields) {
+      const method = paymentCodeOf(name);
+      if (method === null) continue;
+      const amount = parsePesos(raw);
       if (amount === undefined) errors[paymentField(method)] = 'Escribe un importe en pesos, por ejemplo 150 o 150.50.';
       else if (amount !== null) {
         payments.push({ method, amountCents: amount });
@@ -317,6 +329,11 @@ export function createSalePosController({ config, api, views, logger }: { config
       if (isHttpError(result, 409, SALES_ERROR_CODES.SALE_PRICE_CHANGED)) {
         logger.info('sale_price_changed', { path: ctx.path });
         return renderCheckout(ctx, 409, auth, state, { changeCents, priceChanged: true });
+      }
+      // REQ-F-057: con la caja obligatoria (PR 3), una venta sin caja abierta o cerrada mientras se cobraba.
+      if (isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_CLOSED) || isHttpError(result, 409, CASH_ERROR_CODES.CASH_CLOSED_DURING_SALE)) {
+        logger.info('sale_cash_closed', { path: ctx.path });
+        return renderCheckout(ctx, 409, auth, state, { errors: { '': result.ok || result.kind !== 'http' ? '' : result.error.message }, changeCents });
       }
       if (isHttpError(result, 409, SALES_ERROR_CODES.IDEMPOTENCY_KEY_REUSED)) {
         logger.info('sale_key_reused', { path: ctx.path });

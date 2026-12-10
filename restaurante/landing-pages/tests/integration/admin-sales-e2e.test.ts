@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { pesos } from '@restaurante/contracts';
 import { businessDate, createInventoryRepository, createKardexRepository } from '@restaurante/core/inventory';
-import { createSaleRepository } from '@restaurante/core/sales';
+import { createCashRepository, createSaleRepository } from '@restaurante/core/sales';
 import { createPrismaInventoryStore } from '@restaurante/db/prisma-inventory-store';
 import { createPrismaSalesStore } from '@restaurante/db/prisma-sales-store';
 
@@ -22,7 +22,9 @@ import { databaseUrl } from '../support/test-database-config.ts';
  * existencia (tampoco tras un 422, «Calcular cambio» o atrás y reenviar el paso 1, DEF-005); el formulario del
  * cobro es cerrado y del mismo origen; el Cajero la ve en su lista sin costos y no puede anularla; el
  * administrador la anula y la existencia vuelve. Otro caso recorre lo del Gerente y los errores del cobro: precio cambiado, captura
- * diferida sin nota y con nota, y la clave del envío reutilizada.
+ * diferida sin nota y con nota, y la clave del envío reutilizada. El último (REQ-F-057, PR 2) recorre la gestión de
+ * la caja: el catálogo de formas de pago que arma los campos del cobro, el fondo sugerido, el corte X, el Z con su
+ * detalle y «Fuera de corte», y el Cajero sin acceso a esa gestión.
  */
 
 const API_ENTRY = join('..', 'api', 'src', 'server.ts');
@@ -264,5 +266,80 @@ describe('ventas entre la API real y el admin nuevo', () => {
     expect(reused.status).toBe(409);
     expect(text(await reused.text())).toContain(`Esta venta ya se registró (folio ${sale.folio})`);
     expect(await database.prisma.sale.count()).toBe(1);
+  }, 120_000);
+
+  it('gestión de la caja (REQ-F-057): formas de pago en el cobro, fondo sugerido, corte X, Z con su detalle y el Cajero sin acceso', async () => {
+    const { database, adminUrl } = await startStack();
+    const owner = browser(adminUrl);
+    expect((await owner.post('/acceso', { username: ADMIN_USER, password: ADMIN_PASSWORD })).status).toBe(303);
+    const admin = await database.prisma.user.findFirstOrThrow({ where: { username: ADMIN_USER } });
+    const author = { id: admin.id, name: admin.displayName };
+    const sales = createSaleRepository({ store: createPrismaSalesStore({ prisma: database.prisma }), timeZone: TIME_ZONE });
+    const cash = createCashRepository({ store: createPrismaSalesStore({ prisma: database.prisma }), timeZone: TIME_ZONE });
+    const unit = (await sales.options({ business: 'molotes' }, author)).units.find((entry) => entry.variants === null && entry.priceCents > 0);
+    if (!unit) throw new Error('La semilla de Molotes no tiene unidades con precio');
+    const checkoutFields = async () => {
+      const stepOne = await (await owner.get('/ventas/nueva?negocio=molotes')).text();
+      const checkout = await (await owner.post('/ventas/nueva/resumen', { ...formFields(stepOne, '#sale-products-form'), [`q.${unit.key}`]: '1', action: 'review' })).text();
+      return { checkout, names: Object.keys(formFields(checkout, '#sale-checkout-form')).filter((name) => name.startsWith('pago.')) };
+    };
+
+    // Catálogo (CA-T2-5): una forma nueva aparece en el cobro; desactivada, desaparece. Efectivo no se puede desactivar.
+    expect((await checkoutFields()).names).toEqual(['pago.efectivo', 'pago.tarjeta', 'pago.transferencia', 'pago.vales']);
+    const methodsPage = await (await owner.get('/caja/formas-de-pago')).text();
+    const created = await owner.post('/caja/formas-de-pago', { _csrf: formFields(methodsPage, '.cash-form')._csrf ?? '', action: 'create', name: 'Monedero', countMode: 'importe' });
+    expect(created.headers.get('location')).toBe('/caja/formas-de-pago?ok=created');
+    const { names, checkout } = await checkoutFields();
+    expect(names).toEqual(['pago.efectivo', 'pago.tarjeta', 'pago.transferencia', 'pago.vales', 'pago.monedero']);
+    expect(page(checkout).querySelector('label[for="f-pago-monedero"]')?.textContent).toBe('Monedero');
+    // Más campos de pago que el tope de formas activas (12) es un formulario manipulado: 400, sin venta.
+    const flooded = Object.fromEntries(Array.from({ length: 13 }, (_, index) => [`pago.forma-${index + 1}`, '']));
+    const extraFields = { ...formFields(checkout, '#sale-checkout-form'), ...flooded, action: 'confirm' };
+    expect((await owner.post('/ventas/nueva/cobro', extraFields)).status).toBe(400);
+    expect(await database.prisma.sale.count()).toBe(0);
+    const editForm = await (await owner.get('/caja/formas-de-pago/monedero/editar')).text();
+    const deactivated = await owner.post('/caja/formas-de-pago/monedero', { ...formFields(editForm, '#cash-method-form'), action: 'save', active: '0' });
+    expect(deactivated.headers.get('location')).toBe('/caja/formas-de-pago?ok=saved');
+    expect((await checkoutFields()).names).not.toContain('pago.monedero');
+    const cashForm = await (await owner.get('/caja/formas-de-pago/efectivo/editar')).text();
+    expect(page(cashForm).querySelector('select[name="active"]')).toBeNull();
+    // Un formulario manipulado que intenta desactivar Efectivo no lo cambia (solo el nombre viaja).
+    const forced = await owner.post('/caja/formas-de-pago/efectivo', { ...formFields(cashForm, '#cash-method-form'), action: 'save', active: '0' });
+    expect(forced.status).toBe(303);
+    expect((await checkoutFields()).names[0]).toBe('pago.efectivo');
+
+    // Fondo sugerido con su historial.
+    const floatPage = await (await owner.get('/caja/fondo')).text();
+    const savedFloat = await owner.post('/caja/fondo', { ...formFields(floatPage, '.cash-form'), action: 'save', amountCents: '1000' });
+    expect(savedFloat.headers.get('location')).toBe('/caja/fondo?ok=float');
+    expect(text(await (await owner.get('/caja/fondo')).text())).toContain(`Vigente: ${pesos(100_000)}.`);
+
+    // Corte X: sin caja, el aviso; con caja y una venta, lo esperado por forma.
+    expect(text(await (await owner.get('/caja/corte-x')).text())).toContain('La caja está cerrada.');
+    const { session } = await cash.open({ count: { pieces: { 'billete-50000': 2 } } }, author, { requestId: 'apertura-e2e-0000001' });
+    await sales.create({ business: 'molotes', lines: [{ unitKey: unit.key, quantity: 1 }], payments: [{ method: 'tarjeta', amountCents: unit.priceCents }], expectedTotalCents: unit.priceCents }, author, { requestId: 'venta-e2e-caja-000001', canManage: true });
+    const cutX = await (await owner.get('/caja/corte-x')).text();
+    const xRows = [...page(cutX).querySelectorAll('#cash-x-lines-caption ~ tbody tr')].map((row) => row.textContent?.replace(/\s+/g, ' ').trim());
+    expect(xRows.find((row) => row?.startsWith('Tarjeta'))).toContain(pesos(unit.priceCents));
+    expect(xRows.find((row) => row?.startsWith('Efectivo'))).toContain(pesos(100_000));
+
+    // Z (confirmado por el dominio: la pantalla del Cajero es del PR 3) y su detalle en el historial.
+    await cash.close({ sessionId: session.id, cash: { pieces: { 'billete-50000': 2 } }, amounts: { tarjeta: unit.priceCents, vales: 0 } }, author, { requestId: 'corte-z-e2e-00000001' });
+    const cuts = await (await owner.get('/caja/cortes')).text();
+    const detailHref = page(cuts).querySelector<HTMLAnchorElement>(`a[href="/caja/cortes/${session.id}"]`);
+    expect(detailHref).not.toBeNull();
+    const detail = await (await owner.get(`/caja/cortes/${session.id}`)).text();
+    expect(text(detail)).toContain('Sin ajustes posteriores al corte.');
+    expect(text(detail)).toContain('Cuadra');
+    expect((await owner.get('/caja/fuera-de-corte')).status).toBe(200);
+
+    // El Cajero no llega a la gestión de la caja ni la ve en el menú (CA-T2-9).
+    const userForm = await (await owner.get('/usuarios/nuevo')).text();
+    await owner.post('/usuarios', { ...formFields(userForm, '#user-form'), username: 'caro', displayName: 'Caro Cajera', role: 'cajero', password: CARO_PASSWORD, passwordConfirmation: CARO_PASSWORD });
+    const caro = browser(adminUrl);
+    expect((await caro.post('/acceso', { username: 'caro', password: CARO_PASSWORD })).status).toBe(303);
+    const posPage = await (await caro.get('/ventas/nueva?negocio=molotes')).text();
+    expect([...page(posPage).querySelectorAll('.admin-header__nav a')].map((link) => link.textContent)).not.toContain('Caja');
+    for (const path of ['/caja/corte-x', '/caja/cortes', `/caja/cortes/${session.id}`, '/caja/fuera-de-corte', '/caja/formas-de-pago', '/caja/fondo']) expect((await caro.get(path)).status, path).toBe(403);
   }, 120_000);
 });

@@ -10,13 +10,14 @@ import {
   type PasswordHashParams,
   type UserRepository,
 } from '@restaurante/core/identity';
-import type { SaleLinkRepository, SaleRepository } from '@restaurante/core/sales';
+import type { CashRepository, PaymentMethodRepository, SaleLinkRepository, SaleRepository } from '@restaurante/core/sales';
 import { silentLogger, type Logger } from '@restaurante/core/shared';
 
 import type { LandingNotifier } from '../notifier.ts';
 import { createAccountRoutes, type AccountRoutes } from './account-routes.ts';
 import { createAdminAccess } from './access.ts';
 import { createBotRoutes, type BotRoutes } from './bot-routes.ts';
+import { createCashRoutes, type CashRoutes } from './cash-routes.ts';
 import { createIdempotencyStore } from './idempotency.ts';
 import { createInventoryCountRoutes, type InventoryCountRoutes } from './inventory-count-routes.ts';
 import { createInventoryKardexRoutes, type InventoryKardexRoutes } from './inventory-kardex-routes.ts';
@@ -43,6 +44,7 @@ import { createUserRoutes, type UserRoutes } from './user-routes.ts';
  * Desde REQ-F-052, los conteos físicos (los mismos roles; Cocina no), con su repositorio.
  * Desde REQ-F-053, los reportes del inventario (solo lectura; los mismos roles, Cocina no), con el suyo.
  * Desde REQ-F-056, las ventas y sus enlaces (Administrador y Gerente; el Cajero vende y consulta el día).
+ * Desde REQ-F-057, la caja y su catálogo de formas de pago (Administrador y Gerente; el Cajero solo la opera).
  */
 export function createAdminRoutes({
   users,
@@ -60,6 +62,8 @@ export function createAdminRoutes({
   reports,
   sales,
   saleLinks,
+  cash,
+  paymentMethods,
   timeZone,
   hashParams,
   now = () => new Date(),
@@ -91,12 +95,16 @@ export function createAdminRoutes({
   sales: SaleRepository;
   /** Enlaces de las unidades de venta (REQ-F-056). */
   saleLinks: SaleLinkRepository;
+  /** Caja (REQ-F-057). */
+  cash: CashRepository;
+  /** Catálogo de formas de pago (REQ-F-057). */
+  paymentMethods: PaymentMethodRepository;
   timeZone: string;
   /** Costo de scrypt del hash ficticio y de las contraseñas nuevas (las pruebas lo bajan). */
   hashParams?: PasswordHashParams;
   now?: () => Date;
   logger?: Logger;
-}): { session: SessionRoutes; products: ProductRoutes; pages: PageRoutes; users: UserRoutes; account: AccountRoutes; bot: BotRoutes; quotes: QuoteRoutes; inventory: InventoryRoutes; recipes: InventoryRecipeRoutes; suppliers: InventorySupplierRoutes; kardex: InventoryKardexRoutes; counts: InventoryCountRoutes; reports: InventoryReportRoutes; sales: SalesRoutes } {
+}): { session: SessionRoutes; products: ProductRoutes; pages: PageRoutes; users: UserRoutes; account: AccountRoutes; bot: BotRoutes; quotes: QuoteRoutes; inventory: InventoryRoutes; recipes: InventoryRecipeRoutes; suppliers: InventorySupplierRoutes; kardex: InventoryKardexRoutes; counts: InventoryCountRoutes; reports: InventoryReportRoutes; sales: SalesRoutes; cash: CashRoutes } {
   const sessions = createSessionStore({ now });
   const access = createAdminAccess({ sessions, users, logger });
   return {
@@ -143,6 +151,7 @@ export function createAdminRoutes({
     kardex: createInventoryKardexRoutes({ access, kardex, timeZone, logger }),
     counts: createInventoryCountRoutes({ access, counts, idempotency: createIdempotencyStore<InventoryCount>({ now: () => now().getTime() }), timeZone, logger }),
     reports: createInventoryReportRoutes({ access, reports, timeZone, logger }),
-    sales: createSalesRoutes({ access, sales, links: saleLinks, timeZone, logger }),
+    sales: createSalesRoutes({ access, sales, links: saleLinks, methods: paymentMethods, cash, timeZone, logger }),
+    cash: createCashRoutes({ access, cash, methods: paymentMethods, timeZone, logger }),
   };
 }

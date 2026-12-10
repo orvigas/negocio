@@ -219,6 +219,41 @@ import {
   type SaleWriteAnyResponse,
 } from './sales.ts';
 import {
+  cashCloseResponseSchema,
+  cashCutListResponseSchema,
+  cashCutResponseSchema,
+  cashCutXResponseSchema,
+  cashFloatResponseSchema,
+  cashMovementListResponseSchema,
+  cashMovementWriteResponseSchema,
+  cashOpenResponseSchema,
+  cashOutOfCutResponseSchema,
+  cashPaths,
+  cashStateResponseSchema,
+  paymentMethodHistoryResponseSchema,
+  paymentMethodListResponseSchema,
+  paymentMethodWriteResponseSchema,
+  type CashCloseRequest,
+  type CashCloseResponse,
+  type CashCutListResponse,
+  type CashCutResponse,
+  type CashCutXResponse,
+  type CashFloatRequest,
+  type CashFloatResponse,
+  type CashMovementListResponse,
+  type CashMovementRequest,
+  type CashMovementWriteResponse,
+  type CashOpenRequest,
+  type CashOpenResponse,
+  type CashOutOfCutResponse,
+  type CashStateResponse,
+  type PaymentMethodCreateRequest,
+  type PaymentMethodHistoryResponse,
+  type PaymentMethodListResponse,
+  type PaymentMethodUpdateRequest,
+  type PaymentMethodWriteResponse,
+} from './cash.ts';
+import {
   quoteCalculationResponseSchema,
   quoteDefaultsResponseSchema,
   type QuoteCalculationRequest,
@@ -428,6 +463,22 @@ export interface AdminApiClient {
   setSaleLink(auth: AdminCredentials, unitKey: string, input: SaleLinkRequest): Promise<AdminApiResult<SaleLinkWriteResponse>>;
   removeSaleLink(auth: AdminCredentials, unitKey: string, version: number): Promise<AdminApiResult<null>>;
   saleLinkHistory(auth: AdminCredentials, unitKey: string): Promise<AdminApiResult<SaleLinkHistoryResponse>>;
+  // Caja (REQ-F-057): operar (Cajero, Gerente y Administrador) y gestionar (Gerente y Administrador).
+  cashState(auth: AdminCredentials): Promise<AdminApiResult<CashStateResponse>>;
+  openCash(auth: AdminCredentials, input: CashOpenRequest, idempotencyKey: string): Promise<AdminApiResult<CashOpenResponse>>;
+  cashMovements(auth: AdminCredentials): Promise<AdminApiResult<CashMovementListResponse>>;
+  addCashMovement(auth: AdminCredentials, input: CashMovementRequest, idempotencyKey: string): Promise<AdminApiResult<CashMovementWriteResponse>>;
+  cashCutX(auth: AdminCredentials): Promise<AdminApiResult<CashCutXResponse>>;
+  closeCash(auth: AdminCredentials, input: CashCloseRequest, idempotencyKey: string): Promise<AdminApiResult<CashCloseResponse>>;
+  listCashCuts(auth: AdminCredentials, page?: string): Promise<AdminApiResult<CashCutListResponse>>;
+  getCashCut(auth: AdminCredentials, sessionId: number): Promise<AdminApiResult<CashCutResponse>>;
+  cashOutOfCut(auth: AdminCredentials, page?: string): Promise<AdminApiResult<CashOutOfCutResponse>>;
+  listPaymentMethods(auth: AdminCredentials): Promise<AdminApiResult<PaymentMethodListResponse>>;
+  createPaymentMethod(auth: AdminCredentials, input: PaymentMethodCreateRequest): Promise<AdminApiResult<PaymentMethodWriteResponse>>;
+  updatePaymentMethod(auth: AdminCredentials, code: string, input: PaymentMethodUpdateRequest): Promise<AdminApiResult<PaymentMethodWriteResponse>>;
+  paymentMethodHistory(auth: AdminCredentials, code: string): Promise<AdminApiResult<PaymentMethodHistoryResponse>>;
+  cashFloat(auth: AdminCredentials): Promise<AdminApiResult<CashFloatResponse>>;
+  setCashFloat(auth: AdminCredentials, input: CashFloatRequest): Promise<AdminApiResult<CashFloatResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -665,5 +716,20 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     setSaleLink: (auth, unitKey, input) => request('PUT', salesPaths.link(unitKey), { auth, body: input, schema: saleLinkWriteResponseSchema }),
     removeSaleLink: (auth, unitKey, version) => request<null>('DELETE', `${salesPaths.link(unitKey)}?version=${version}`, { auth, schema: null, expect: 204 }),
     saleLinkHistory: (auth, unitKey) => request('GET', salesPaths.linkHistory(unitKey), { auth, schema: saleLinkHistoryResponseSchema }),
+    cashState: (auth) => request('GET', cashPaths.state, { auth, schema: cashStateResponseSchema }),
+    openCash: (auth, input, idempotencyKey) => request('POST', cashPaths.openings, { auth, body: input, headers: { [IDEMPOTENCY_HEADER]: idempotencyKey }, schema: cashOpenResponseSchema, expect: [200, 201] }),
+    cashMovements: (auth) => request('GET', cashPaths.movements, { auth, schema: cashMovementListResponseSchema }),
+    addCashMovement: (auth, input, idempotencyKey) => request('POST', cashPaths.movements, { auth, body: input, headers: { [IDEMPOTENCY_HEADER]: idempotencyKey }, schema: cashMovementWriteResponseSchema, expect: [200, 201] }),
+    cashCutX: (auth) => request('GET', cashPaths.cutX, { auth, schema: cashCutXResponseSchema }),
+    closeCash: (auth, input, idempotencyKey) => request('POST', cashPaths.cuts, { auth, body: input, headers: { [IDEMPOTENCY_HEADER]: idempotencyKey }, schema: cashCloseResponseSchema, expect: [200, 201] }),
+    listCashCuts: (auth, page) => request('GET', `${cashPaths.cuts}${spanishQuery([['pagina', page]])}`, { auth, schema: cashCutListResponseSchema }),
+    getCashCut: (auth, sessionId) => request('GET', cashPaths.cut(sessionId), { auth, schema: cashCutResponseSchema }),
+    cashOutOfCut: (auth, page) => request('GET', `${cashPaths.outOfCut}${spanishQuery([['pagina', page]])}`, { auth, schema: cashOutOfCutResponseSchema }),
+    listPaymentMethods: (auth) => request('GET', cashPaths.methods, { auth, schema: paymentMethodListResponseSchema }),
+    createPaymentMethod: (auth, input) => request('POST', cashPaths.methods, { auth, body: input, schema: paymentMethodWriteResponseSchema, expect: 201 }),
+    updatePaymentMethod: (auth, code, input) => request('PATCH', cashPaths.method(code), { auth, body: input, schema: paymentMethodWriteResponseSchema }),
+    paymentMethodHistory: (auth, code) => request('GET', cashPaths.methodHistory(code), { auth, schema: paymentMethodHistoryResponseSchema }),
+    cashFloat: (auth) => request('GET', cashPaths.float, { auth, schema: cashFloatResponseSchema }),
+    setCashFloat: (auth, input) => request('PUT', cashPaths.float, { auth, body: input, schema: cashFloatResponseSchema }),
   });
 }

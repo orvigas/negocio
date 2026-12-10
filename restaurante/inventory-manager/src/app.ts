@@ -24,6 +24,7 @@ import { createInventoryController } from './controllers/inventory.ts';
 import { createPageController } from './controllers/page.ts';
 import { createQuoteController } from './controllers/quote.ts';
 import { createSalePosController } from './controllers/sale-pos.ts';
+import { createCashController } from './controllers/cash.ts';
 import { createSalesController } from './controllers/sales.ts';
 import { createUsersController } from './controllers/users.ts';
 import { createErrorHandler } from './middleware/error-handler.ts';
@@ -77,7 +78,7 @@ export function createInventoryApp({
 
   const views = createViews(createRenderer({ viewsDir }));
   const deps = { config, api, views, logger };
-  const router = createRouter({ admin: createAdminController(deps), users: createUsersController(deps), account: createAccountController(deps), bot: createBotController(deps), page: createPageController(deps), quote: createQuoteController(deps), inventory: createInventoryController(deps), recipes: createRecipeController(deps), kardex: createKardexController(deps), documents: createDocumentController(deps), production: createProductionController(deps), counts: createCountController(deps), reports: createReportController(deps), sales: createSalesController(deps), salePos: createSalePosController(deps) });
+  const router = createRouter({ admin: createAdminController(deps), users: createUsersController(deps), account: createAccountController(deps), bot: createBotController(deps), page: createPageController(deps), quote: createQuoteController(deps), inventory: createInventoryController(deps), recipes: createRecipeController(deps), kardex: createKardexController(deps), documents: createDocumentController(deps), production: createProductionController(deps), counts: createCountController(deps), reports: createReportController(deps), sales: createSalesController(deps), salePos: createSalePosController(deps), cash: createCashController(deps) });
 
   app.use(createRequestLogger(logger));
   app.use(createSecurityHeaders({ isProduction: config.isProduction, logger }));

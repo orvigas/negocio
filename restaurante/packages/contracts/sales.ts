@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ADMIN_API_PREFIX } from './admin.ts';
+import { SALE_CASH_ASSIGNMENTS } from './cash.ts';
 import { INVENTORY_ITEM_KINDS, INVENTORY_ITEM_TYPES, INVENTORY_UNITS } from './inventory.ts';
 import { PUBLIC_BUSINESS_IDS } from './products.ts';
 
@@ -54,16 +55,10 @@ export const SALES_ERROR_CODES = Object.freeze({
 } as const);
 
 /**
- * Formas de pago que ofrece hoy el punto de venta (REQ-F-056). Desde REQ-F-057 las formas viven en un catálogo
- * (DT-T2-1): una venta puede traer cualquier código del catálogo (`paymentSchema`), y el punto de venta pasa a
- * leer las formas activas de la API en el PR 2 (PT-8).
+ * Formas de pago (REQ-F-057, DT-T2-1): viven en el catálogo de la caja (`contracts/cash.ts`). Una venta trae
+ * cualquier código del catálogo; las respuestas llevan, además, su nombre visible (`name`), y las opciones del
+ * punto de venta, las formas activas (PT-8).
  */
-export const SALE_PAYMENT_METHODS = Object.freeze(['efectivo', 'tarjeta', 'transferencia'] as const);
-export type SalePaymentMethod = (typeof SALE_PAYMENT_METHODS)[number];
-export const SALE_PAYMENT_LABELS: Readonly<Record<SalePaymentMethod, string>> = Object.freeze({ efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' });
-const CATALOG_LABELS: ReadonlyMap<string, string> = new Map([...Object.entries(SALE_PAYMENT_LABELS), ['vales', 'Vales']]);
-/** Nombre visible de una forma de pago guardada; una forma nueva del catálogo se muestra con su código hasta el PR 2. */
-export const salePaymentLabel = (code: string): string => CATALOG_LABELS.get(code) ?? code;
 /** Código de una forma de pago del catálogo (copia del patrón de core, `PAYMENT_METHOD_CODE`). */
 export const SALE_PAYMENT_CODE = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
 export const SALE_STATUSES = Object.freeze(['vigente', 'anulada'] as const);
@@ -108,6 +103,10 @@ export const saleOptionsResponseSchema = z.object({
   proposedBusiness: business,
   today: businessDay,
   units: z.array(saleUnitSchema.extend({ variants: z.array(z.object({ id, name: z.string() })).nullable() })),
+  /** Formas de pago activas, en su orden (REQ-F-057, PT-8). */
+  paymentMethods: z.array(z.object({ code: z.string().regex(SALE_PAYMENT_CODE), name: z.string() })),
+  /** Caja del local (REQ-F-057, DT-T2-20): abierta o no y, si es de un día anterior, desde cuándo (PC-4). */
+  cash: z.object({ open: z.boolean(), staleSince: businessDay.nullable() }),
 });
 export type SaleOptionsResponse = z.infer<typeof saleOptionsResponseSchema>;
 
@@ -120,6 +119,10 @@ export interface SaleRequest {
   /** Captura diferida (solo Administrador y Gerente): `AAAA-MM-DDTHH:MM`. */
   soldAt?: string;
   lateNote?: string;
+  /** Propina aparte del total (REQ-F-057, RF-T2-6), en una de las formas pagadas. */
+  tip?: { amountCents: number; method: string };
+  /** Confirma una propina mayor que el total (PC-6). */
+  tipConfirmed?: boolean;
 }
 
 const previewLineSchema = z.object({
@@ -155,7 +158,10 @@ export const salePreviewResponseSchema = z.object({
 export const salePreviewAnyResponseSchema = z.union([salePreviewResponseSchema, salePreviewCashierResponseSchema]);
 export type SalePreviewAnyResponse = z.infer<typeof salePreviewAnyResponseSchema>;
 
-const paymentSchema = z.object({ method: z.string().regex(SALE_PAYMENT_CODE), amountCents: cents });
+/** Pago de una venta, con el nombre vigente de su forma en el catálogo (REQ-F-057). */
+const paymentSchema = z.object({ method: z.string().regex(SALE_PAYMENT_CODE), name: z.string(), amountCents: cents });
+/** Propina (REQ-F-057, RF-T2-6) o null si no hubo. */
+const tipSchema = z.object({ amountCents: cents, method: z.string().regex(SALE_PAYMENT_CODE), name: z.string() }).nullable();
 const cashierLineSchema = z.object({
   line: z.number().int().positive(),
   productId: id,
@@ -191,6 +197,9 @@ const cashierSaleFields = {
   cancelReason: z.string().nullable(),
   cancelledBy: z.string().nullable(),
   payments: z.array(paymentSchema),
+  tip: tipSchema,
+  /** Sesión de caja (REQ-F-057, DT-T2-7): `sesion`, `anexo`, `fuera_de_corte` o null (anterior a la caja). */
+  cashAssignment: z.enum(SALE_CASH_ASSIGNMENTS).nullable(),
 };
 export const saleCashierSchema = z.object({ ...cashierSaleFields, lines: z.array(cashierLineSchema) });
 export const saleSchema = z.object({

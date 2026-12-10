@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createBotControl } from '@restaurante/core/bot-control';
 import { createPageRepository, createProductRepository } from '@restaurante/core/catalog';
 import { createCountRepository, createInventoryRepository, createKardexRepository, createRecipeRepository, createReportRepository, createSupplierRepository } from '@restaurante/core/inventory';
-import { createSaleLinkRepository, createSaleRepository } from '@restaurante/core/sales';
+import { createCashRepository, createPaymentMethodRepository, createSaleLinkRepository, createSaleRepository } from '@restaurante/core/sales';
 import { errorProp } from '@restaurante/core/shared';
 import { createPrismaClient } from '@restaurante/db/client';
 import { createPrismaBotControlStore } from '@restaurante/db/prisma-bot-control-store';
@@ -127,6 +127,9 @@ const salesStore = createPrismaSalesStore({ prisma });
 // REQ-F-057 (DT-T2-18): la venta todavía no exige la caja abierta; se enciende con las pantallas de caja (PR 3).
 const sales = createSaleRepository({ store: salesStore, timeZone: config.timezone, cashRequired: false });
 const saleLinks = createSaleLinkRepository({ store: salesStore });
+// Caja y catálogo de formas de pago (REQ-F-057): mismo store, en las mismas transacciones que la venta.
+const cash = createCashRepository({ store: salesStore, timeZone: config.timezone });
+const paymentMethods = createPaymentMethodRepository({ store: salesStore });
 const admin = createAdminRoutes({
   users,
   products,
@@ -143,6 +146,8 @@ const admin = createAdminRoutes({
   reports,
   sales,
   saleLinks,
+  cash,
+  paymentMethods,
   timeZone: config.timezone,
   logger,
 });

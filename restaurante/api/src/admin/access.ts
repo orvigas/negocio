@@ -3,10 +3,12 @@ import type { Context } from 'koa';
 import { CSRF_HEADER } from '@restaurante/contracts';
 import {
   canEditBusiness,
+  hasCashPermission,
   hasInventoryPermission,
   hasSalesPermission,
   isAdmin,
   resolveSession,
+  type CashPermission,
   type InventoryPermission,
   type SalesPermission,
   type SessionInfo,
@@ -58,6 +60,11 @@ export interface AdminAccess {
    * Cajero solo vende y consulta el día; Editor y Cocina no tienen ninguno.
    */
   sales(ctx: Context, options: { write: boolean; permission: SalesPermission }): Promise<AdminAuth>;
+  /**
+   * Caja (REQ-F-057, DT-T2-16): sesión (401) -> permiso de la caja (403) -> en escrituras, el CSRF (403). El
+   * Cajero solo opera (apertura, movimientos y Z ciego); Editor y Cocina no tienen ninguno.
+   */
+  cash(ctx: Context, options: { write: boolean; permission: CashPermission }): Promise<AdminAuth>;
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{1,128})$/;
@@ -131,6 +138,16 @@ export function createAdminAccess({
       if (!hasSalesPermission(auth.user, permission)) {
         logger.warn('admin_forbidden', { path: ctx.path, method: ctx.method, userId: auth.user.id });
         throw new ApiHttpError(403, 'FORBIDDEN_ROLE', 'No tienes permiso para esta operación de ventas.');
+      }
+      if (write) assertCsrf(ctx, auth);
+      return auth;
+    },
+
+    async cash(ctx, { write, permission }) {
+      const auth = await authenticate(ctx);
+      if (!hasCashPermission(auth.user, permission)) {
+        logger.warn('admin_forbidden', { path: ctx.path, method: ctx.method, userId: auth.user.id });
+        throw new ApiHttpError(403, 'FORBIDDEN_ROLE', 'No tienes permiso para esta operación de la caja.');
       }
       if (write) assertCsrf(ctx, auth);
       return auth;

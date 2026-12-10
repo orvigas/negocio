@@ -2,7 +2,6 @@ import {
   SALE_NO_DISCOUNT_LABELS,
   SALES_MANAGER_ROLES,
   pesos,
-  salePaymentLabel,
   type PublicBusinessId,
   type SaleAnyResponse,
   type SaleLinkHistoryResponse,
@@ -54,7 +53,8 @@ export const unitName = (unit: { productName: string; label?: string | null; uni
 };
 /** Hora local de un instante ISO con desfase («2026-10-26T12:05:00-06:00» -> «12:05»). */
 const timeText = (iso: string): string => /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '';
-const paymentsText = (payments: readonly { method: string; amountCents: number }[]): string => payments.map((payment) => `${salePaymentLabel(payment.method)} ${pesos(payment.amountCents)}`).join(' + ');
+/** Pagos con el nombre de su forma en el catálogo (REQ-F-057; lo manda la API). */
+const paymentsText = (payments: readonly { name: string; amountCents: number }[]): string => payments.map((payment) => `${payment.name} ${pesos(payment.amountCents)}`).join(' + ');
 
 export interface SaleListFilterValues {
   fecha: string;
@@ -212,6 +212,7 @@ export function createSalesViews({ render, join, attrs, page, notice, errorSumma
         ['Estado', STATUS_LABELS[sale.status] ?? sale.status],
         ['Total', pesos(sale.totalCents)],
         ['Pagos', paymentsText(sale.payments)],
+        ...(sale.tip ? ([['Propina (aparte del total)', `${pesos(sale.tip.amountCents)} en ${sale.tip.name}`]] as [string, string][]) : []),
         ...(sale.lateNote ? ([['Nota de captura diferida', sale.lateNote]] as [string, string][]) : []),
         ...(full ? ([['Costo de lo vendido', `${money(full.costTotal)}${full.costIncomplete ? ' (costo incompleto)' : ''}`]] as [string, string][]) : []),
         ...(sale.cancelledAt ? ([['Anulada', `${displayDate(sale.cancelledAt)} por ${sale.cancelledBy ?? ''}`], ['Motivo de la anulación', sale.cancelReason ?? '']] as [string, string][]) : []),

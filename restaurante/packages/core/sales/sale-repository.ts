@@ -150,7 +150,9 @@ function readPositiveInt(raw: unknown, max: number): number | null {
 function readCents(raw: unknown, field: string, invalid: string, errors: SaleFieldErrors): number | null {
   const value = readPositiveInt(raw, SALE_MAX_TOTAL_CENTS);
   if (value !== null) return value;
-  if (readPositiveInt(raw, Number.MAX_SAFE_INTEGER) !== null) errors[field] = `El importe supera el máximo por venta (${pesosText(SALE_MAX_TOTAL_CENTS)}): divide la venta.`;
+  // Un número entero mayor que el tope, también en texto de más de 10 dígitos (observación del QA del PR 1).
+  const tooBig = readPositiveInt(raw, Number.MAX_SAFE_INTEGER) !== null || (typeof raw === 'string' && /^\d{11,}$/.test(raw.trim()));
+  if (tooBig) errors[field] = `El importe supera el máximo por venta (${pesosText(SALE_MAX_TOTAL_CENTS)}): divide la venta.`;
   else errors[field] = invalid;
   return null;
 }

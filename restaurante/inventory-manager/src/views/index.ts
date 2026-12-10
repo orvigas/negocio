@@ -1,4 +1,4 @@
-import { INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
+import { INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, SALES_MANAGER_ROLES, SALES_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import { BOT_PATH, createBotViews } from './bot.ts';
@@ -11,6 +11,7 @@ import { REPORTS_PATH, createReportViews } from './inventory-reports.ts';
 import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.ts';
 import { createPageViews, pagePath } from './page.ts';
 import { QUOTE_BUSINESS, QUOTE_PATH, createQuoteViews } from './quote.ts';
+import { SALES_LINKS_PATH, SALES_PATH, SALES_PENDING_PATH, createSalesViews } from './sales.ts';
 import { ACCOUNT_PATH, USERS_PATH, createUserViews } from './users.ts';
 
 /**
@@ -65,7 +66,7 @@ export interface NoticeOptions {
 /**
  * Sección de la cabecera (REQ-F-040 y REQ-F-043): usuarios, bot o "Mi cuenta"; "Página" (REQ-F-044) y
  * "Cotizador" (REQ-F-046) son de un negocio. "Inventario" (REQ-F-049): artículos, categorías o
- * recetas (REQ-F-050).
+ * recetas (REQ-F-050). "Ventas" (REQ-F-056): la lista, Pendientes y Enlaces.
  */
 export type HeaderSection =
   | 'users'
@@ -81,9 +82,13 @@ export type HeaderSection =
   | 'inventory-documents'
   | 'inventory-suppliers'
   | 'inventory-counts'
-  | 'inventory-reports';
+  | 'inventory-reports'
+  | 'sales'
+  | 'sales-pending'
+  | 'sales-links';
 
 const isInventorySection = (section: HeaderSection | undefined): boolean => section !== undefined && section.startsWith('inventory');
+const isSalesSection = (section: HeaderSection | undefined): boolean => section !== undefined && section.startsWith('sales');
 
 /** Inicio del inventario según el rol (REQ-F-052): Cocina no ve Artículos y empieza en Existencias. */
 export const inventoryHome = (role: AdminUser['role']): string => (INVENTORY_MANAGER_ROLES.includes(role) ? ITEMS_PATH : STOCK_PATH);
@@ -131,7 +136,7 @@ export function createViews(renderer: Renderer) {
       userName: context.user.name,
       csrfToken: context.csrfToken,
       accountCurrent: ariaCurrent(section === 'account'),
-      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? join([inventoryNav(section, context), reorderAlert(context)]) : join([]),
+      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? join([inventoryNav(section, context), reorderAlert(context)]) : isSalesSection(section) ? salesNav(section, context) : join([]),
       links: join([
         ...context.user.businesses.map((business) =>
           render('partials/nav-link', { href: productsPath(business), label: BUSINESS_NAMES[business], current: ariaCurrent(business === current) }),
@@ -139,6 +144,8 @@ export function createViews(renderer: Renderer) {
         // "Inventario" para administradores, gerentes (REQ-F-049, RF-9) y cocina (REQ-F-052: empieza en
         // Existencias); la API sigue siendo la autoridad.
         ...(INVENTORY_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: inventoryHome(context.user.role), label: 'Inventario', current: ariaCurrent(isInventorySection(section)) })] : []),
+        // "Ventas" (REQ-F-056) para administradores, gerentes y cajeros; la API sigue siendo la autoridad.
+        ...(SALES_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: SALES_PATH, label: 'Ventas', current: ariaCurrent(isSalesSection(section)) })] : []),
         // "Usuarios" y "Bot" solo para administradores (REQ-F-040 y REQ-F-043, RF-1).
         ...(context.user.role === 'admin'
           ? [
@@ -186,6 +193,16 @@ export function createViews(renderer: Renderer) {
           ? [link(COUNTS_PATH, 'Conteos', section === 'inventory-counts'), link(SUPPLIERS_PATH, 'Proveedores', section === 'inventory-suppliers'), link(REPORTS_PATH, 'Reportes', section === 'inventory-reports')]
           : []),
       ]),
+    });
+  }
+
+  /** Secciones de Ventas (REQ-F-056): Pendientes y Enlaces solo para administradores y gerentes. */
+  function salesNav(section: HeaderSection | undefined, context: PageContext): SafeHtml {
+    if (!SALES_MANAGER_ROLES.includes(context.user.role)) return join([]);
+    const link = (href: string, label: string, active: boolean) => render('partials/subnav-link', { href, label, current: active ? render('partials/aria-current', { value: 'true' }) : join([]) });
+    return render('partials/business-nav', {
+      businessName: 'Ventas',
+      links: join([link(SALES_PATH, 'Ventas', section === 'sales'), link(SALES_PENDING_PATH, 'Pendientes', section === 'sales-pending'), link(SALES_LINKS_PATH, 'Enlaces', section === 'sales-links')]),
     });
   }
 
@@ -249,6 +266,7 @@ export function createViews(renderer: Renderer) {
     ...createProductionViews({ render, join, attrs, page, notice, errorSummary, fieldId }),
     ...createCountViews({ render, join, attrs, page, errorSummary, fieldId, displayDate }),
     ...createReportViews({ render, join, attrs, page, notice, fieldId, displayDate }),
+    ...createSalesViews({ render, join, attrs, page, notice, errorSummary, fieldId, displayDate }),
 
     login({ next, problem }: { next: string; problem?: 'invalid' | 'locked' | 'expired' | 'unavailable' | 'closed' | undefined }): SafeHtml {
       const notices: Record<string, NoticeOptions> = {

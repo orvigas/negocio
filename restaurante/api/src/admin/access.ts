@@ -4,9 +4,11 @@ import { CSRF_HEADER } from '@restaurante/contracts';
 import {
   canEditBusiness,
   hasInventoryPermission,
+  hasSalesPermission,
   isAdmin,
   resolveSession,
   type InventoryPermission,
+  type SalesPermission,
   type SessionInfo,
   type SessionStore,
   type UserRecord,
@@ -51,6 +53,11 @@ export interface AdminAccess {
    * a Cocina si lo dice explícitamente (`read` u `operate`).
    */
   inventory(ctx: Context, options: { write: boolean; permission?: InventoryPermission }): Promise<AdminAuth>;
+  /**
+   * Ventas (REQ-F-056, RF-9): sesión (401) -> permiso de ventas (403) -> en escrituras, el CSRF (403). El
+   * Cajero solo vende y consulta el día; Editor y Cocina no tienen ninguno.
+   */
+  sales(ctx: Context, options: { write: boolean; permission: SalesPermission }): Promise<AdminAuth>;
 }
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]{1,128})$/;
@@ -114,6 +121,16 @@ export function createAdminAccess({
       if (!hasInventoryPermission(auth.user, permission)) {
         logger.warn('admin_forbidden', { path: ctx.path, method: ctx.method, userId: auth.user.id });
         throw new ApiHttpError(403, 'FORBIDDEN_ROLE', 'No tienes permiso para gestionar el inventario.');
+      }
+      if (write) assertCsrf(ctx, auth);
+      return auth;
+    },
+
+    async sales(ctx, { write, permission }) {
+      const auth = await authenticate(ctx);
+      if (!hasSalesPermission(auth.user, permission)) {
+        logger.warn('admin_forbidden', { path: ctx.path, method: ctx.method, userId: auth.user.id });
+        throw new ApiHttpError(403, 'FORBIDDEN_ROLE', 'No tienes permiso para esta operación de ventas.');
       }
       if (write) assertCsrf(ctx, auth);
       return auth;

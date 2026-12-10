@@ -2,7 +2,13 @@
 
 ## Estado
 
-QA_APPROVED (PR 1: dominio y persistencia), ronda 2: DEF-001, DEF-002 y DEF-003 corregidos (ver «QA Report»). Rama `feature/REQ-F-056-ventas-pos-descuento-receta`. Implementación del PR 1 aprobada por el usuario: "Aprobar e ir a QA". QA Action Plan aprobado: "Aprobar plan"; autorizaciones A-1 a A-6 concedidas.
+QA_APPROVED (PR 2: API, rol Cajero y pantallas de gestión), rondas 1 y 2; DEF-004 corregido. La revisión en navegador (375/768/1440, teclado, foco, contraste) queda como revisión manual del usuario. Rama `feature/REQ-F-056-ventas-api-gestion`; PR en borrador hacia `main`.
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 2, corrección tras la ronda 1 del QA): DEF-004 corregido y pruebas añadidas por decisión del usuario; ver «Corrección tras el QA del PR 2, ronda 1» en «Implementation Result — PR 2». Rama `feature/REQ-F-056-ventas-api-gestion`. Sin commit ni PR.
+
+Anterior (QA ronda 1): QA_APPROVED (PR 2: API, rol Cajero y pantallas de gestión; QA ronda 2). DEF-004 corregido y RQ-1/RQ-2 cerrados con pruebas funcionales. Queda como revisión manual del usuario la parte de navegador: V-1, teclado y foco, contraste y consola (dos Chrome conectados). Ver «QA Report — PR 2» y «Ronda 2 de QA del PR 2». Plan aprobado ("Aprobar plan"; A-1 a A-8 autorizadas). Implementación del PR 2 aprobada por el usuario: "Aprobar e ir a QA". Rama `feature/REQ-F-056-ventas-api-gestion` desde `main` (`de76d5b`, con el PR 1 #225 mergeado). Sin commit ni PR.
+
+Anterior: QA_APPROVED (PR 1: dominio y persistencia), ronda 2: DEF-001, DEF-002 y DEF-003 corregidos (ver «QA Report»). Rama `feature/REQ-F-056-ventas-pos-descuento-receta`. Implementación del PR 1 aprobada por el usuario: "Aprobar e ir a QA". QA Action Plan aprobado: "Aprobar plan"; autorizaciones A-1 a A-6 concedidas.
 
 Respuesta del usuario a T1 (2026-12-09): PT-1 = "A: producto + etiqueta (Recomendado)"; plan técnico = "Aprobar plan e implementar". Alcance de esta fase: solo el PR 1.
 
@@ -628,6 +634,194 @@ Todas desde `restaurante/`:
 - **Archivo ajeno:** `prompt.md`, en la raíz del repositorio, está sin seguimiento y no pertenece al ticket; no se tocó.
 - **Limpieza:** no quedan bases `restaurante_test*` (solo `restaurante` y `restaurante_shadow`), procesos de Vitest ni servidores, ni worktrees extra (`git worktree list`: solo el principal). Las pruebas temporales de la semilla se borraron. El contenedor `restaurante-mysql-dev-1` (MySQL local de `npm run db:up`) sigue en marcha a propósito, y la base local de desarrollo `restaurante` quedó con los datos ficticios de la semilla.
 
+## Implementation Result — PR 2
+
+Alcance: **solo el PR 2** (instrucción del usuario: "sí, borra la rama y sigue con el PR 2"). Sin la pantalla del punto de venta (PR 3, requiere el diseño de Stitch aprobado). Sin commit ni PR.
+
+### Rama
+
+`feature/REQ-F-056-ventas-api-gestion`, desde `main` (`de76d5b`).
+
+### Cambios realizados
+
+- **Contratos** (`packages/contracts/sales.ts`, nuevo; `admin.ts`, `admin-client.ts`, `index.ts`): rutas `salesPaths`, códigos de error, esquemas con y sin costos (`costsVisible`), `SALES_ROLES` y `SALES_MANAGER_ROLES`, y los métodos del cliente (opciones, vista previa, alta con `Idempotency-Key`, lista, detalle, anulación, pendientes, enlaces, artículos enlazables, guardar y quitar enlace, historial).
+- **API** (`api/src/admin/sales-routes.ts`, nuevo; `access.ts`, `router.ts`, `index.ts`, `server.ts`): `/api/v1/admin/ventas` con `access.sales` (401 → 403 permiso → 403 CSRF), cuerpos cerrados (64 KiB), el Cajero solo hoy (403 en otra fecha, captura diferida o detalle de otro día), errores de dominio a 404/409/422/503 y logs sin importes, motivos ni nombres.
+- **Core**: `SaleLinkRepository.linkableItems()` (Compuestos, Intermedios y Reventas activos, con sus padres). Corrección TRIVIAL pendiente del QA del PR 1: un importe de texto de más de 10 dígitos recibe el mensaje del límite.
+- **inventory-manager**:
+  - Rol «Cajero» en el formulario de usuarios (alta y edición) y en la ayuda de roles.
+  - El Cajero entra directo a `/ventas`.
+  - Menú «Ventas» para administradores, gerentes y cajeros. Subnavegación Ventas/Pendientes/Enlaces solo para administradores y gerentes.
+  - Pantallas nuevas (`controllers/sales.ts`, `views/sales.ts`, `pages/sales-list.html`):
+    - lista del día con filtros (la fecha solo para quien gestiona);
+    - detalle, con costos y documento del Kardex solo con `costsVisible`;
+    - anulación con motivo: 303 al detalle; un doble envío o un 409 lleva al detalle «Anulada»;
+    - Pendientes, con unidades sin enlace;
+    - Enlaces por negocio: alta y cambio con versión (409 repinta el vigente), quitar (409/404 repinta la lista con aviso) e historial.
+  - Todo sin JavaScript, con tablas con `caption` y `th`, y estados con texto.
+  - Las claves de unidad viajan en la query (`negocio` y `unidad`), validadas con la forma de `sale-units.ts`.
+- **Pruebas**:
+  - `api/tests/integration/admin-sales-api.test.ts` (nuevo, CA-18 y CA-19): matriz por rol, 401 y CSRF en cada escritura, el Cajero sin costos y solo hoy, reenvío y clave reutilizada, 409 de precio, anulación y enlaces con versión e historial.
+  - `landing-pages/tests/integration/admin-sales-e2e.test.ts` (nuevo, punta a punta con los procesos reales y MySQL), en el orden del flujo:
+    - el alta del Cajero desde «Usuarios»;
+    - el enlace desde «Ventas → Enlaces»;
+    - una venta que baja la existencia;
+    - el Cajero entra a «Ventas», con solo ese menú, sin costos, y recibe 403 en anular, enlaces e inventario;
+    - el administrador anula y la existencia vuelve.
+  - Actualizadas por el cambio de menú: `inventory-manager/tests/integration/inventory.test.ts` (el gerente ve «Inventario» y «Ventas»; el editor solo su negocio) y `bot-access.test.ts`.
+- **Documentación**: `restaurante/docs/arquitectura.md` (API, permisos y pantallas de Ventas) y `restaurante/README.md` (API, rol Cajero y sección Ventas del admin). `.claude/CLAUDE.md` §8 y `despliegue.md` §6 quedan para el PR 3, como se acordó.
+
+Desviaciones del Technical Action Plan:
+
+- La prueba de API está en `api/tests/integration/admin-sales-api.test.ts`, no en `tests/unit/sales-routes.test.ts`.
+- La de punta a punta está en un archivo propio, para que ningún archivo pase de 20 s.
+- No hay `sale-links.ts` aparte: los enlaces van en `controllers/sales.ts` y `views/sales.ts`.
+- La visibilidad del menú por rol se cubre con las pruebas existentes de inventory-manager y la de punta a punta, sin un doble nuevo de la API.
+
+### Criterios de aceptación
+
+| Criterio | Estado |
+| --- | --- |
+| CA-5 | Cumplido: historial del enlace con quién, cuándo, antes y después, en la API y en el admin. |
+| CA-16 | Cumplido: anulación con motivo desde el admin; la existencia vuelve (punta a punta). |
+| CA-17 | Parcial: la API rechaza la captura diferida del Cajero (403). El formulario del Gerente llega con el POS (PR 3). |
+| CA-18 | Cumplido. El Cajero recibe 403 y no ve el control en anular, enlaces, pendientes, otro día, inventario, productos y usuarios. Editor y Cocina reciben 403 en ventas y no ven «Ventas». |
+| CA-19 | Cumplido: todas las escrituras exigen sesión y CSRF. |
+| CA-21 | Cumplido: la suite completa pasa. |
+| CA-10, CA-11 y CA-20 | Pendientes del PR 3 (POS). |
+
+### Validaciones ejecutadas
+
+- `npm run typecheck`: 0.
+  - Se corrigió el tipado de `admin-sales-api.test.ts`: `Promise.all` sobre `map` daba `Session | undefined`.
+- `npm run lint`: 0, sin avisos (check-private-data: 983 archivos, sin datos privados).
+- `npm run build:css`: correcto.
+- `npm test`: 0.
+  - landing-pages: 61 archivos y 1331 pruebas.
+  - api: 68 archivos y 929 pruebas.
+  - inventory-manager: 22 archivos y 337 pruebas.
+- Duración por archivo:
+  - `admin-sales-e2e.test.ts`: unos 6 s;
+  - `admin-sales-api.test.ts`: unos 1 s.
+- Sonda temporal (borrada) contra los procesos reales:
+  - 422 de fecha inválida en su campo;
+  - Pendientes y unidades sin enlace;
+  - historial;
+  - negocio y venta inexistentes: 404;
+  - conflicto 409 al guardar un enlace;
+  - 422 por campo;
+  - quitar un enlace ya quitado (409 con aviso);
+  - reanular, que lleva al detalle.
+  - Corregido por la sonda:
+    - quitar un enlace ya quitado daba 404 genérico; ahora repinta la lista con un aviso;
+    - el 409 al guardar mostraba lo escrito aunque decía «se muestra el vigente»; ahora muestra el vigente.
+
+**Medición R-4** (script temporal no versionado, borrado):
+
+- Entorno:
+  - API real (proceso) contra el MySQL local;
+  - 18 unidades de Molotes enlazadas a un Compuesto con receta de 6 insumos (orden = 3);
+  - 900 ventas de historia en 30 días;
+  - cada venta medida tiene 3 líneas.
+- 1 cajero, 100 ventas seguidas: p50 45 ms, p95 58 ms, máximo 64 ms. Las 100 respondieron 201. Objetivo: p95 < 300 ms.
+- 5 cajeros simultáneos, 40 ventas cada uno: p50 151 ms, p95 160 ms, máximo 175 ms, unas 33 ventas/s. Las 200 respondieron 201 y no hubo ningún 503. Objetivo: p95 < 1 s.
+- Folios: 1210, consecutivos y sin huecos.
+- Tiempos de lectura por la API: `GET /ventas` (hoy) entre 13 y 31 ms; `GET /ventas/pendientes` (30 días) unos 14 ms.
+- `EXPLAIN` de las consultas:
+  - la lista y su conteo usan `sale_business_date_id_idx`, la lista con `Backward index scan`;
+  - **pendientes** recorre `sale_line` completa (`type ALL`, filesort, 2 730 filas), porque el `OR` entre `no_discount_reason` y `cost_incomplete` no usa índice. Hoy cuesta unos 14 ms. Con unas 100 000 líneas al año seguirá siendo una consulta de gestión, pero conviene vigilarla. Mejora posible, sin aplicar: unir dos consultas indexadas, o un índice por `cost_incomplete`. Se deja como riesgo.
+
+### Archivos afectados
+
+- **Nuevos**:
+  - `restaurante/packages/contracts/sales.ts`;
+  - `restaurante/api/src/admin/sales-routes.ts`;
+  - `restaurante/api/tests/integration/admin-sales-api.test.ts`;
+  - `restaurante/inventory-manager/src/controllers/sales.ts`;
+  - `restaurante/inventory-manager/src/views/sales.ts`;
+  - `restaurante/inventory-manager/src/views/pages/sales-list.html`;
+  - `restaurante/landing-pages/tests/integration/admin-sales-e2e.test.ts`.
+- **Modificados**:
+  - **contracts**: `restaurante/packages/contracts/{admin,admin-client,index}.ts`;
+  - **core**: `restaurante/packages/core/sales/{sale-link-repository,sale-repository}.ts`;
+  - **api**:
+    - `restaurante/api/src/admin/{access,index,router}.ts`;
+    - `restaurante/api/src/server.ts`;
+    - `restaurante/api/tests/support/admin.ts`;
+  - **inventory-manager**:
+    - `restaurante/inventory-manager/src/{app,routes}.ts`;
+    - `restaurante/inventory-manager/src/controllers/admin.ts`;
+    - `restaurante/inventory-manager/src/views/{index,users}.ts`;
+    - `restaurante/inventory-manager/tests/integration/{inventory,bot-access}.test.ts`;
+  - **documentación**: `restaurante/docs/arquitectura.md` y `restaurante/README.md`;
+  - este ticket.
+
+### Riesgos o pendientes
+
+- PR 3:
+  - la pantalla del POS, con el diseño de Stitch aprobado (CA-10, CA-11 y CA-20);
+  - el formulario de captura diferida del Gerente;
+  - `.claude/CLAUDE.md` §8 y `despliegue.md` §6;
+  - la lista de revisión manual.
+- Consulta de pendientes sin índice (ver R-4).
+- Un enlace a una unidad que salió del menú no aparece en la lista de enlaces; sí aparece en su historial.
+- Limpieza comprobada:
+  - 0 bases `restaurante_test*`;
+  - ningún proceso de Vitest ni de servidores;
+  - un solo worktree;
+  - la sonda y el script de R-4 se borraron.
+
+### Corrección tras el QA del PR 2, ronda 1 (2026-12-09)
+
+Decisiones del usuario: DEF-004 = "Corregir en este PR (Recomendado)"; pruebas = "Sí, añadirlas (Recomendado)". Sin commit.
+
+**DEF-004.** `restaurante/inventory-manager/src/session.ts` (líneas 60-61) añade `/ventas` a `RETURN_PATTERNS`. Tras entrar al admin, o cuando la sesión caduca, se vuelve a la pantalla de Ventas con su query. El patrón es el mismo de `/inventario`:
+- solo segmentos de minúsculas, dígitos y guiones;
+- una query solo con caracteres ya codificados;
+- el tope de 3 000 caracteres.
+
+Así no se abre una redirección a otro sitio: `/ventas//evil.example` y `/ventas?next=//evil.example` vuelven a `/`.
+
+**Pruebas permanentes** (todas en archivos existentes):
+
+- `inventory-manager/tests/unit/config-session.test.ts` (líneas 85-92). Siete casos de `sanitizeNext`:
+  - aceptados: `/ventas`, `/ventas/12/anular`, la lista con filtros y la edición de un enlace con `p1%3Apieza`;
+  - rechazados: `//evil`, `next=//` y `/ventasx`.
+- `api/tests/integration/admin-sales-api.test.ts`:
+  - La matriz por rol añade cinco columnas: vista previa, historial, `PUT` y `DELETE` de enlace, y alta. Están en las líneas 31 y 45-57.
+    - Administrador y gerente: 200, 200, 422, 422 y 201.
+    - Cajero: 200, 403, 403, 403 y 201.
+    - Editor y Cocina: 403 en todas.
+  - Sin CSRF, una escritura que no le toca al rol da 403 `FORBIDDEN_ROLE`, no `CSRF_INVALID`. Se prueba con el editor dando de alta una venta y con el Cajero en un `PUT` de enlace (líneas 77-85).
+  - La vista previa del Cajero responde `costsVisible: false`, sin `outflows`, `costTotal`, `costValue`, `unitCost` ni `missing` (líneas 103-106).
+- `landing-pages/tests/integration/admin-sales-e2e.test.ts` comprueba que el HTML del Cajero no lleva el campo `fecha` en la lista (línea 127) ni el enlace «Anular» en el detalle (líneas 128-130).
+
+**Mutación breve.** Se revirtió cada cambio y se comprobó con `cmp` que los archivos quedaron como antes. Cada prueba nueva falló con su mutación:
+
+| Mutación | Resultado |
+| --- | --- |
+| M1: sin el patrón `/ventas` | 4 fallan en `config-session` |
+| M2: CSRF antes que el permiso en `access.sales` | 1 falla |
+| M3: la vista previa completa para el Cajero | 1 falla |
+| M4: el historial con `read_today` | 1 falla, la matriz |
+| M5: el campo de fecha siempre visible | falla la de punta a punta |
+| M6: «Anular» para todos | falla la de punta a punta |
+
+**Validaciones.**
+
+- `npm run typecheck`: 0.
+- `npm run lint`: 0.
+- `npm test`: 0.
+  - landing-pages: 61 archivos y 1331 pruebas.
+  - api: 68 archivos y 929 pruebas.
+  - inventory-manager: 22 archivos y 344 pruebas.
+- La prueba de punta a punta tarda unos 6 s.
+
+**Limpieza.** Comprobada:
+- 0 bases `restaurante_test*`;
+- ningún proceso;
+- un solo worktree;
+- las copias de la mutación, borradas.
+
 ## QA Action Plan
 
 PR 1 (dominio y persistencia), ronda 1. Fuentes: este ticket, `.claude/CLAUDE.md`, `.claude/rules/`, `git status`/`git diff` del árbol sin commit (base `main` `dc59ea7`) y lecturas dirigidas del código nuevo. CodeGraph solo indexa `main`: el código nuevo (`core/sales`, `outflow-plan.ts`, `prisma-sales-store.ts`, la migración y las pruebas nuevas) se revisó con Read/Grep por rangos. NotebookLM no se consultó: el requisito y el plan técnico aprobados son de hoy y viven en este ticket.
@@ -1028,6 +1222,402 @@ Solo se revisa el delta. Sin autorizaciones nuevas, así que no hubo sondas, mut
 
 **Resultado de la ronda 2:** QA_APPROVED.
 
+## QA Action Plan — PR 2
+
+PR 2 (API de ventas, rol Cajero y pantallas de gestión), ronda 1. Fuentes: este ticket (requisitos, CA-1 a CA-21, Technical Action Plan, «Implementation Result — PR 2» y el QA del PR 1, que no se repite), `.claude/CLAUDE.md`, `.claude/rules/`, `git diff` y `git status` del árbol sin commit (rama `feature/REQ-F-056-ventas-api-gestion`, base `main` `de76d5b`) y lecturas dirigidas de `sales-routes.ts`, `access.ts`, `controllers/sales.ts`, `views/index.ts`, `views/users.ts`, `contracts/admin.ts` y de las dos pruebas nuevas. CodeGraph indexa `main`, que no incluye el código nuevo del PR 2: ese código se leyó con Read por rangos; CodeGraph se usó para `authorization.ts`, `inventory-shared.ts` y `prisma-sales-store.ts`. NotebookLM no se consultó: el agente no tiene herramientas MCP de `notebooklm`, y el requisito y el plan aprobados viven en este ticket. `_stich_source_/` no define pantallas del admin (DT-16): la referencia visual son los patrones existentes del admin.
+
+### Objetivo
+
+Comprobar con evidencia que la API `/api/v1/admin/ventas` y las pantallas de gestión de `inventory-manager` cumplen CA-18 y CA-19 en cada ruta y para cada rol, que el Cajero nunca recibe costos (ni en JSON ni en HTML), que la idempotencia del alta responde 201 y 200 `replayed`, que las pantallas funcionan sin JavaScript y son accesibles y responsivas, que los logs no llevan datos privados y que no hay regresión en las landings, el bot ni el resto del admin (CA-21).
+
+### Requisito bajo prueba
+
+RF-1 (enlaces e historial en el admin), RF-7 (lista y detalle), RF-8 (anulación desde el admin), RF-9 (permisos y alta del Cajero), RF-11 (sin JS, teclado, foco y errores en las pantallas de gestión) y RF-6/DA-6 en la parte de la API (idempotencia y captura diferida). Fuera de alcance: la pantalla del POS y el formulario de captura diferida del Gerente (PR 3); CA-10, CA-11 y CA-20 completos se validan en el PR 3. Las reglas de dominio de CA-1 a CA-17 ya se validaron en el PR 1.
+
+### Criterios de aceptación
+
+| CA | Pruebas que lo cubren |
+| --- | --- |
+| CA-18 | P-1, P-2, P-3, H-1, H-2, H-3, F-6; MU-2 a MU-9, MU-13 a MU-17 y MU-19 |
+| CA-19 | C-1, C-2, C-3; MU-1, MU-10 y MU-11 |
+| CA-5 (admin) | F-5 |
+| CA-16 (admin) | F-3, DB-1 |
+| CA-17 (API) | F-8; MU-12 |
+| CA-10 (API) | F-8, DB-2; MU-18 |
+| CA-20 (gestión) | A11Y-1 a A11Y-4, V-1, V-2 (sin JS y teclado en las pantallas de gestión; el POS, en el PR 3) |
+| CA-21 | R-1 a R-6 |
+
+### Riesgos identificados
+
+- **RQ-1. Matriz permanente incompleta.** `admin-sales-api.test.ts` no recorre `POST /vista-previa`, `GET /enlaces/:clave/historial`, `PUT` y `DELETE` de enlaces con el Cajero, ni `POST /ventas` con Editor y Cocina, y no comprueba el orden 401 → 403 permiso → 403 CSRF (solo que sin CSRF no se escribe).
+- **RQ-2. Pantallas de gestión solo con la prueba de punta a punta.** Los caminos 422, 409, 404 y 503 de `controllers/sales.ts` no tienen prueba con el doble de la API.
+- **RQ-3. Cajero a medianoche.** Una venta de las 23:59 deja de ser visible para el Cajero a las 00:00 (403 en el detalle). Es lo pedido (P-3), pero se verifica el mensaje y que la lista cambie de día en `BUSINESS_TIMEZONE`, también con el servidor en otra zona.
+- **RQ-4. Existencia filtrada.** El Cajero recibe 404 para un id inexistente y 403 para una venta de otro día: revela que el id existe. Se mide el impacto.
+- **RQ-5. Qué ve el Cajero.** El detalle le muestra marcas «Sin descuento», motivo de anulación y nota de captura diferida. RF-7 dice que el detalle muestra «marcas» a todos y que solo el costo es exclusivo: se verifica que no aparezca ningún costo, CPP, documento del Kardex ni enlace al inventario.
+- **RQ-6. Orden en los formularios.** `cancel`, `saveLink` y `removeLink` leen el formulario antes de la sesión: un POST sin sesión con un campo de más da 400 y no lleva al acceso. Se compara con los controladores del inventario de `main` (paridad, no defecto por sí mismo).
+- **RQ-7. Clave de idempotencia ausente o inválida.** `idempotencyKey` devuelve `''` si falta (el alta responde 422) y 400 si tiene un formato inválido. Se verifica el código, el campo del error y que no se escriba nada.
+- **RQ-8. Pendientes sin índice.** La consulta recorre `sale_line` completa (`OR` entre `no_discount_reason` y `cost_incomplete`). La medición de R-4 se hizo con 900 ventas y una receta, por debajo del tamaño del Technical Action Plan (≥ 300 artículos, 60 recetas, 20 000 ventas).
+- **RQ-9. Lista con `include` completo.** `listSales` carga líneas y pagos de 50 ventas para contar las líneas; se mide con el volumen realista.
+- **RQ-10. Enlaces de unidades que salieron del menú.** No aparecen en la lista (anotado por senior-fullstack); quitar uno ya quitado o de una unidad eliminada repinta la lista con 409.
+- **RQ-11. Privacidad en logs.** `admin_forbidden`, `sale_key_reused` (folio), `sale_cancel_rejected`, `sale_link_*` y el registro de peticiones de ambos procesos: que no lleven importes, motivos, notas, nombres, usuarios ni contraseñas.
+- **RQ-12. Edición de un Cajero.** El PR 1 anotó que el formulario de edición no ofrecía «Cajero»; se verifica alta, edición en ambos sentidos y que los negocios se descarten.
+- **RQ-13. `linkableItems` con tope de 1 000 por tipo.** Se trunca en silencio por encima; solo se anota (fuera de los volúmenes reales).
+
+### Pruebas funcionales
+
+Contra la API real (proceso) y `inventory-manager` (proceso), o con `startAdmin` en memoria donde baste, con datos ficticios:
+
+- **F-1. Lista.** Por defecto, hoy. Filtros de fecha (solo Administrador y Gerente), negocio y estado; «Quitar filtros»; paginación con más de 50 ventas (enlaces de página que conservan los filtros). Para el Cajero: sin campo de fecha, con `fecha=` de hoy → 200, y con otro día → 403 «Solo puedes consultar las ventas de hoy».
+- **F-2. Detalle.** Líneas, pagos (también mixtos), estado, autor, marcas y nota de captura diferida. Con `costs`: costo por línea y total, «Costo incompleto» y el enlace al documento del Kardex (que abre y muestra `V-<folio>`). Sin `costs`: nada de eso, tampoco en el HTML oculto.
+- **F-3. Anulación desde el admin.** Formulario con motivo. Vacío, solo espacios o de 401 caracteres → 422 con el error junto al campo, en el resumen y sin perder el texto escrito. Con 400 caracteres acentuados → 303 al detalle con «Venta anulada». La existencia vuelve. Un doble envío y una venta ya anulada llevan al detalle «Anulada». `GET /ventas/:id/anular` de una anulada → 303 al detalle. Una venta sin documento (todas «Sin descuento») solo cambia de estado.
+- **F-4. Pendientes.** Rango por defecto (hoy), rango con datos, `desde > hasta` y fechas inválidas → 422 accesible. Las anuladas no aparecen. Unidades sin enlace con «Enlazar» hacia su formulario.
+- **F-5. Enlaces (CA-5).** Lista por negocio con «sin enlace» y su conteo. Alta, cambio y baja. Cantidad 0, negativa, con 4 decimales, en texto o por encima de `MAX_QUANTITY` → 422 junto al campo. Artículo no enlazable (Insumo, inactivo, padre de Insumo) → 422. Padre de Reventa con variantes de distinta unidad → aviso. 409 al guardar con versión vieja → repinta el vigente. 409/404 al quitar → lista con aviso. Historial con quién, cuándo, antes y después. Unidad de una variante renombrada (PT-1 A) → «sin enlace» y su historial. Unidad que salió del menú (RQ-10).
+- **F-6. Rol Cajero en Usuarios (RQ-12).** Alta con «Cajero»; edición de Cajero a Editor con negocios y de vuelta a Cajero (los negocios se descartan); la lista muestra «Cajero»; la ayuda del rol lo describe. El Cajero inicia sesión y `/` lo lleva a `/ventas`.
+- **F-7. Opciones y vista previa (API).** El Cajero recibe la vista previa sin `outflows` ni costos (`costsVisible: false`); el Gerente, con `outflows`, costos y `missing`. Opciones con negocio propuesto y variantes del padre (solo id y nombre).
+- **F-8. Alta e idempotencia (API).** Primera vez 201 con `Location`; reenvío igual 200 `replayed: true` con la misma venta; misma clave con otro cuerpo 409 `IDEMPOTENCY_KEY_REUSED`; la misma clave de otro usuario → venta distinta; sin clave → 422; clave con formato inválido → 400. Captura diferida: el Gerente con fecha y nota → 201 con esa fecha de negocio; sin nota → 422; el Cajero con `soldAt` o `lateNote` → 403 (CA-17 en la API).
+
+### Pruebas negativas y casos límite
+
+- **N-1.** Ids: `/ventas/abc`, `/0`, `/01` y `/99999999999` → 404, en la API y en el admin; anulación de una venta inexistente → 404.
+- **N-2.** Claves de unidad en la query del admin: vacía, `x`, de 65 caracteres, `p0:pieza` o de otro negocio → 404. Negocio desconocido → 404. En la API, `PUT /enlaces/<65 caracteres>` → 404.
+- **N-3.** Cuerpos de la API: campo desconocido en la raíz, en `lines.N` y en `payments.N` → 422 sin escribir nada; JSON inválido → 400; más de 64 KiB → 413; método no permitido → 405 con `Allow`.
+- **N-4.** Formularios del admin: campo desconocido, `action` distinto, `version` no numérica → 400; más de 4 KiB → 413.
+- **N-5.** Filtros: `fecha=2026-02-30`, `estado=otro`, `negocio=otro`, `pagina=0` y `pagina=abc` → 422 accesible en la lista o 404, sin un 500.
+- **N-6.** Medianoche (RQ-3): con el reloj simulado de `startAdmin`, venta a las 23:59:59 y consulta a las 00:00:01 en `America/Mexico_City`; con `TZ=UTC` y `TZ=Asia/Tokyo` en el proceso.
+- **N-7.** Sesión caducada o cerrada durante un formulario (anular, guardar o quitar enlace) → al acceso con la ruta de vuelta; nada escrito.
+- **N-8.** API caída o lenta (`inventory-manager` sin API) → página 503 con texto, sin datos de la venta ni trazas.
+- **N-9.** El Cajero con `negocio` u `estado` en la query: filtra sin error.
+- **N-10.** RQ-4: el Cajero y una venta inexistente frente a una de otro día.
+
+### Pruebas de integración
+
+- **DB-1.** Punta a punta contra MySQL real (A-3 y A-4): enlace desde el admin → venta por la API → la existencia baja → anulación desde el admin → la existencia vuelve, y `npm run inventory:verify` sin incidencias después.
+- **DB-2.** Cinco `POST /ventas` simultáneos con la misma clave contra la API real y MySQL → 1 venta (201) y el resto 200 `replayed`, sin hueco de folio ni 500.
+- Sin WhatsApp: el PR 2 no toca el bot (R-2).
+
+### Pruebas de regresión
+
+- **R-1.** `npm run build:css`, `npm run typecheck`, `npm run lint` (sin `lint:fix`) y `npm test` en 0, con conteos por app y la duración de `admin-sales-api.test.ts` y `admin-sales-e2e.test.ts` (ninguna > 20 s).
+- **R-2.** CA-21: `git diff main` sin cambios en `landing-pages/src`, `landing-pages/public`, `api/src/bot` ni `packages/core/catalog` (ya comprobado en Q1: vacío); las pruebas de landings y bot pasan.
+- **R-3.** Menú por rol en páginas representativas (productos, página, usuarios, bot, cotizador, inventario, reportes, ventas): Administrador ve todo más «Ventas»; Gerente «Inventario» y «Ventas»; Cajero solo «Ventas» y sin subnavegación; Editor solo sus negocios; Cocina solo «Inventario». `aria-current` correcto.
+- **R-4.** El Cajero recibe 403 en el admin en productos, página, usuarios, bot, cotizador, inventario (artículos, existencias, Kardex, reportes, conteos) y Mi cuenta funciona.
+- **R-5.** HTML de las pantallas no tocadas (usuarios, inventario, reportes, Kardex) igual que en `main` salvo el enlace «Ventas» del menú y la opción y ayuda de «Cajero» (A-8).
+- **R-6.** Cabeceras del admin: `X-Robots-Tag: noindex, nofollow` y meta `robots` también en `/ventas*`.
+
+### Pruebas de permisos y CSRF
+
+- **P-1. Matriz de la API.** Las 12 rutas de `/api/v1/admin/ventas` × 5 roles + sin sesión, con estado y código de error esperados según DT y TAP (Cajero: `opciones`, `vista-previa`, alta, lista de hoy y detalle de hoy; Administrador y Gerente: todo; Editor y Cocina: 403 `FORBIDDEN_ROLE` en todo).
+- **P-2. Matriz del admin.** Las 10 rutas de `/ventas*` × 5 roles + sin sesión: 200/303/403, con el enlace o botón presente o ausente (Anular, Pendientes, Enlaces, filtro de fecha, columna Costo, enlace al Kardex).
+- **P-3. Costos del Cajero.** En cada respuesta JSON del Cajero (opciones, vista previa, alta, reenvío, lista, detalle de una venta vigente, anulada y con «Costo incompleto»), ninguna clave `cost*`, `documentId`, `cancelDocumentId`, `itemId`, `linkQuantity`, `recipeVersionId`, `outflows` ni `missing`, recorriendo el JSON completo. En el HTML del Cajero, ningún texto «Costo», «CPP», «Kardex» ni importe de costo.
+- **H-1. Menú «Ventas».** Visible para Administrador, Gerente y Cajero; ausente para Editor y Cocina; subnavegación Ventas/Pendientes/Enlaces solo para Administrador y Gerente.
+- **H-2. Controles por rol.** El Cajero no ve «Anular», filtro de fecha, «Pendientes», «Enlaces», columna «Costo» ni el enlace al documento del Kardex; ninguna pantalla ofrece un control que acabe en 403.
+- **H-3. Cajero en otro día.** `/ventas?fecha=<ayer>` y `/ventas/<id de ayer>` → 403 con texto, sin datos de la venta.
+- **C-1. Orden 401 → 403 → CSRF en la API**, en cada escritura (`POST /ventas`, `vista-previa`, anulación, `PUT` y `DELETE` de enlaces): sin sesión y sin CSRF → 401; Editor, Cocina o Cajero sin permiso y sin CSRF → 403 `FORBIDDEN_ROLE`; con permiso y sin CSRF o con un token de otra sesión → 403 `CSRF_INVALID`; en ningún caso se escribe (lista, existencias y historial iguales).
+- **C-2. CSRF en los formularios del admin** (anular, guardar enlace, quitar enlace): sin `_csrf`, con un `_csrf` de otra sesión, con `Origin` de otro sitio y con `Sec-Fetch-Site: cross-site` → rechazado y nada escrito.
+- **C-3. Los formularios llevan `_csrf`** y usan `method="post"`; ninguna escritura por GET.
+
+### Pruebas de accesibilidad
+
+En el HTML servido (jsdom en una sonda) y en el navegador (A-5), para lista, detalle (Gerente y Cajero), anulación (con y sin error), pendientes, enlaces, formulario de enlace (con error y con 409), historial y el formulario de usuarios con «Cajero»:
+
+- **A11Y-1.** Un solo `h1`, jerarquía sin saltos, landmarks (`header`, `nav`, `main`), enlace de salto si el admin lo tiene, `title` por pantalla.
+- **A11Y-2.** Tablas con `caption` y `th` con `scope`; región desplazable con nombre y foco si la tabla desborda.
+- **A11Y-3.** Formularios: cada control con `label`; errores con resumen `role="alert"` y enlaces a los campos, `aria-invalid` y `aria-describedby`; el estado (Vigente, Anulada, Sin descuento, Costo incompleto) con texto, no solo color.
+- **A11Y-4.** Teclado: recorrido con Tab de cada pantalla, foco visible en enlaces, botones y campos, orden lógico, anular y guardar un enlace solo con teclado.
+- **A11Y-5.** axe-core (A-6) en cada pantalla: sin infracciones `serious` o `critical`; las `moderate` se informan.
+- Contraste: el sistema visual del admin no cambia; se revisa solo lo nuevo (marcas de estado) con axe o con los tokens de Tailwind.
+
+### Pruebas responsive
+
+- **V-1.** A 375×812, 768×1024 y 1440×900 (A-5), cada pantalla de A11Y: sin desbordamiento horizontal de la página (`scrollWidth` ≤ `innerWidth`), tablas que se desplazan dentro de su contenedor, filtros y acciones sin cortes y áreas táctiles de al menos 44 px (`min-h-11`).
+- **V-2.** Sin JavaScript (desactivado en la pestaña o con `fetch` del HTML): todas las pantallas y formularios funcionan; solo se cargan `submit-guard.js` u otros módulos ya existentes.
+
+### Pruebas UX/UI
+
+Sin diseño de Stitch para estas pantallas (DT-16): se comparan con las pantallas de Inventario y Kardex (cabecera, filtros, tablas, avisos, botones y textos), sin juzgar si algo es «más bonito». Se revisan los textos de los avisos (409, 403, 503, éxito) y que no haya controles inútiles (botones que llevan a un 403).
+
+### Pruebas de privacidad en logs
+
+- **L-1.** Con los dos procesos reales (A-4) se captura stdout y stderr durante DB-1, F-3, F-5, F-8, C-1 y C-2, y se buscan: el texto del motivo y de la nota, nombres visibles (`Caro Cajera`, el del administrador), nombres de usuario, contraseñas, importes de pago y totales (en centavos y en pesos) y tokens de sesión o CSRF. Esperado: ninguno. Se lista qué campos lleva cada evento nuevo (`sale_created`, `sale_replayed`, `sale_cancelled`, `sale_key_reused`, `sale_link_saved`, `sale_link_removed`, `sale_cancel_rejected`, `sale_link_conflict`, `admin_forbidden`).
+
+### Pruebas de performance
+
+- **PF-1. Revisión de la medición R-4 reportada.** Cumple el objetivo (p95 58 ms con 1 cajero y 160 ms con 5, sin 503, folios sin hueco), pero con 900 ventas, 18 unidades y una receta de 6 insumos, por debajo del tamaño del Technical Action Plan. Se acepta como evidencia preliminar.
+- **PF-2. Repetición a escala (A-7).** Base `restaurante_test*` con ≥ 300 artículos, 60 recetas, 20 000 ventas (≈ 60 000 líneas, un 5 % pendientes) y su Kardex: `POST /ventas` por la API real con 1 cajero (100 ventas) y 5 simultáneos (40 cada uno) sobre los mismos insumos (p50, p95, máximo, 503 e interbloqueos); `GET /ventas` del día con 50 ventas; `GET /ventas/pendientes` con 30 y 365 días, y `EXPLAIN` de pendientes (RQ-8) y de la lista (RQ-9). Objetivo: p95 < 300 ms y < 1 s; las lecturas se informan. Fuera del objetivo, es un hallazgo, no un bloqueo.
+- **PF-3.** Peso del HTML de `/ventas` (50 filas) y número de peticiones por pantalla en el navegador; consola sin errores.
+
+### Pruebas SEO
+
+No aplican: el admin no se indexa (R-6) y las landings no cambian (R-2).
+
+### Pruebas automatizadas
+
+**Existentes:** las de R-1, incluidas `admin-sales-api.test.ts`, `admin-sales-e2e.test.ts`, `inventory.test.ts`, `bot-access.test.ts`, `users.test.ts` y `access.test.ts`.
+
+**Sondas temporales** (A-1; no se commitean y se borran al terminar):
+
+- `api/tests/integration/qa-req-f-056-pr2-api.test.ts` (con `startAdmin`): P-1, P-3 (API), C-1, F-7, F-8, N-1 a N-3, N-6 y N-10.
+- `inventory-manager/tests/integration/qa-req-f-056-pr2-admin.test.ts` (con el doble de la API existente): P-2, H-1 a H-3 (menú, controles y HTML del Cajero), C-2, C-3, N-2, N-4, N-5, N-7, N-8, F-6, R-3, R-4, A11Y-1 a A11Y-3 y los caminos 409, 422 y 503 de RQ-2.
+- `landing-pages/tests/integration/qa-req-f-056-pr2-mysql.test.ts` (procesos reales y MySQL): DB-1, DB-2, F-1 a F-5, L-1 y PF-2.
+
+**Mutaciones** (A-2, en una copia desechable del árbol; cada mutante solo, se ejecutan las pruebas permanentes de ventas, del admin y de acceso, y se revierte). Un mutante vivo es un hueco de cobertura que se informa; si protege un comportamiento sin prueba, se propone como prueba permanente funcional:
+
+- MU-1 `access.sales` comprueba el CSRF antes que el permiso; MU-2 el Cajero con `read_all`; MU-3 el Cajero con `costs`; MU-4 sin el 403 de otra fecha en la lista; MU-5 sin el 403 de otro día en el detalle; MU-6 `sendSale` siempre con costos; MU-7 vista previa con costos para todos; MU-8 anulación con `sell`; MU-9 pendientes, enlaces, artículos e historial con `read_today`; MU-10 `setLink` sin CSRF (`write: false`); MU-11 `removeLink` sin CSRF; MU-12 `canManage: true` siempre en el alta; MU-13 subnavegación de Ventas para el Cajero; MU-14 «Ventas» en el menú del Editor; MU-15 «Anular» visible para el Cajero; MU-16 el inicio del Cajero sin redirección a `/ventas`; MU-17 sin la opción «Cajero» en Usuarios; MU-18 reenvío con 201 en lugar de 200; MU-19 filtro de fecha visible para el Cajero; MU-20 `cancelPage`/`cancel` con `salesSession` en lugar de `managerSession`.
+
+### Evidencia requerida
+
+Salida de cada comando (código de salida, conteos y duraciones); tabla de P-1 y P-2 (ruta × rol: estado esperado y real); resultado de las sondas por caso; tabla de mutantes (muerto o vivo, y qué prueba lo mata); líneas de log relevantes de L-1 (sin datos privados); números y `EXPLAIN` de PF-2; capturas y texto de página de V-1 y A11Y-4 (con A-5), y la salida de axe (con A-6). Al final, la comprobación de limpieza: bases `restaurante_test*`, procesos, puertos, worktrees, copias, sondas y pestañas.
+
+### Autorizaciones solicitadas (no se heredan del PR 1)
+
+- **A-1.** Sondas temporales fuera de `landing-pages/tests/`: en `api/tests/integration/` e `inventory-manager/tests/integration/` (y en `landing-pages/tests/integration/`), con prefijo `qa-req-f-056-pr2-`, borradas al terminar.
+- **A-2.** Mutaciones MU-1 a MU-20 en una copia desechable del árbol en el scratchpad, borrada al terminar.
+- **A-3.** Bases desechables `restaurante_test_qa_pr2*` en el MySQL de pruebas (además de las de `makeDatabase()`), borradas al terminar.
+- **A-4.** Levantar `api` e `inventory-manager` de la rama en 127.0.0.1 con puertos libres, contra una base de A-3 sembrada, y capturar sus logs (L-1).
+- **A-5.** Navegador (Claude in Chrome): una pestaña nueva hacia 127.0.0.1 para V-1, V-2 y A11Y-4, cerrada al terminar. Si hay dos Chrome conectados, el usuario indica cuál.
+- **A-6.** axe-core: descargar el paquete con `npm pack axe-core` al scratchpad (no se añade al proyecto) e inyectarlo en la pestaña de A-5.
+- **A-7.** Repetición de R-4 a escala (PF-2) con una base de A-3 de unas 20 000 ventas.
+- **A-8.** Un `git worktree` temporal de `main` (con `npm ci`) para comparar el HTML de las pantallas no tocadas (R-5), retirado al terminar.
+
+### Criterios de aprobación
+
+- CA-18 y CA-19 en PASS en cada ruta y rol, con el orden 401 → 403 → CSRF; CA-5, CA-16, CA-17 (API) y CA-10 (API) en PASS en lo que entrega el PR 2; CA-21 en PASS. CA-11, CA-20 (POS) y el formulario de CA-17 se registran como «PR 3».
+- Ningún costo en las respuestas ni en el HTML del Cajero (P-3).
+- `npm test`, `typecheck`, `lint` y `build:css` en 0.
+- Logs sin importes, motivos, notas ni nombres (L-1).
+- Ningún defecto BLOCKER ni CRITICAL; los MAJOR, con decisión del usuario. Mutantes vivos y PF-2 fuera de objetivo se informan como hallazgos.
+- Sin A-5, V-1 y A11Y-4 quedan como revisión manual; ningún CA del PR 2 depende solo de ellas (CA-20 completo es del PR 3).
+- Limpieza verificada.
+
+## QA Report — PR 2
+
+### Ronda
+
+1 (PR 2, 2026-12-09). Árbol sin commit sobre `main` `de76d5b`, rama `feature/REQ-F-056-ventas-api-gestion`. Plan aprobado por el usuario ("Aprobar plan") con A-1 a A-8 autorizadas. A-5 y A-6 se autorizaron con la condición de cerrar antes uno de los dos Chrome.
+
+### Pruebas ejecutadas
+
+Desde `restaurante/`, salvo que se indique otra cosa.
+
+- `npm run build:css`: 0. `npm run typecheck`: 0. `npm run lint`: 0, sin avisos; `check-private-data` revisó 983 archivos.
+- `npm test`: 0. landing-pages: 61 archivos y 1 331 pruebas. api: 68 y 929. inventory-manager: 22 y 337.
+  - Duración de los archivos nuevos: `admin-sales-api.test.ts`, 1.0 s; `admin-sales-e2e.test.ts`, 5.4 s.
+- Sondas temporales (A-1), ya borradas:
+  - `api/tests/integration/qa-req-f-056-pr2-api.test.ts`, con `startAdmin`:
+    - P-1, C-1, P-3 (API), F-7, F-8 y N-1 a N-3;
+    - N-6, ejecutada con `TZ` sin definir, `TZ=UTC` y `TZ=Asia/Tokyo`.
+  - `landing-pages/tests/integration/qa-req-f-056-pr2-mysql.test.ts`, con la API e `inventory-manager` reales (A-4) contra MySQL (A-3):
+    - P-2, H-1 a H-3, C-2, C-3, F-1 a F-6;
+    - N-2, N-4, N-5, N-7 y N-8;
+    - R-3, R-4 y R-6, DB-1, DB-2, L-1 y A11Y-1 a A11Y-3 (comprobaciones estáticas sobre el HTML servido).
+  - `…-pr2-diff.test.ts` (R-5): los procesos de la rama y los de un worktree de `main` (A-8) sobre la misma base.
+  - `…-pr2-perf.test.ts`: PF-2 (A-7).
+  - `…-pr2-axe.test.ts`: A11Y-5, con axe-core 4.14.1 obtenido con `npm pack` en el scratchpad (A-6). Se ejecutó en jsdom porque el navegador no estuvo disponible; la regla `color-contrast` queda desactivada en jsdom.
+- Mutación (A-2): 20 mutantes en una copia desechable del árbol, ya borrada.
+  - En cada mutante se ejecutaron:
+    - api: `admin-sales-api`;
+    - inventory-manager: `inventory`, `bot-access`, `access` y `users`;
+    - landing-pages: `admin-sales-e2e`.
+  - Antes de mutar, esas pruebas pasaron en la copia.
+  - Al terminar, `diff -rq` del `src` de las apps y de `core` y `contracts` no mostró diferencias con el árbol real.
+- Navegador (A-5): **no se pudo usar**. `tabs_context_mcp` sigue viendo dos Chrome conectados («Browser 1» y «Browser 2») y el agente no puede elegir uno.
+
+### Criterios de aceptación
+
+| CA | Resultado | Evidencia |
+| --- | --- | --- |
+| CA-18 | PASS | **API (P-1, 13 rutas × 6 actores):** sin sesión, 401 en todo. Administrador y Gerente, 200/201 (anulación sin motivo y cantidad 0 dan 422; quitar un enlace inexistente, 404). Cajero: 200 en opciones, vista previa, lista de hoy y detalle de hoy, y 201 en el alta; 403 `FORBIDDEN_ROLE` en otro día, anulación, pendientes, enlaces, artículos, `PUT`/`DELETE` e historial. Editor y Cocina: 403 `FORBIDDEN_ROLE` en las 13. **Admin (P-2):** el Cajero ve el menú `["Ventas"]` sin subnavegación ni «Anular», filtro de fecha, columna «Costo» ni Kardex. Recibe 403 con texto en otro día, en el detalle de ayer y en anular, pendientes, enlaces, edición e historial, y en los 3 POST. Editor y Cocina: 403 en las 9 pantallas y los 3 POST, y no ven «Ventas». Sin sesión, 303 al acceso. **R-4:** el Cajero recibe 403 en usuarios, bot, productos, página, cotizador, artículos, existencias, reportes, documentos y conteos; Mi cuenta da 200. **N-6:** venta a las 23:59:59; a las 00:00:01 (en las tres TZ) el detalle da 403 «Solo puedes consultar las ventas de hoy», la lista pasa al 27 con 0 ventas y el Gerente sigue viéndola. |
+| CA-19 | PASS | **C-1, en las 5 escrituras:** sin sesión y sin CSRF, 401. Editor o Cocina sin CSRF, 403 `FORBIDDEN_ROLE`. Cajero sin CSRF: en alta y vista previa (tiene `sell`), 403 `CSRF_INVALID`; en anulación, `PUT` y `DELETE`, 403 `FORBIDDEN_ROLE`. Gerente sin CSRF o con el token de otra sesión, 403 `CSRF_INVALID`. Después, la venta sigue vigente y no hay enlaces ni historial. **C-2:** sin `_csrf`, con el `_csrf` del Gerente, con `Origin` ajeno y con `Sec-Fetch-Site: cross-site`, 403; enlaces sin CSRF, 403; la venta sigue «vigente» y el enlace queda en 1.000. **C-3:** los formularios son `method="post"` y llevan `_csrf`. |
+| CA-5 (admin) | PASS | F-5. El historial muestra quién, cuándo y el antes y después («Enlace creado — Refresco QA × 1»). Un 409 al guardar repinta el vigente con aviso `role="alert"`; un 409 al quitar repinta la lista con aviso. Cantidades 0, −1, 1.0001, `abc` y 99999999999, y un Insumo como artículo: 422 junto al campo, con `aria-invalid` y `aria-describedby`, sin perder lo escrito. |
+| CA-16 (admin) | PASS | F-3. Motivo vacío, solo espacios o de 401 caracteres: 422 con resumen `role="alert"`, y se conservan los 401 caracteres. Con 400 caracteres acentuados: 303 y «Venta anulada». Un doble envío y el GET del formulario de una anulada: 303 al detalle. Existencia: 10 − 2 (venta) − 1 (captura diferida) − 1 (DB-2) = 6, y tras anular vuelve a 8; `inventory:verify`: `inventory_verify_ok`. Enlace al documento del Kardex: 200 con `V-1`. Una venta sin documento se anula sin `documentId`. |
+| CA-17 (API) | PASS | F-8. El Gerente con fecha y nota: 201 con `businessDate` 2026-10-20. Sin nota: 422 en `lateNote`. El Cajero con `soldAt` o solo `lateNote`: 403 «No puedes registrar una venta con otra fecha.». El formulario es del PR 3. |
+| CA-10 (API) | PASS | **F-8:** el alta da 201 con `Location`; el reenvío, 200 con `replayed: true` y el mismo id; otro cuerpo, 409 `IDEMPOTENCY_KEY_REUSED` «…(folio 1)…»; otro actor con la misma clave, venta nueva (201); sin clave, 422 en `requestId`; clave inválida o corta, 400 `INVALID_IDEMPOTENCY_KEY`. **DB-2:** 5 envíos simultáneos dan [201, 200, 200, 200, 200] con el mismo id, una sola venta y folios 1 a 4 sin huecos. |
+| CA-20 (gestión) | PASS parcial | **Sin JS:** todo el QA usó `fetch` y formularios sin JavaScript, y todo funcionó. **A11Y estático:** cada pantalla tiene un `h1`, sin saltos de nivel, `header`, `nav`, `main` y enlace de salto; tablas con `caption` y `th` con `scope`; ningún control sin etiqueta. **axe:** 0 infracciones en 14 pantallas (Administrador, Cajero y estados de error). **Pendiente del navegador:** teclado, foco visible, contraste y responsive. El POS es del PR 3. |
+| CA-21 | PASS | `git diff main` sin cambios en `landing-pages/src`, `landing-pages/public`, `api/src/bot` ni `packages/core/catalog`; la suite completa pasa. **R-5:** HTML de 19 pantallas × 4 roles, rama frente a `main`. Las únicas diferencias son el enlace «Ventas» del menú (Administrador y Gerente), la opción y la ayuda de «Cajero» en Usuarios y el `requestId` aleatorio de Categorías. Mismos códigos de estado en todo; Cocina y Editor ven lo mismo que en `main`. |
+| CA-11 y CA-20 (POS) | PR 3 | Fuera del PR 2. |
+
+### Defectos encontrados
+
+#### DEF-004
+
+- **Severidad:** MINOR.
+- **Criterio afectado:** RF-11 y UX del admin (volver a la pantalla tras el acceso; REQ-F-039, RF-3). Ningún CA del PR 2 falla por esto.
+- **Descripción:** `RETURN_PATTERNS` de `inventory-manager/src/session.ts` no incluye `/ventas*`, así que `sanitizeNext` descarta la vuelta a cualquier pantalla de Ventas.
+- **Pasos para reproducir:**
+  1. Sin sesión, abrir `/ventas/pendientes`.
+  2. O bien: con sesión de Gerente, cerrarla y enviar el formulario de anulación.
+- **Resultado esperado:** `/acceso?next=%2Fventas%2Fpendientes`, como en Inventario.
+- **Resultado actual:**
+  - en el paso 1, `303 /acceso`, sin `next`; en Inventario, `/acceso?next=%2Finventario%2Farticulos`;
+  - en el paso 2, `303 /acceso?expirada=1`, sin `next`.
+- **Evidencia:** sonda N-7 y `anon-paridad`.
+- **Impacto:**
+  - Tras el acceso, o cuando caduca la sesión (2 h sin actividad), el Gerente y el Administrador van al inicio y no a la pantalla de ventas en la que estaban.
+  - El Cajero no lo nota: su inicio es `/ventas`.
+- **Recomendación:** que la vuelta tras el acceso admita las pantallas GET de Ventas, con el mismo cuidado contra redirecciones abiertas que Inventario.
+
+#### Observaciones (TRIVIAL, sin defecto)
+
+- **OBS-1 (RQ-4).** El Cajero recibe 404 para un id inexistente y 403 para una venta de otro día, así que puede saber si existe una venta con ese id. No ve sus datos, y los folios ya son consecutivos: impacto despreciable.
+- **OBS-2.** Un 403 de CSRF que devuelve la API se muestra en Ventas con el título «Sin permiso»; en Inventario, el mismo caso se titula «Petición no válida». Visto en el código (`apiFailure` de `controllers/sales.ts`), solo cambia el título.
+- **OBS-3.** Los errores de los filtros (fecha inválida, rango invertido) se marcan en el campo con `aria-invalid` y el texto «Error:», sin resumen `role="alert"`. Es el mismo patrón que los filtros de Reportes de `main`: no es una regresión.
+- **OBS-4 (RQ-6).** Un POST sin sesión con un campo de más da 400 antes de llevar al acceso. Es el mismo orden de `readClosedForm` que el resto del admin.
+
+### Riesgos RQ-1 a RQ-13
+
+| RQ | Resultado |
+| --- | --- |
+| RQ-1 | **Confirmado, hueco de cobertura (no es defecto).** Sobreviven MU-1 (CSRF antes que el permiso) y MU-7 (vista previa con costos para el Cajero). Propuesta de pruebas funcionales en `admin-sales-api.test.ts`: (a) Editor o Cajero sin CSRF en una escritura sin permiso → `FORBIDDEN_ROLE`; (b) la vista previa del Cajero sin `outflows` ni claves de costo; (c) completar la matriz con vista previa, historial, `PUT`/`DELETE` del Cajero y el alta de Editor y Cocina. |
+| RQ-2 | **Confirmado, hueco de cobertura.** Sobreviven MU-15 («Anular» visible para el Cajero) y MU-19 (filtro de fecha visible para el Cajero): la prueba de punta a punta comprueba el 403 del GET, no que el control no aparezca. Propuesta: dos aserciones en `admin-sales-e2e.test.ts`, sobre el HTML que ya se descarga. Los caminos 409, 422 y 404 del admin funcionaron en la sonda (F-3, F-5 y N-2) y, si el usuario lo pide, se pueden cubrir con el doble de la API. |
+| RQ-3 | Conforme (N-6, en tres TZ). |
+| RQ-4 | OBS-1 (TRIVIAL). |
+| RQ-5 | Conforme. El Cajero ve marcas, motivo y nota (RF-7). En su HTML no aparecen «Costo», «CPP», «Kardex» ni enlaces a `/inventario`, y su JSON no lleva ninguna clave de costo, documento ni enlace en 8 respuestas (P-3). |
+| RQ-6 | OBS-4 (paridad). |
+| RQ-7 | Conforme: 422 en `requestId` y 400 `INVALID_IDEMPOTENCY_KEY`, sin escribir nada. |
+| RQ-8 | Conforme a escala (PF-2): pendientes en 30 y 365 días, p95 de 45 a 47 ms con 60 000 líneas. `EXPLAIN`: `sale_line_sale_id_line_key` en orden inverso con `eq_ref` a `sale`, unas 1 000 filas por el `LIMIT`. Sin acción. |
+| RQ-9 | Conforme: lista del día con unas 360 ventas, p95 de 19 ms (`sale_business_date_id_idx`). |
+| RQ-10 | Conforme: quitar con una versión vieja da 409 y repinta la lista con aviso. |
+| RQ-11 | Conforme (L-1, 813 líneas de log de los dos procesos). No aparecen el motivo, la nota, nombres visibles, nombres de usuario, contraseñas, tokens CSRF ni cookies. La clave `reason` solo sale como motivo técnico (`token`, `origin`, `fetch_site`, `network`). Campos de cada evento: `sale_created` y `sale_replayed`, `saleId`, `folio`, `business`, `lines` y `durationMs`; `sale_cancelled`, `saleId`, `folio` y `business`; `sale_link_saved`, `business`, `productId` y `version`; `sale_link_removed`, `path`; `sale_cancel_rejected`, `saleId` y `code`; `sale_link_conflict`, `code`; `admin_forbidden`, `path` y `userId`. |
+| RQ-12 | Conforme (F-6). «Cajero» se ofrece en alta y edición, con su ayuda. Si el alta se envía con un negocio marcado, se descarta (0 negocios). La edición Cajero → Editor deja 1 negocio, y de vuelta a Cajero, 0. La lista muestra «Cajero» y el Cajero entra a `/ventas`. |
+| RQ-13 | Solo anotado: el tope no se alcanza con 300 artículos. |
+
+### Cobertura (mutación)
+
+- **Detectados (16):**
+  - MU-2 a MU-6, MU-8 a MU-12, MU-18: `admin-sales-api`;
+  - MU-3, MU-6, MU-13, MU-16, MU-17 y MU-20: `admin-sales-e2e`;
+  - MU-14: `inventory`, `bot-access` y `users`.
+- **Vivos (4):** MU-1, MU-7, MU-15 y MU-19. Ver RQ-1 y RQ-2. Mis sondas sí los detectan (C-1, P-3 y P-2); ninguna prueba permanente lo hace. No añadí ninguna prueba: la decisión es del usuario.
+
+### Regresión
+
+- R-1 y R-2: PASS.
+- R-3, menú por rol:
+  - Administrador: Molotes, Birria El Muñeco, Inventario, Ventas, Usuarios y Bot.
+  - Gerente: Inventario y Ventas.
+  - Cajero: Ventas.
+  - Editor: Molotes.
+  - Cocina: Inventario.
+  - Inicios: Gerente `/inventario/articulos`, Cajero `/ventas`, Editor `/molotes/productos` y Cocina `/inventario/existencias`.
+- R-4 y R-5: PASS (ver CA-18 y CA-21).
+- R-6: `X-Robots-Tag` y meta `robots` con `noindex, nofollow` en `/ventas`.
+- N-8: con la API caída, `/ventas` da 503 «Servicio no disponible…», sin trazas.
+- N-1 y N-2, en el admin: los 11 casos de ids y claves malformados dan 404.
+- N-4: campo de más, `action` distinta o versión no numérica dan 400; un cuerpo de más de 4 KiB, 413.
+- N-5: fecha, estado, negocio o página inválidos dan 422.
+
+### Responsive
+
+**Pendiente** (V-1): sin navegador por los dos Chrome conectados. El HTML usa las mismas clases que Inventario: rejilla de filtros `sm:grid-cols-2 lg:grid-cols-4`, botones `min-h-11` y tablas en `report-table`.
+
+### Accesibilidad
+
+- Comprobaciones estáticas y axe: PASS (ver CA-20).
+- Errores de formularios: resumen `role="alert"` que nombra el campo, `aria-invalid`, `aria-describedby` y el texto «Error:» para lectores de pantalla.
+- Estados con texto: «Anulada», «Sin descuento» y «Costo incompleto».
+- **Pendiente del navegador:** teclado, foco visible y contraste.
+
+### UX/UI
+
+- Mismos parciales y clases que Inventario y Kardex (cabecera, filtros, tablas, avisos y botones).
+- Ningún control lleva a un 403 para el rol que lo ve (P-2).
+- Los textos de 409, 403, 503 y éxito son claros.
+- Sin diseño de Stitch aplicable (DT-16).
+
+### Performance
+
+- **PF-1:** la medición reportada se acepta como evidencia preliminar.
+- **PF-2 (A-7):**
+  - Datos: 300 artículos, 60 recetas de 5 insumos (10 insumos muy compartidos), 27 enlaces y 20 000 ventas con 60 000 líneas (1 000 pendientes) en 365 días.
+  - `POST /ventas` con 3 líneas:
+    - 1 cajero, 100 ventas: p50 74 ms, p95 93 ms y máximo 129 ms; todas 201.
+    - 5 simultáneos, 200 ventas: p50 320 ms, p95 409 ms y máximo 431 ms; unas 18 ventas/s; todas 201, sin 503 ni interbloqueos; folios del 20 001 al 20 305 consecutivos.
+    - Dentro del objetivo (p95 < 300 ms y < 1 s).
+  - Lecturas (p95):
+    - lista: 19 ms hoy y 24 ms hace 10 días;
+    - pendientes: 47 ms con 30 días, 45 ms con 365 días y 46 ms en la página 5;
+    - enlaces: 17 ms;
+    - artículos enlazables: 19 ms.
+- **PF-3:** la lista con 50 filas pesa unos 13.7 KB de HTML y solo carga `/js/main.js`. Consola y peticiones en el navegador: pendientes.
+
+### SEO
+
+No aplica (R-6: `noindex`).
+
+### Pendientes de revisión manual
+
+- V-1 (375×812, 768×1024 y 1440×900), A11Y-4 (teclado y foco visible) y el contraste de las marcas nuevas, en lista, detalle, anulación, pendientes, enlaces, formulario de enlace e historial, y PF-3 en el navegador.
+- Requieren un solo Chrome conectado. Ningún CA del PR 2 depende solo de ellos: CA-20 completo es del PR 3.
+
+### Limpieza
+
+- Sondas borradas (`qa-req-f-056-pr2-{api,mysql,diff,perf,axe}.test.ts`); `git status` no muestra ningún archivo `qa-*`.
+- Borrados la copia de mutación, el script de mutación, el paquete de axe-core y su directorio.
+- Worktree de `main` retirado: `git worktree list` solo muestra el principal.
+- Bases: `information_schema` con el usuario de pruebas da 0 bases `restaurante_test*`; las de `makeDatabase()` las borró su propio `cleanup`.
+- Procesos: ningún Vitest, `server.ts` ni `inventory-verify`, y ningún `node` escuchando.
+- Pestañas: no se abrió ninguna. No se tocó la base de desarrollo `restaurante`.
+- Los logs de evidencia del scratchpad se borran al terminar este informe.
+
+### Resultado final
+
+NEEDS_USER_DECISION. Todo lo que se pudo ejecutar sin navegador pasa: CA-18, CA-19, CA-5, CA-16, CA-17 (API), CA-10 (API) y CA-21 en PASS, sin defectos BLOCKER, CRITICAL ni MAJOR, y un MINOR (DEF-004). La decisión pendiente es la validación en navegador que el usuario autorizó y que quedó bloqueada por los dos Chrome conectados.
+
+### Ronda 2 de QA del PR 2: delta (2026-12-09, senior-qa)
+
+**Qué cambió.** `git diff --stat` muestra lo mismo que en la ronda 1, más:
+
+- `inventory-manager/src/session.ts` (+2): `/ventas` añadido a `RETURN_PATTERNS`;
+- `inventory-manager/tests/unit/config-session.test.ts` (+8).
+
+Los archivos sin seguimiento `admin-sales-api.test.ts` y `admin-sales-e2e.test.ts` también cambiaron. `sales-routes.ts`, `views/sales.ts` y `access.ts` tienen una fecha de modificación nueva, pero conservan su número de líneas, y las líneas que protegen los mutantes (permisos, costos, «Anular», filtro de fecha y 201/200) están intactas. En `access.ts`, `git diff` es el mismo que en la ronda 1.
+
+**Ejecutado**
+
+- `npm run typecheck`, `npm run lint` y `npm run build:css`: 0.
+- `npm test`: 0. landing-pages, 61 archivos y 1 331 pruebas; api, 68 y 929; inventory-manager, 22 y 344.
+- Duración: `admin-sales-api.test.ts`, 0.9 s; `admin-sales-e2e.test.ts`, 5.0 s.
+- DEF-004 se reprodujo con el mismo escenario de la ronda 1, con los procesos reales y MySQL (sonda temporal `qa-req-f-056-pr2-r2.test.ts`, ya borrada).
+- Los 4 mutantes vivos y uno nuevo se ejecutaron en una copia desechable del árbol, ya borrada; la copia era idéntica al árbol real al terminar.
+
+**Resultados**
+
+- **DEF-004: corregido.**
+  - Sin sesión, las pantallas de Ventas llevan al acceso con su ruta de vuelta:
+    - `/ventas/pendientes` → `/acceso?next=%2Fventas%2Fpendientes`;
+    - `/ventas?fecha=…&negocio=molotes` y `/ventas/5`, con su `next`;
+    - el formulario de enlace con `unidad=p1%3Apieza`, con su `next`.
+  - Tras iniciar sesión con `next=/ventas/pendientes`, 303 a `/ventas/pendientes`.
+  - Un POST con la sesión cerrada → `/acceso?next=%2Fventas%2F1%2Fanular&expirada=1`.
+  - **Sin redirección abierta:**
+    - `next=//evil.example/ventas` y `next=/ventas?x=//evil.example` → 303 a `/`;
+    - `/ventas//evil.example` no coincide con ninguna ruta;
+    - la expresión no admite `/` en la query ni `//` en la ruta.
+  - Observación TRIVIAL: si la query lleva `:` sin codificar (`unidad=p1:pieza`, que nunca generan los enlaces del admin), no hay vuelta y se va al inicio, sin riesgo. Pasa lo mismo en Inventario.
+- **Pruebas nuevas: funcionales, sin duplicar.** Amplían casos que ya existían en lugar de crear archivos:
+  - `sanitizeNext` de Ventas, también con otro origen;
+  - en la matriz de la API, vista previa, historial, `PUT`, `DELETE` y el alta para los 5 roles;
+  - el orden permiso → CSRF (Editor en el alta y Cajero en `PUT` → `FORBIDDEN_ROLE`);
+  - la vista previa del Cajero sin `outflows` ni costos;
+  - en la prueba de punta a punta, el Cajero sin campo de fecha ni enlace «Anular».
+- **Mutantes de la ronda 1, ahora detectados:**
+  - MU-1, por `admin-sales-api` (orden de `access.sales`);
+  - MU-7, por `admin-sales-api` (vista previa del Cajero);
+  - MU-15 y MU-19, por `admin-sales-e2e`;
+  - MU-21 (DEF-004 sin corregir), por 4 casos de `config-session`.
+- **RQ-1 y RQ-2: cerrados.**
+- **Navegador:** `tabs_context_mcp` sigue viendo dos Chrome conectados («Browser 1» y «Browser 2»). Como indicó el coordinador, no insistí. V-1, teclado, foco visible, contraste, consola y axe en el navegador quedan como **revisión manual del usuario**. Ningún CA del PR 2 depende solo de ellos: la accesibilidad estática y axe en jsdom ya pasaron en la ronda 1, y CA-20 completo es del PR 3.
+
+**No repetido, porque el delta no lo toca:** PF-2 (rendimiento), R-5 (comparación con `main`), L-1 (logs), la matriz HTML P-2 y axe en jsdom. El delta solo cambia el patrón de vuelta tras el acceso y las pruebas; el resto del código de producción del PR 2 no cambió.
+
+**Limpieza comprobada**
+
+- No queda ninguna base `restaurante_test*` (0 en `information_schema`), ningún Vitest ni servidor, y ningún `node` escuchando.
+- `git worktree list` solo muestra el principal y `git status` no muestra archivos `qa-*`.
+- La copia de mutación y los scripts se borraron. No se abrió ninguna pestaña.
+
+**Resultado final de la ronda 2:** QA_APPROVED. Queda como revisión manual del usuario la parte de navegador (V-1, teclado y foco, contraste y consola).
+
 ## Historial de cambios
 
 ### Versión 1 (2026-12-09)
@@ -1060,3 +1650,27 @@ Corregidos los tres defectos del QA del PR 1 y añadidas las dos pruebas recomen
 ### QA Q2, PR 1, ronda 2 (2026-12-09, senior-qa)
 
 Regresión del delta (corrección de DEF-001, DEF-002 y DEF-003, y tres pruebas permanentes nuevas). Typecheck, lint y `npm test` en 0. Defectos corregidos sin regresión. Resultado: `QA_APPROVED`.
+
+### Implementación T2, PR 2 (2026-12-09, senior-fullstack)
+
+Rama `feature/REQ-F-056-ventas-api-gestion` desde `main` (`de76d5b`). Implementados la API de ventas, el rol Cajero en el admin y las pantallas de gestión (lista, detalle, anulación, pendientes y enlaces), con sus pruebas, la medición R-4 y la documentación. Añadida la sección «Implementation Result — PR 2». Estado: `NEEDS_IMPLEMENTATION_APPROVAL`. Sin commit ni PR.
+
+### QA Q1, PR 2 (2026-12-09, senior-qa)
+
+Implementación del PR 2 aprobada por el usuario ("Aprobar e ir a QA"). Añadida la sección «QA Action Plan — PR 2» (API de ventas, rol Cajero y pantallas de gestión). No se ejecutaron pruebas, sondas ni mutaciones. Estado: `NEEDS_QA_PLAN_APPROVAL`, con las autorizaciones A-1 a A-8 pendientes del usuario.
+
+### QA Q2, PR 2, ronda 1 (2026-12-09, senior-qa)
+
+QA Action Plan aprobado por el usuario ("Aprobar plan"; A-1 a A-8 autorizadas). Ejecutada la validación y añadida la sección «QA Report — PR 2»: CA-18, CA-19, CA-5, CA-16, CA-17 (API), CA-10 (API) y CA-21 en PASS; DEF-004 (MINOR); 4 mutantes vivos (huecos de cobertura RQ-1 y RQ-2). El navegador no se pudo usar porque seguía habiendo dos Chrome conectados. Estado: `NEEDS_USER_DECISION`. Sondas, bases, worktree, copia de mutación y axe-core eliminados.
+
+### Corrección tras el QA del PR 2, ronda 1 (2026-12-09, senior-fullstack)
+
+DEF-004 corregido (vuelta a `/ventas` tras el acceso) y añadidas las pruebas que pidió el QA, todas en archivos existentes y verificadas por mutación. Typecheck, lint y `npm test` en 0. Estado: `NEEDS_IMPLEMENTATION_APPROVAL`. Sin commit.
+
+### QA Q2, PR 2, ronda 2 (2026-12-09, senior-qa)
+
+Revalidación del delta: corrección de DEF-004 y pruebas de RQ-1 y RQ-2. Typecheck, lint, build:css y `npm test` en 0 (inventory-manager, 344 pruebas). DEF-004 corregido sin abrir redirecciones a otros sitios. Los 4 mutantes vivos y el de DEF-004 quedan detectados. El navegador sigue bloqueado por los dos Chrome: esa parte queda como revisión manual. Resultado: `QA_APPROVED`. Limpieza comprobada.
+
+### T4, PR 2: commit y Pull Request en borrador (2026-12-09, senior-fullstack)
+
+Commit del PR 2 en `feature/REQ-F-056-ventas-api-gestion` y Pull Request en borrador hacia `main`; el CI y el paso a «listo» los gestiona la sesión principal. Estado: `QA_APPROVED`.

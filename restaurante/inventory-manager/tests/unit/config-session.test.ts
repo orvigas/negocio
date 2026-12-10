@@ -82,6 +82,14 @@ describe('sesión', () => {
     ['/birria/cotizador/', '/'],
     ['/molotes/cotizador', '/'],
     ['/birria/cotizadorx', '/'],
+    // Ventas (REQ-F-056, DEF-004): vuelve a la pantalla con su query; nunca a otro origen.
+    ['/ventas', '/ventas'],
+    ['/ventas/12/anular', '/ventas/12/anular'],
+    ['/ventas?fecha=2026-12-09&negocio=molotes&pagina=2', '/ventas?fecha=2026-12-09&negocio=molotes&pagina=2'],
+    ['/ventas/enlaces/editar?negocio=molotes&unidad=p1%3Apieza', '/ventas/enlaces/editar?negocio=molotes&unidad=p1%3Apieza'],
+    ['/ventas//evil.example', '/'],
+    ['/ventas?next=//evil.example', '/'],
+    ['/ventasx', '/'],
     [undefined, '/'],
   ])('sanitizeNext(%s) = %s', (value, expected) => {
     expect(sanitizeNext(value)).toBe(expected);

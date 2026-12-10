@@ -39,7 +39,12 @@ export interface SaleLinkRepository {
   setLink(unitKey: string, input: SaleLinkInput, actor: InventoryAuthor): Promise<SaleLink>;
   removeLink(unitKey: string, input: { version?: unknown }, actor: InventoryAuthor): Promise<void>;
   history(unitKey: string): Promise<{ unit: SaleUnit | null; changes: SaleLinkChange[] }>;
+  /** Artículos activos que se pueden enlazar (padres y variantes incluidos), por nombre. */
+  linkableItems(): Promise<InventoryItem[]>;
 }
+
+/** Tope de artículos por tipo en la lista de enlazables (un restaurante tiene unos cientos). */
+const LINKABLE_PAGE = 1000;
 
 const isBlank = (raw: unknown): boolean => raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
 
@@ -172,6 +177,18 @@ export function createSaleLinkRepository({ store, now = () => new Date() }: { st
         const unit = (await unitOf(tx, unitKey)) ?? { key: unitKey, business: current.business, productId: current.productId, kind: 'unidad', productName: `Producto #${current.productId}`, label: null, priceCents: 0, available: false };
         await tx.removeLink(unitKey);
         await record(tx, unit, 'quitar', current, null, author, now());
+      });
+    },
+
+    async linkableItems() {
+      return store.read(async (reader) => {
+        const found = new Map<number, InventoryItem>();
+        for (const type of LINKABLE_TYPES) {
+          const { items } = await reader.listItems({ status: 'active', type, categoryId: null, q: null, keyInput: null, page: 1, pageSize: LINKABLE_PAGE });
+          for (const item of items) found.set(item.id, item);
+        }
+        for (const item of await reader.ingredientCandidates(LINKABLE_TYPES)) found.set(item.id, item);
+        return [...found.values()].filter((item) => linkItemProblem(item) === null).sort((a, b) => a.name.localeCompare(b.name, 'es'));
       });
     },
 

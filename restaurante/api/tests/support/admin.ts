@@ -38,6 +38,7 @@ import {
   type UserRecord,
   type UserRepository,
 } from '@restaurante/core/identity';
+import { createMemorySalesStore, createSaleLinkRepository, createSaleRepository, type SaleLinkRepository, type SaleRepository } from '@restaurante/core/sales';
 import { DatabaseUnavailableError, type BusinessId, type Logger } from '@restaurante/core/shared';
 import { createImageChecker, createLogger } from '@restaurante/web';
 
@@ -73,6 +74,8 @@ export const MOLOTES_EDITOR: TestUser = { username: 'eli', displayName: 'Eli Mol
 export const MANAGER: TestUser = { username: 'gema', displayName: 'Gema Gerente', role: 'gerente', businesses: [] };
 /** Cocina/Producción (REQ-F-052): solo el inventario, sin costos, sin negocios. */
 export const KITCHEN: TestUser = { username: 'cora', displayName: 'Cora Cocina', role: 'cocina', businesses: [] };
+/** Cajero (REQ-F-056): vende y consulta las ventas del día, sin costos. */
+export const CASHIER: TestUser = { username: 'caro', displayName: 'Caro Cajera', role: 'cajero', businesses: [] };
 
 /** Entrada de auditoría del doble (misma forma que la de `user_audit`, sin hashes). */
 export interface FakeAudit {
@@ -233,6 +236,8 @@ export interface AdminHarness {
   kardex: KardexRepository;
   counts: CountRepository;
   reports: ReportRepository;
+  sales: SaleRepository;
+  saleLinks: SaleLinkRepository;
   inventoryStore: MemoryInventoryStore;
 }
 
@@ -300,6 +305,10 @@ export async function startAdmin({
   const kardex = createKardexRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
   const counts = createCountRepository({ store: inventoryStore, kardex, now });
   const reports = createReportRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
+  // Ventas (REQ-F-056): sobre el mismo inventario en memoria y el menú de las pruebas.
+  const salesStore = createMemorySalesStore({ inventory: inventoryStore, products: store });
+  const sales = createSaleRepository({ store: salesStore, timeZone: 'America/Mexico_City', now });
+  const saleLinks = createSaleLinkRepository({ store: salesStore, now });
   const admin = createAdminRoutes({
     users,
     products,
@@ -314,13 +323,15 @@ export async function startAdmin({
     kardex,
     counts,
     reports,
+    sales,
+    saleLinks,
     timeZone: 'America/Mexico_City',
     hashParams: TEST_HASH_PARAMS,
     now,
     logger,
   });
   const { url } = await listenLocal(createApiApp({ store, pages, admin, logger }));
-  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, reports, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
+  return { url, store, pageStore, products, calls, change, audit, hashes, failNext, notified, notifier, logger, clock, botControl, botStore, inventory, recipes, suppliers, kardex, counts, reports, sales, saleLinks, inventoryStore, ids: Object.fromEntries(records.map((user) => [user.username, user.id])) };
 }
 
 export interface Session {

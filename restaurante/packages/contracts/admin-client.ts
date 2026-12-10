@@ -192,6 +192,33 @@ import {
 } from './page.ts';
 import type { PublicBusinessId } from './products.ts';
 import {
+  saleAnyResponseSchema,
+  saleLinkHistoryResponseSchema,
+  saleLinkItemsResponseSchema,
+  saleLinkListResponseSchema,
+  saleLinkWriteResponseSchema,
+  saleListAnyResponseSchema,
+  saleOptionsResponseSchema,
+  salePendingResponseSchema,
+  salePreviewAnyResponseSchema,
+  saleWriteAnyResponseSchema,
+  salesPaths,
+  type SaleAnyResponse,
+  type SaleCancelRequest,
+  type SaleLinkHistoryResponse,
+  type SaleLinkItemsResponse,
+  type SaleLinkListResponse,
+  type SaleLinkRequest,
+  type SaleLinkWriteResponse,
+  type SaleListAnyResponse,
+  type SaleListFilter,
+  type SaleOptionsResponse,
+  type SalePendingResponse,
+  type SalePreviewAnyResponse,
+  type SaleRequest,
+  type SaleWriteAnyResponse,
+} from './sales.ts';
+import {
   quoteCalculationResponseSchema,
   quoteDefaultsResponseSchema,
   type QuoteCalculationRequest,
@@ -242,6 +269,10 @@ const apiErrorBodySchema = z.object({
       currentVersionId: z.number().optional(),
       /** 409 `COUNT_ALREADY_OPEN` (REQ-F-052, RN-T4-4): el conteo abierto (null si no se pudo leer). */
       countId: z.number().nullable().optional(),
+      /** 409 `SALE_PRICE_CHANGED` (REQ-F-056, DT-7): el total vigente en centavos. */
+      totalCents: z.number().optional(),
+      /** 409 `SALE_LINK_VERSION_CONFLICT` (REQ-F-056): la versión vigente del enlace (null si ya no hay). */
+      linkVersion: z.number().nullable().optional(),
     })
     // `current` cambia de forma según el código: el de un artículo o producto (versión) o el de una receta.
     .transform(({ current, ...rest }) => {
@@ -384,6 +415,19 @@ export interface AdminApiClient {
   consumptionReport(auth: AdminCredentials, filter?: { from?: string; to?: string; categoryId?: string }): Promise<AdminApiResult<ConsumptionReportResponse>>;
   costSheets(auth: AdminCredentials, filter?: { date?: string; type?: string; page?: string }): Promise<AdminApiResult<CostSheetListResponse>>;
   costSheet(auth: AdminCredentials, itemId: number, filter?: { date?: string }): Promise<AdminApiResult<CostSheetDetailResponse>>;
+  /** Ventas (REQ-F-056): la respuesta llega con o sin costos según el rol. */
+  saleOptions(auth: AdminCredentials, business?: string): Promise<AdminApiResult<SaleOptionsResponse>>;
+  previewSale(auth: AdminCredentials, input: SaleRequest): Promise<AdminApiResult<SalePreviewAnyResponse>>;
+  createSale(auth: AdminCredentials, input: SaleRequest, idempotencyKey: string): Promise<AdminApiResult<SaleWriteAnyResponse>>;
+  listSales(auth: AdminCredentials, filter?: SaleListFilter): Promise<AdminApiResult<SaleListAnyResponse>>;
+  getSale(auth: AdminCredentials, id: number): Promise<AdminApiResult<SaleAnyResponse>>;
+  cancelSale(auth: AdminCredentials, id: number, input: SaleCancelRequest): Promise<AdminApiResult<SaleAnyResponse>>;
+  salePending(auth: AdminCredentials, filter?: { from?: string; to?: string; page?: string }): Promise<AdminApiResult<SalePendingResponse>>;
+  saleLinks(auth: AdminCredentials, business?: string): Promise<AdminApiResult<SaleLinkListResponse>>;
+  saleLinkItems(auth: AdminCredentials): Promise<AdminApiResult<SaleLinkItemsResponse>>;
+  setSaleLink(auth: AdminCredentials, unitKey: string, input: SaleLinkRequest): Promise<AdminApiResult<SaleLinkWriteResponse>>;
+  removeSaleLink(auth: AdminCredentials, unitKey: string, version: number): Promise<AdminApiResult<null>>;
+  saleLinkHistory(auth: AdminCredentials, unitKey: string): Promise<AdminApiResult<SaleLinkHistoryResponse>>;
 }
 
 /** Query con claves en español a partir de pares [clave, valor]; los vacíos se omiten. */
@@ -607,5 +651,19 @@ export function createAdminApiClient({ baseUrl, timeoutMs, fetch: fetchFn = (inp
     costSheets: (auth, { date, type, page } = {}) =>
       request('GET', `${inventoryReportPaths.costSheets}${spanishQuery([['fecha', date], ['tipo', type], ['pagina', page]])}`, { auth, schema: costSheetListResponseSchema }),
     costSheet: (auth, itemId, { date } = {}) => request('GET', `${inventoryReportPaths.costSheet(itemId)}${spanishQuery([['fecha', date]])}`, { auth, schema: costSheetDetailResponseSchema }),
+    saleOptions: (auth, business) => request('GET', `${salesPaths.options}${spanishQuery([['negocio', business]])}`, { auth, schema: saleOptionsResponseSchema }),
+    previewSale: (auth, input) => request('POST', salesPaths.preview, { auth, body: input, schema: salePreviewAnyResponseSchema }),
+    createSale: (auth, input, idempotencyKey) =>
+      request('POST', salesPaths.sales, { auth, body: input, headers: { [IDEMPOTENCY_HEADER]: idempotencyKey }, schema: saleWriteAnyResponseSchema, expect: [200, 201] }),
+    listSales: (auth, { date, business, status, page } = {}) =>
+      request('GET', `${salesPaths.sales}${spanishQuery([['fecha', date], ['negocio', business], ['estado', status], ['pagina', page]])}`, { auth, schema: saleListAnyResponseSchema }),
+    getSale: (auth, id) => request('GET', salesPaths.sale(id), { auth, schema: saleAnyResponseSchema }),
+    cancelSale: (auth, id, input) => request('POST', salesPaths.cancel(id), { auth, body: input, schema: saleAnyResponseSchema }),
+    salePending: (auth, { from, to, page } = {}) => request('GET', `${salesPaths.pending}${spanishQuery([['desde', from], ['hasta', to], ['pagina', page]])}`, { auth, schema: salePendingResponseSchema }),
+    saleLinks: (auth, business) => request('GET', `${salesPaths.links}${spanishQuery([['negocio', business]])}`, { auth, schema: saleLinkListResponseSchema }),
+    saleLinkItems: (auth) => request('GET', salesPaths.linkItems, { auth, schema: saleLinkItemsResponseSchema }),
+    setSaleLink: (auth, unitKey, input) => request('PUT', salesPaths.link(unitKey), { auth, body: input, schema: saleLinkWriteResponseSchema }),
+    removeSaleLink: (auth, unitKey, version) => request<null>('DELETE', `${salesPaths.link(unitKey)}?version=${version}`, { auth, schema: null, expect: 204 }),
+    saleLinkHistory: (auth, unitKey) => request('GET', salesPaths.linkHistory(unitKey), { auth, schema: saleLinkHistoryResponseSchema }),
   });
 }

@@ -405,6 +405,17 @@ La API propia (REQ-F-038 y REQ-F-039; pasos 3 y 4 de [Arquitectura](docs/arquite
     `GET …/<id>/usado-en`. Cantidades con 3 decimales, merma con 2 y costos con 4, siempre como
     texto; un costo que falta es `null`, nunca 0. El contrato está en
     `packages/contracts/inventory-recipes.ts`;
+  - ventas (REQ-F-056, PR 2) bajo `/ventas`: administradores y gerentes, todo; el Cajero vende y
+    consulta solo las de hoy, sin costos (`costsVisible: false`); editor y Cocina, 403
+    `FORBIDDEN_ROLE`. `GET /ventas/opciones`, `POST /ventas/vista-previa`, `POST /ventas` (con
+    `Idempotency-Key` obligatoria: 201 y, al reenviar, 200 con `replayed: true`; 409
+    `SALE_PRICE_CHANGED` con `totalCents` si cambió un precio e `IDEMPOTENCY_KEY_REUSED` si la clave
+    llega con otro cuerpo), `GET /ventas` (`fecha`, `negocio`, `estado`, `pagina`), `GET /ventas/<id>`,
+    `POST /ventas/<id>/anulacion` (`reason`; 409 `SALE_ALREADY_CANCELLED`), `GET /ventas/pendientes`
+    (`desde`, `hasta`) y los enlaces de las unidades de venta: `GET /ventas/enlaces`,
+    `GET /ventas/enlaces/articulos`, `PUT|DELETE /ventas/enlaces/<clave>` (con `version`; 409
+    `SALE_LINK_VERSION_CONFLICT`) y `GET /ventas/enlaces/<clave>/historial`. El contrato está en
+    `packages/contracts/sales.ts`;
   - los cuerpos tienen una lista cerrada de campos (otro campo: 422);
   - las escrituras exigen el token CSRF de la sesión en `X-CSRF-Token`; el límite de intentos cuenta
     el último valor de `X-Forwarded-For`, que escribe el admin.
@@ -498,6 +509,13 @@ El admin nuevo de REQ-F-039, REQ-F-040 y REQ-F-043 (paso 4 de [Arquitectura](doc
 
   Un usuario de Cocina/Producción entra directo a «Existencias» y solo ve «Recetas», «Existencias», «Por reordenar» y «Documentos» (solo lotes, mermas, consumo interno y sus reversiones, que puede registrar pero no revertir), sin costos ni enlaces a la ficha. Todo funciona sin JavaScript (POST/redirect/GET); el JS (`public/js`) solo evita el
   doble envío y reordena sin recargar.
+- **Ventas (REQ-F-056, PR 2):** «Ventas» para administradores, gerentes y cajeros: lista del día
+  (`/ventas`, con fecha, negocio y estado; el Cajero, solo hoy y sin costos) y detalle
+  (`/ventas/<id>`); solo administradores y gerentes: «Anular» con motivo (`/ventas/<id>/anular`),
+  «Pendientes» (`/ventas/pendientes`: líneas sin descuento o con costo incompleto y unidades sin
+  enlace) y «Enlaces» (`/ventas/enlaces?negocio=`: enlazar, cambiar o quitar el artículo de cada
+  unidad de venta, con conflicto 409 e historial). Un Cajero entra directo a «Ventas». El punto de
+  venta llega en el PR 3.
 - **Cambio de la propia contraseña:** la API devuelve una sesión nueva y el admin reescribe su cookie;
   las demás sesiones del usuario se cierran. Si un administrador
   se degrada, se desactiva o se restablece la contraseña a sí mismo, vuelve al acceso con un aviso.
@@ -1638,7 +1656,8 @@ Cada persona entra con su **cuenta personal** (REQ-F-007), guardada en la base d
   desde REQ-F-049, gerente: gestiona el inventario y no accede a productos,
   página, usuarios, bot ni cotizador. Desde REQ-F-052, Cocina/Producción: consulta existencias,
   la lista Por reordenar y las recetas, y registra lotes, mermas y consumo interno, sin ver ningún
-  costo, y no tiene negocios. Los negocios solo
+  costo, y no tiene negocios. Desde REQ-F-056, Cajero: registra y consulta las ventas del día, sin
+  costos, y no tiene negocios ni inventario. Los negocios solo
   se guardan para el editor.
 - **Siempre hay al menos un administrador activo:** no se puede desactivar ni pasar a editor al
   último, tampoco a uno mismo.

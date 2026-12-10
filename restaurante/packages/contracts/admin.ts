@@ -67,6 +67,10 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const INVENTORY_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cocina']);
 /** Roles que gestionan todo el inventario y ven sus costos (REQ-F-052, RN-T4-8): solo para la interfaz. */
 export const INVENTORY_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
+/** Roles con el menú «Ventas» (REQ-F-056, RF-9): solo para la interfaz; la autoridad es la API. */
+export const SALES_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cajero']);
+/** Roles que anulan, ven costos, pendientes y enlaces, y consultan cualquier día (REQ-F-056): solo para la interfaz. */
+export const SALES_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
 
 export const adminUserSchema = z.object({
   id,

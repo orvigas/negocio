@@ -3,12 +3,14 @@ import { once } from 'node:events';
 import { createBotControl } from '@restaurante/core/bot-control';
 import { createPageRepository, createProductRepository } from '@restaurante/core/catalog';
 import { createCountRepository, createInventoryRepository, createKardexRepository, createRecipeRepository, createReportRepository, createSupplierRepository } from '@restaurante/core/inventory';
+import { createSaleLinkRepository, createSaleRepository } from '@restaurante/core/sales';
 import { errorProp } from '@restaurante/core/shared';
 import { createPrismaClient } from '@restaurante/db/client';
 import { createPrismaBotControlStore } from '@restaurante/db/prisma-bot-control-store';
 import { createPrismaInventoryStore } from '@restaurante/db/prisma-inventory-store';
 import { createPrismaPageStore } from '@restaurante/db/prisma-page-store';
 import { createPrismaProductStore } from '@restaurante/db/prisma-product-store';
+import { createPrismaSalesStore } from '@restaurante/db/prisma-sales-store';
 import { createUserRepository } from '@restaurante/db/user-repository';
 import { probeOf, queryOf, verifyDatabase } from '@restaurante/db/verify';
 import { createImageChecker, createLogger, serializeError } from '@restaurante/web';
@@ -120,6 +122,10 @@ const kardex = createKardexRepository({ store: inventoryStore, timeZone: config.
 const counts = createCountRepository({ store: inventoryStore, kardex });
 // Reportes del inventario (REQ-F-053): mismo store, solo lectura; días en BUSINESS_TIMEZONE.
 const reports = createReportRepository({ store: inventoryStore, timeZone: config.timezone });
+// Ventas (REQ-F-056): sobre la misma transacción que el Kardex (cada venta escribe su documento `venta`).
+const salesStore = createPrismaSalesStore({ prisma });
+const sales = createSaleRepository({ store: salesStore, timeZone: config.timezone });
+const saleLinks = createSaleLinkRepository({ store: salesStore });
 const admin = createAdminRoutes({
   users,
   products,
@@ -134,6 +140,8 @@ const admin = createAdminRoutes({
   kardex,
   counts,
   reports,
+  sales,
+  saleLinks,
   timeZone: config.timezone,
   logger,
 });

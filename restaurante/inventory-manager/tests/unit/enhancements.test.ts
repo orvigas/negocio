@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { initReorder } from '../../public/js/modules/reorder.js';
+import { initSalePos } from '../../public/js/modules/sale-pos.js';
 import { initSubmitGuard } from '../../public/js/modules/submit-guard.js';
 
 /**
@@ -83,5 +84,43 @@ describe('reorder', () => {
     form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(submit).toHaveBeenCalled());
     expect(form.hasAttribute('data-reorder')).toBe(false);
+  });
+});
+
+describe('sale-pos (punto de venta, REQ-F-056)', () => {
+  it('los botones menos y más cambian la cantidad (0 a 99) y el total del paso 1 se suma en vivo', () => {
+    document.body.innerHTML = `<form data-sale-products>
+      <button type="button" data-sale-step="-1" aria-controls="a" hidden>−</button><input id="a" data-sale-quantity data-price-cents="1500" value="" /><button type="button" data-sale-step="1" aria-controls="a" hidden>+</button>
+      <input id="b" data-sale-quantity data-price-cents="2000" value="98" /><button type="button" data-sale-step="1" aria-controls="b" hidden>+</button>
+      <p data-sale-summary></p></form>`;
+    disposers.push(initSalePos(document));
+    const [minus, plusA, plusB] = [...document.querySelectorAll<HTMLButtonElement>('[data-sale-step]')];
+    expect(plusA!.hidden).toBe(false);
+    plusA!.click();
+    plusA!.click();
+    minus!.click();
+    plusB!.click();
+    plusB!.click();
+    expect(document.querySelector<HTMLInputElement>('#a')!.value).toBe('1');
+    expect(document.querySelector<HTMLInputElement>('#b')!.value).toBe('99');
+    expect(document.querySelector('[data-sale-summary]')?.textContent).toBe('100 piezas · Total $1995.00');
+  });
+
+  it('el paso 2 dice cuánto falta o sobra y calcula el cambio del efectivo; «Calcular cambio» se oculta', () => {
+    document.body.innerHTML = `<form data-sale-checkout data-total-cents="26000">
+      <input name="pago.efectivo" data-sale-payment value="100" /><input name="pago.tarjeta" data-sale-payment value="" />
+      <input name="recibido" data-sale-received value="" /><output data-sale-change></output><p data-sale-balance></p>
+      <button type="submit" data-sale-change-button>Calcular cambio</button></form>`;
+    disposers.push(initSalePos(document));
+    expect(document.querySelector<HTMLButtonElement>('[data-sale-change-button]')!.hidden).toBe(true);
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Los pagos suman $100.00: faltan $160.00.');
+    const card = document.querySelector<HTMLInputElement>('[name="pago.tarjeta"]')!;
+    card.value = '160';
+    card.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Los pagos cuadran con el total.');
+    const received = document.querySelector<HTMLInputElement>('[name="recibido"]')!;
+    received.value = '500';
+    received.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelector('[data-sale-change]')?.textContent).toBe('$400.00');
   });
 });

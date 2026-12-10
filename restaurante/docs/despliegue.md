@@ -840,6 +840,57 @@ vuelta atrás. Con una `api` anterior:
 
 Tras volver a avanzar, comprueba el Kardex con `inventory:verify` (debe terminar con 0).
 
+### Volver a una versión anterior a REQ-F-056 con usuarios Cajero o ventas
+
+REQ-F-056 (ventas) añade el rol **Cajero** y las tablas de ventas en una sola migración (`ventas`:
+`sale`, `sale_line`, `sale_payment`, `sale_link`, `sale_link_change`, `sale_folio` y el valor
+`cajero` en `user.role`). Es aditiva, pero una `api` anterior tiene tres límites:
+
+- **No conoce el rol `cajero`:** igual que con Cocina, responde 503 al leer a uno de esos usuarios,
+  así que "Usuarios" (`/usuarios`) da 503 mientras exista un Cajero, y el Cajero no puede entrar.
+- **Permitiría revertir un documento `venta` desde «Inventario → Documentos»:** el tipo `venta` ya
+  estaba en su lista cerrada y esa versión no lo bloquea (el 409 `SALE_DOCUMENT_NOT_REVERSIBLE` es de
+  REQ-F-056). La existencia volvería, pero la venta seguiría «Vigente». Mientras se use esa versión,
+  **no revierte ningún documento con referencia `V-<folio>`**: anula la venta después, ya con la
+  versión nueva.
+- **Su `npm run inventory:verify` rechaza la base:** no conoce la migración `ventas` y termina con
+  el error de la base de datos (no acepta `DATABASE_ALLOW_NEWER_SCHEMA`). Comprueba el Kardex solo
+  después de volver a avanzar.
+
+Las ventas, los enlaces y su historial se conservan en la base (esa versión no los lee) y vuelven a
+verse al avanzar. **Solo una vuelta atrás a mano a una `api` anterior a REQ-F-056, con usuarios
+Cajero ya creados, necesita este paso previo:**
+
+1. Anota quiénes tienen el rol Cajero, para devolvérselo al volver a avanzar:
+
+   ```sh
+   cd /opt/restaurante
+   C="sudo docker compose -f deploy/compose.prod.yaml --env-file .env --env-file state/release.env"
+   $C exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" restaurante' <<'SQL' | tee "cajero-$(date -u +%Y%m%dT%H%M%SZ).txt"
+   SELECT id, username FROM user WHERE role = 'cajero';
+   SQL
+   ```
+
+2. Degrádalos a editor sin negocios (sin acceso a nada) y cierra sus sesiones:
+
+   ```sh
+   $C exec -T mysql sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" restaurante' <<'SQL'
+   DELETE ub FROM user_business ub JOIN user u ON u.id = ub.user_id WHERE u.role = 'cajero';
+   UPDATE user SET role = 'editor', session_version = session_version + 1 WHERE role = 'cajero';
+   SELECT COUNT(*) AS cajero_restantes FROM user WHERE role = 'cajero';
+   SQL
+   ```
+
+   Debe quedar `cajero_restantes` en 0.
+
+3. Sigue los pasos de [arriba](#6-volver-a-una-versión-anterior-a-mano) con
+   `DATABASE_ALLOW_NEWER_SCHEMA=true` para la `api`, porque la base ya tiene la migración `ventas`.
+   Vuelve también `inventory-manager`: el actual muestra «Ventas» y su punto de venta, que con una
+   `api` anterior responden 404 o 503.
+4. Al volver a desplegar REQ-F-056 (o una versión posterior), un administrador devuelve el rol
+   Cajero a cada usuario anotado desde "Usuarios", y se comprueba el Kardex con
+   `npm run inventory:verify` (debe terminar con 0).
+
 ### Vuelta atrás tras el corte de la página (REQ-F-044)
 
 Histórico: solo aplica a las versiones anteriores a REQ-F-045, que se arrancan con el compose de su

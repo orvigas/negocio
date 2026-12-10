@@ -1,0 +1,12 @@
+
+              <li class="sale-unit flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-rim py-3 first:border-t-0">
+                <div class="sale-unit__info min-w-0">
+                  <label class="sale-unit__label block font-bold break-words" for="{{ id }}"><span class="sr-only">{{ productName }}, </span>{{ label }}</label>
+                  <p class="sale-unit__price font-label text-sm text-masa tabular-nums">{{ price }}</p>{{{ tag }}}
+                </div>
+                <div class="sale-stepper ml-auto flex items-center gap-2">
+                  <button class="sale-stepper__button inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border-[1.5px] border-outline bg-brasa font-label text-xl font-bold text-crema hover:bg-surface-high" type="button" data-sale-step="-1" aria-controls="{{ id }}" hidden><span aria-hidden="true">−</span><span class="sr-only">Uno menos de {{ fullName }}</span></button>
+                  <input class="sale-stepper__input field__input block h-11 w-16 rounded-lg border-[1.5px] border-outline bg-brasa text-center text-crema tabular-nums focus:border-adobo focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maiz aria-invalid:border-error" id="{{ id }}" name="{{ name }}" value="{{ value }}" type="number" min="0" max="99" step="1" inputmode="numeric" autocomplete="off" data-sale-quantity data-price-cents="{{ priceCents }}"{{{ attrs }}} />
+                  <button class="sale-stepper__button inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border-[1.5px] border-outline bg-brasa font-label text-xl font-bold text-crema hover:bg-surface-high" type="button" data-sale-step="1" aria-controls="{{ id }}" hidden><span aria-hidden="true">+</span><span class="sr-only">Uno más de {{ fullName }}</span></button>
+                </div>{{{ error }}}
+              </li>

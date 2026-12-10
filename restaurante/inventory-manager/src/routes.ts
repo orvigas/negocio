@@ -12,6 +12,7 @@ import type { RecipeController } from './controllers/inventory-recipes.ts';
 import type { InventoryController } from './controllers/inventory.ts';
 import type { PageController } from './controllers/page.ts';
 import type { QuoteController } from './controllers/quote.ts';
+import type { SalePosController } from './controllers/sale-pos.ts';
 import type { SalesController } from './controllers/sales.ts';
 import type { UsersController } from './controllers/users.ts';
 
@@ -89,6 +90,7 @@ export function createRouter({
   counts,
   reports,
   sales,
+  salePos,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -104,6 +106,7 @@ export function createRouter({
   counts: CountController;
   reports: ReportController;
   sales: SalesController;
+  salePos: SalePosController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -181,6 +184,10 @@ export function createRouter({
   router.post('/ventas/enlaces/editar', sales.saveLink);
   router.post('/ventas/enlaces/quitar', sales.removeLink);
   router.get('/ventas/enlaces/historial', sales.linkHistory);
+  // PR 3: punto de venta en tres pasos (el tercero es el detalle de la venta).
+  router.get('/ventas/nueva', salePos.newPage);
+  router.post('/ventas/nueva/resumen', salePos.review);
+  router.post('/ventas/nueva/cobro', salePos.checkout);
   router.get('/ventas/:id', sales.detail);
   router.get('/ventas/:id/anular', sales.cancelPage);
   router.post('/ventas/:id/anular', sales.cancel);

@@ -71,6 +71,10 @@ export const INVENTORY_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admi
 export const SALES_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cajero']);
 /** Roles que anulan, ven costos, pendientes y enlaces, y consultan cualquier día (REQ-F-056): solo para la interfaz. */
 export const SALES_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
+/** Roles que operan la caja: apertura, movimientos y corte Z ciego (REQ-F-057, DT-T2-16): solo para la interfaz. */
+export const CASH_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente', 'cajero']);
+/** Roles con el corte X, el historial de cortes, «Fuera de corte», el catálogo y el fondo (REQ-F-057): solo para la interfaz. */
+export const CASH_MANAGER_ROLES: readonly UserRole[] = Object.freeze(['admin', 'gerente']);
 
 export const adminUserSchema = z.object({
   id,

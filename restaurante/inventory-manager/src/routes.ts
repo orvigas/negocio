@@ -13,6 +13,7 @@ import type { InventoryController } from './controllers/inventory.ts';
 import type { PageController } from './controllers/page.ts';
 import type { QuoteController } from './controllers/quote.ts';
 import type { SalePosController } from './controllers/sale-pos.ts';
+import type { CashController } from './controllers/cash.ts';
 import type { SalesController } from './controllers/sales.ts';
 import type { UsersController } from './controllers/users.ts';
 
@@ -91,6 +92,7 @@ export function createRouter({
   reports,
   sales,
   salePos,
+  cash,
 }: {
   admin: AdminController;
   users: UsersController;
@@ -107,6 +109,7 @@ export function createRouter({
   reports: ReportController;
   sales: SalesController;
   salePos: SalePosController;
+  cash: CashController;
 }): Router {
   const router = new Router();
   router.get('/salud', (ctx) => {
@@ -191,6 +194,18 @@ export function createRouter({
   router.get('/ventas/:id', sales.detail);
   router.get('/ventas/:id/anular', sales.cancelPage);
   router.post('/ventas/:id/anular', sales.cancel);
+  // REQ-F-057 (PR 2): gestión de la caja (administradores y gerentes).
+  router.get('/caja/corte-x', cash.cutX);
+  router.get('/caja/cortes', cash.cuts);
+  router.get('/caja/cortes/:id', cash.cut);
+  router.get('/caja/fuera-de-corte', cash.outOfCut);
+  router.get('/caja/formas-de-pago', cash.methods);
+  router.post('/caja/formas-de-pago', cash.createMethod);
+  router.get('/caja/formas-de-pago/:code/editar', cash.methodPage);
+  router.post('/caja/formas-de-pago/:code', cash.updateMethod);
+  router.get('/caja/formas-de-pago/:code/historial', cash.methodHistory);
+  router.get('/caja/fondo', cash.float);
+  router.post('/caja/fondo', cash.saveFloat);
   router.get('/inventario/reportes', reports.index);
   router.get('/inventario/reportes/kardex', reports.kardex);
   router.get('/inventario/reportes/valorizacion', reports.valuation);

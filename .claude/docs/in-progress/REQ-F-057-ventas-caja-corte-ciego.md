@@ -2,7 +2,19 @@
 
 ## Estado
 
-QA_APPROVED (PR 1, ronda 2 del QA, 2026-12-10). Pull Request del PR 1: https://github.com/orvigas/negocio/pull/229 (commit `c75b2b8`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. DEF-001, DEF-002, DEF-003 y O-2 se revalidaron con evidencia; ver «QA Report — PR 1» → «Ronda 2». Las correcciones las aprobó el usuario: «Aprobar y volver a QA (Recomendado)». Pendientes para el PR 3, por decisión del usuario: DEF-004 (sugerencia de propina, PC-5) y la nota de vuelta atrás de `despliegue.md` (O-6). El commit no debe incluir `prompt.md` ni `.github/hooks/`.
+QA_APPROVED (PR 2, 2026-12-10). Todos los criterios del PR 2 están en PASS, con evidencia de las rondas 1 y 2. DEF-005 está corregido y no hay defectos abiertos. La regresión completa está en verde. La revisión visual en el navegador (desbordamiento a 360, 768 y 1440 px, teclado y foco, y contraste) queda como revisión manual del usuario antes del merge. Decisión del usuario: «Revisión manual mía (Recomendado)». La lista de qué mirar está en «QA Report — PR 2» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
+
+Anterior: NEEDS_USER_DECISION (QA del PR 2, ronda 2, 2026-12-10). Se revalidó el delta: DEF-005 está corregido (axe, 0 violaciones), MU-6 y MU-8 mueren, y la regresión completa está en verde. Los criterios de aceptación siguen en PASS y no hay defectos abiertos. La validación visual en Chrome sigue bloqueada: `tabs_context_mcp` sigue viendo dos navegadores conectados («Browser 1» y «Browser 2»). Ver «QA Report — PR 2» → «Ronda 2». Correcciones aprobadas por el usuario: «Aprobar y volver a QA (Recomendado)».
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 2, correcciones del QA, 2026-12-10). Decisiones del usuario: DEF-005 «Corregir ahora (Recomendado)»; pruebas «MU-6 y MU-8 (Recomendado)»; navegador «Cierro un Chrome y QA la hace (Recomendado)». DEF-005 corregido y pruebas de MU-6 y MU-8 añadidas en archivos existentes, cada una verificada contra su mutante. MU-12 queda sin prueba. Ver «Implementation Result» → «PR 2» → «Correcciones del QA del PR 2».
+
+Anterior: NEEDS_USER_DECISION (QA del PR 2, ronda 1, 2026-12-10). Toda la validación automatizada y por HTTP pasó: CA-T2-5, CA-T2-8 (API), CA-T2-9, CA-T2-12, CA-T2-15, PT-7 y PT-8 en PASS, sin fugas hacia el Cajero y sin defectos BLOCKER, CRITICAL ni MAJOR. La parte visual en navegador (responsive a 360, 768 y 1440 px, foco con teclado y contraste) quedó bloqueada: siguen conectados dos Chrome. Un defecto TRIVIAL (DEF-005) y tres mutantes vivos esperan decisión. Ver «QA Report — PR 2». Plan aprobado: «Aprobar plan»; A-1 a A-3 «Autorizar las tres (Recomendado)»; A-4 y A-5 «Autorizar ambas (Recomendado)»; A-6 a A-8 «Autorizar las tres (Recomendado)».
+
+Anterior: NEEDS_QA_PLAN_APPROVAL (PR 2, 2026-12-10). El usuario aprobó la implementación del PR 2 («Aprobar e ir a QA») y aceptó el 404 del detalle de corte para un id inexistente. QA Action Plan del PR 2 escrito; pide 8 autorizaciones por separado (A-1 a A-8). Ver «QA Action Plan — PR 2».
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 2, 2026-12-10). PR 1 mergeado en `main` (#229, `df16199`). El usuario aprobó el plan («Aprobar plan e implementar») y el diseño de las pantallas de caja con los 6 ajustes («Aprobar con los 6 ajustes (Recomendado)», para el PR 3; nada se guardó en `_stich_source_/`). PR 2 implementado en `feature/REQ-F-057-ventas-caja-api`, sin commit: permisos, rutas y contratos de la caja con la privacidad del corte ciego, nombres de las formas de pago en las respuestas, gestión en el admin y campos de pago del punto de venta desde el catálogo. `cashRequired` sigue en `false` (PT-2). Ver «Implementation Result» → «PR 2».
+
+Anterior: QA_APPROVED (PR 1, ronda 2 del QA, 2026-12-10). Pull Request del PR 1: https://github.com/orvigas/negocio/pull/229 (commit `c75b2b8`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. DEF-001, DEF-002, DEF-003 y O-2 se revalidaron con evidencia; ver «QA Report — PR 1» → «Ronda 2». Las correcciones las aprobó el usuario: «Aprobar y volver a QA (Recomendado)». Pendientes para el PR 3, por decisión del usuario: DEF-004 (sugerencia de propina, PC-5) y la nota de vuelta atrás de `despliegue.md` (O-6). El commit no debe incluir `prompt.md` ni `.github/hooks/`.
 
 Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 1, correcciones del QA, ronda 1). Se corrigieron DEF-001, DEF-002, DEF-003 y O-2, y se añadieron las pruebas mínimas de los mutantes vivos. DEF-004 y la nota de vuelta atrás de `despliegue.md` quedan para el PR 3. Decisiones del usuario: DEF-001 «Corregir ahora (Recomendado)»; O-2 «Cada venta una sola vez (Recomendado)»; «DEF-002 y DEF-003 ahora, DEF-004 en PR 3 (Recomendado)»; «Pruebas mínimas ahora; la nota en el PR 3 (Recomendado)». Ver «Implementation Result» → «Correcciones del QA del PR 1».
 
@@ -1024,6 +1036,154 @@ Desde `restaurante/`:
   - las sondas temporales y sus registros se borraron;
   - la carpeta de la migración se restauró tras la sonda.
 
+### PR 2. API, permisos y gestión
+
+#### Rama
+
+`feature/REQ-F-057-ventas-caja-api`, desde `main` en `df16199` (merge del PR #229). Sin commit ni PR en esta fase.
+
+#### Cambios realizados
+
+- **Permisos (DT-T2-16):** `CASH_PERMISSIONS` (`operate`, `manage`) y `hasCashPermission` en `packages/core/identity/authorization.ts`. Administrador y Gerente: ambos. Cajero: `operate`. Editor y Cocina: ninguno. `CASH_ROLES` y `CASH_MANAGER_ROLES` en `packages/contracts/admin.ts`.
+- **Acceso:** `access.cash(ctx, { write, permission })` en `api/src/admin/access.ts`, con el mismo orden que el resto: sesión 401, permiso 403, CSRF 403 en escrituras.
+- **Contratos (DT-T2-21):** `packages/contracts/cash.ts` (nuevo) define rutas, códigos de error, constantes y esquemas Zod:
+  - estado en dos vistas, `operador` y `gestion`;
+  - apertura, movimientos, corte X y Z;
+  - el `resultado` del Z para quien lo confirma y el `detalle` con anexo para la gestión;
+  - historial de cortes, «Fuera de corte», catálogo con historial y fondo sugerido.
+  Los esquemas del Cajero no tienen campos de esperado, fondo ni ventas. Como `send` responde con `parsed.data` de un objeto no estricto, un campo de más no llegaría aunque el código lo pusiera (segunda barrera).
+- **Contratos de ventas (`sales.ts`):**
+  - Se quitan `SALE_PAYMENT_METHODS`, `SALE_PAYMENT_LABELS` y `salePaymentLabel`.
+  - Los pagos llevan `name`. Nuevos campos `tip` (con `name`) y `cashAssignment`.
+  - Las opciones del punto de venta traen `paymentMethods` (las activas, en orden) y `cash` (`open`, `staleSince`).
+  - El alta acepta `tip` y `tipConfirmed`.
+- **Rutas de la API (DT-T2-20):** `api/src/admin/cash-routes.ts`, registradas bajo `/api/v1/admin/caja`, antes de `/:business`:
+  - `GET /caja`, `POST /caja/aperturas`;
+  - `GET` y `POST /caja/movimientos`;
+  - `GET /caja/corte-x`;
+  - `GET` y `POST /caja/cortes`, `GET /caja/cortes/:id`;
+  - `GET /caja/fuera-de-corte`;
+  - `GET` y `POST /caja/formas-de-pago`, `PATCH /caja/formas-de-pago/:code`, `GET /caja/formas-de-pago/:code/historial`;
+  - `GET` y `PUT /caja/fondo`.
+
+  Cuerpos cerrados: un campo de más, también dentro del conteo, es un 422. Apertura, movimientos y Z usan `Idempotency-Key`. Errores de dominio:
+  - 409 con `CASH_ERROR_CODES`;
+  - 404 si la forma o el corte no existe;
+  - 503 si la base está ocupada.
+
+  Logs solo con ids, códigos, versiones y conteos.
+- **Privacidad (DT-T2-17, PT-7):**
+  - El Cajero recibe el estado en la vista `operador`, la apertura sin fondo y el Z con lo contado y la diferencia de las formas que se cuentan.
+  - `GET /caja/cortes/:id` le da solo el `resultado` de su propio Z, y solo en la fecha del negocio del cierre. Si no, 403.
+  - El corte X, el historial, «Fuera de corte», el catálogo y el fondo son solo de gestión.
+- **Ventas:** `sales-routes.ts` recibe el catálogo y la caja.
+  - Pagos con el nombre vigente de su forma; propina y asignación en el detalle.
+  - Opciones con las formas activas y el estado de la caja.
+  - `CashSessionClosedError` y `CashClosedDuringSaleError` dan 409 (con `cashRequired: false` no ocurren hasta el PR 3).
+- **Cableado:** `api/src/server.ts` y `api/tests/support/admin.ts` crean `createCashRepository` y `createPaymentMethodRepository` sobre el mismo store de ventas. `cashRequired: false` no cambia (PT-2).
+- **Cliente:** `admin-client.ts` suma 15 métodos de caja (`PATCH` para la forma de pago).
+- **inventory-manager, gestión (Administrador y Gerente):**
+  - entrada «Caja» en el menú y subnavegación;
+  - pantallas `/caja/corte-x`, `/caja/cortes`, `/caja/cortes/:id` (detalle con anexo y esperado recalculado), `/caja/fuera-de-corte`, `/caja/formas-de-pago` (alta, edición con versión y 409, historial) y `/caja/fondo` (con historial);
+  - archivos: `views/cash.ts`, `controllers/cash.ts`, y los parciales `cash-form.html` y `cash-links.html`;
+  - mismos patrones del admin: tablas con `caption`, POST con redirección 303, sin JavaScript;
+  - las diferencias se dicen con texto («Sobrante», «Faltante», «Cuadra»);
+  - Efectivo solo se renombra: el formulario no manda ni el estado ni el conteo.
+- **Punto de venta (PT-8):**
+  - los campos `pago.<código>` salen de `options.paymentMethods`, con el mismo diseño y sin propina;
+  - el controlador acepta cualquier `pago.<código>` válido, en el orden del formulario, hasta 12 (si hay más, 400);
+  - la lista y el detalle muestran `payment.name` y la propina si la hay.
+- **CA-T2-15:** la lista del día del Cajero sigue sin totales por forma; cada venta lleva sus pagos.
+
+#### Criterios de aceptación (PR 2)
+
+| CA | Estado | Evidencia |
+|---|---|---|
+| CA-T2-5 | Cumplido | API: una forma nueva aparece en las opciones y en la venta con su nombre; al desactivarla desaparece y venderla da 422; desactivar Efectivo da 409 `PAYMENT_METHOD_PROTECTED`. E2E: el cobro muestra `pago.monedero` con su etiqueta y deja de mostrarlo al desactivarla |
+| CA-T2-8 (privacidad en la API) | Cumplido | Ninguna respuesta del Cajero (apertura, estado, Z, resultado) tiene `expectedCents`, `floatCents`, `salesCents`, `breakdown`, etc. El Gerente recibe el detalle con el esperado |
+| CA-T2-9 | Cumplido (API y admin) | Matriz de 15 rutas × 5 roles. Cajero: 403 en X, historial, Fuera de corte, catálogo y fondo. Editor y Cocina: 403 en todo. E2E: el Cajero no ve «Caja» en el menú y recibe 403 en las 6 pantallas de gestión. Sus pantallas de operación son del PR 3 |
+| CA-T2-12 | Cumplido | En el detalle del Z por la API, la suma del desglose por negocio, cajero y forma es igual a la de las líneas (5 unidades, 2 cajeros) |
+| CA-T2-15 | Cumplido | La lista del Cajero solo tiene `anyDate`, `costsVisible`, `date`, `page`, `sales` y `today`, sin totales por forma |
+| CA-T2-2, 3, 4, 6, 8 (pantallas) y 17 | PR 3 | Según la partición aprobada |
+
+#### Validaciones ejecutadas
+
+Todos los comandos, desde `restaurante/`:
+
+- `npm run build:css`: 0.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0, sin avisos.
+- `npm test`: 0.
+  - `api`: 63 archivos, 1348 pruebas.
+  - `landing-pages`: 69 archivos, 935 pruebas.
+  - `inventory-manager`: 22 archivos, 346 pruebas.
+- `admin-sales-e2e.test.ts` (3 casos): unos 10 s, por debajo del límite de 20 s.
+
+#### Archivos afectados
+
+- Nuevos:
+  - `restaurante/packages/contracts/cash.ts`
+  - `restaurante/api/src/admin/cash-routes.ts`
+  - `restaurante/api/tests/integration/admin-cash-api.test.ts`
+  - `restaurante/inventory-manager/src/views/cash.ts`
+  - `restaurante/inventory-manager/src/controllers/cash.ts`
+  - `restaurante/inventory-manager/src/views/partials/cash-form.html` y `cash-links.html`
+- Modificados:
+  - `packages/core/identity/authorization.ts`
+  - `packages/contracts/{admin,admin-client,index,sales}.ts`
+  - `api/src/admin/{access,index,router,sales-routes}.ts`
+  - `api/src/server.ts`
+  - `api/tests/support/admin.ts`
+  - `inventory-manager/src/{app,routes}.ts`
+  - `inventory-manager/src/controllers/sale-pos.ts`
+  - `inventory-manager/src/views/{index,sales,sales-pos}.ts`
+  - `inventory-manager/tests/integration/{bot-access,inventory}.test.ts` (el menú ahora incluye «Caja»)
+  - `landing-pages/tests/integration/admin-sales-e2e.test.ts` (un caso nuevo de gestión de caja)
+
+#### Pruebas permanentes
+
+Todas son funcionales: permisos, privacidad, catálogo, desglose y gestión de punta a punta.
+
+- `admin-cash-api.test.ts`: archivo nuevo, porque no había ninguno de la caja en la API. Tiene 6 casos.
+- `admin-sales-e2e.test.ts`: un caso más.
+- Las dos pruebas del menú se actualizaron porque cambió el comportamiento.
+
+#### Limpieza
+
+- Sin bases `restaurante_test*` en el MySQL local.
+- Sin procesos de Vitest ni servidores.
+- Un solo worktree.
+- Se borraron del scratchpad el log de pruebas y los restos del PR 1 (`checks.log`, `pr-body.md`). Se conserva `stitch-caja/`, el diseño aprobado para el PR 3.
+
+#### Correcciones del QA del PR 2
+
+- **DEF-005** (TRIVIAL, accesibilidad), en `restaurante/inventory-manager/src/views/cash.ts`. Dos regiones compartían el mismo nombre accesible. Se renombró uno de los dos textos, sin añadir ARIA:
+  - En el corte X, la sección pasa a llamarse «Formas de pago». El `caption` de su tabla sigue siendo «Esperado por forma de pago».
+  - En el detalle del Z, la sección sigue siendo «Ajustes posteriores al corte». El `caption` de la tabla del anexo pasa a «Ventas anuladas o registradas después del corte», y el párrafo previo se acortó para no repetirlo.
+- **MU-6:** el caso de privacidad de `restaurante/api/tests/integration/admin-cash-api.test.ts` adelanta el reloj del arnés un día y vuelve a entrar, porque las sesiones caducan con el reloj. El Cajero recibe 403 en su propio Z y el Gerente, 200.
+  - Mutante: quitar la condición de la fecha en `cash-routes.ts`. La prueba falla, así que el mutante muere.
+- **MU-8:** el caso de gestión de caja de `restaurante/landing-pages/tests/integration/admin-sales-e2e.test.ts` manda el cobro con 13 campos `pago.*` de más. Recibe 400 y no se registra ninguna venta.
+  - Mutante: quitar el tope de 12 en `sale-pos.ts`. La venta se registra con 303, así que el mutante muere.
+- Ambos mutantes se revirtieron, y lo confirma `grep`. MU-12 queda sin prueba, por decisión del usuario.
+- **Validaciones:** `npm run build:css` 0, `npm run typecheck` 0, `npm run lint` 0, `npm test` 0. Por proyecto:
+
+  | Proyecto | Archivos | Pruebas |
+  |---|---|---|
+  | api | 63 | 1348 |
+  | landing-pages | 69 | 935 |
+  | inventory-manager | 22 | 346 |
+
+  No hay pruebas nuevas: son aserciones nuevas dentro de casos existentes.
+- **Limpieza:** no queda ninguna base `restaurante_test*` ni procesos. Hay un solo worktree. Las copias de seguridad de los mutantes se borraron.
+
+#### Riesgos o pendientes
+
+- **Sin obligación de caja:** `cashRequired` sigue en `false` hasta el PR 3 (PT-2). Hoy las ventas se registran aunque no haya caja abierta.
+- **Rutas de operación sin pantallas:** las rutas para el Cajero (apertura, movimientos y Z) ya están en la API, pero sus pantallas llegan con el PR 3 (diseño de Stitch con los 6 ajustes). El Z del e2e se confirma con el dominio.
+- **Documentación:** la de la API de caja (`arquitectura.md`, `README.md`, `.claude/CLAUDE.md` §8) queda para el PR 3, como dice la partición aprobada.
+- **Ruta de un corte ajeno:** `GET /caja/cortes/:id` responde 404 a un id inexistente antes de comprobar si el corte es del Cajero. Para un Cajero, eso revela si el id existe, pero no su contenido. Recomendación: aceptarlo.
+- **Rendimiento:** la gestión del catálogo busca una forma en la lista completa porque no hay `GET` por código. Son 12 activas como máximo, así que el costo es despreciable.
+
 ## QA Action Plan — PR 1
 
 ### Objetivo
@@ -1464,7 +1624,414 @@ No se tocaron la migración, `prisma-cash.ts`, `prisma-sales-store.ts`, `sale-re
 
 **Resultado final:** QA_APPROVED
 
+## QA Action Plan — PR 2
+
+### Objetivo
+
+Validar con evidencia que el PR 2 (API de caja, permisos, privacidad del corte ciego, gestión en el admin y campos de pago del punto de venta desde el catálogo) cumple CA-T2-5, CA-T2-8 (parte API), CA-T2-9, CA-T2-12 y CA-T2-15, más PT-7 y PT-8; que ninguna respuesta, página, error ni log entrega al Cajero lo esperado, el fondo ni el desglose; que las 15 rutas aplican el orden 401 → 403 → CSRF 403 → 422 a los 5 roles; que las pantallas de gestión funcionan sin JavaScript, son accesibles y responsive, y que no hay regresión en T1, en el PR 1 ni en el resto del monorepo.
+
+Base: rama `feature/REQ-F-057-ventas-caja-api`, árbol sin commit sobre `main` `df16199`. Fuera de alcance, por ser artefactos del usuario: `.github/hooks/`, `prompt.md` y `restaurante/inventory-manager/PRODUCT.md`. Decisión del usuario ya tomada: se acepta que `GET /caja/cortes/:id` responda 404 a un id inexistente antes de comprobar si el corte es del Cajero; no se clasifica como defecto. NotebookLM no está disponible como herramienta en este agente: no se consultó. Código explorado con CodeGraph (`createCashRoutes`, `run`, `body`, `resultDto`, `operatorSession`, `managerSession`, `access.cash`, `hasCashPermission`, `cashStateOperatorSchema`, `cashCutResultSchema`, `cashCutResponseSchema`, `createCashController`, `readPayments`, `paymentCodeOf`). Blast radius: `createCashRoutes` y `hasCashPermission` → `api/tests/support/admin.ts`; `managerSession` del admin → `inventory-manager/tests/support/browser.ts`; los pagos del punto de venta → `admin-sales-e2e.test.ts` y las pruebas del POS de `inventory-manager`.
+
+### Requisito bajo prueba
+
+PR 2 del Technical Action Plan: DT-T2-16 (permisos `operate` y `manage`), DT-T2-17 (dos vistas del estado y del corte, `parsed.data` como segunda barrera), DT-T2-20 (15 rutas bajo `/api/v1/admin/caja`), DT-T2-21 (contratos), PT-7 (el Cajero solo ve el resultado de su propio Z en la fecha del negocio del cierre) y PT-8 (campos de pago del POS desde el catálogo, mismo diseño, sin propina, hasta 12). `cashRequired` sigue en `false` (PT-2): la obligación de caja y las pantallas de operación del Cajero son del PR 3 y no se prueban aquí.
+
+### Criterios de aceptación (cada uno → pruebas que lo cubren)
+
+| CA / PT | Pruebas |
+|---|---|
+| CA-T2-5 (formas de pago configurables) | F-6 a F-9, N-7 a N-10, POS-1 a POS-5, UI-5 |
+| CA-T2-8, parte API (corte ciego) | P-1 a P-8, F-3, F-4 |
+| CA-T2-9 (permisos por rol) | M-1 a M-6, UI-1 |
+| CA-T2-12 (desglose cuadra con las líneas) | F-5, UI-3 |
+| CA-T2-15 (el Cajero no ve totales por forma) | P-6, R-3 |
+| PT-7 (detalle de corte del Cajero) | F-4, N-5, N-6 |
+| PT-8 (POS desde el catálogo, tope 12) | POS-1 a POS-5, BR-4 |
+| Heredados del PR 1 (idempotencia, inmutabilidad, concurrencia) | I-1 a I-5, R-1, R-2 |
+
+### Riesgos identificados
+
+1. **Fuga del esperado al Cajero** por un camino secundario: mensaje de error de dominio (409, 422 con `fields`), respuesta repetida (`replayed`), detalle de corte de otro día, HTML del admin o logs.
+2. **Matriz de permisos** con una ruta mal clasificada (`operate` donde debía ser `manage`) o con CSRF ausente en alguna escritura (`PATCH` y `PUT` incluidos).
+3. **Cuerpos cerrados incompletos**: un campo de más dentro de `count`, `cash`, `amounts` o del cuerpo de forma de pago que se ignore en lugar de dar 422.
+4. **Idempotencia en la frontera HTTP**: `Idempotency-Key` ausente, con formato inválido o reutilizada con otro cuerpo; reenvío concurrente.
+5. **PT-7**: el Cajero ve el Z de otro cajero o el suyo de un día anterior; la frontera de la fecha del negocio en `BUSINESS_TIMEZONE`.
+6. **Catálogo en el POS**: una forma desactivada que siga aceptándose; más de 12 campos `pago.*`; un código manipulado; el cálculo del cambio con formas nuevas.
+7. **Conflicto de versión** en formas de pago y fondo: el admin debe mostrar el aviso y los datos vigentes, sin perder ni sobrescribir.
+8. **Rutas `/caja` antes de `/:business`**: que no capturen ni rompan las rutas existentes de negocios.
+9. **Accesibilidad y responsive** de las 6 pantallas nuevas y del POS con formas variables.
+10. **Regresión** en ventas de T1 por quitar `SALE_PAYMENT_METHODS` y `salePaymentLabel` (los pagos ahora llevan `name`).
+
+### Pruebas funcionales
+
+- **F-1** Estado (`GET /caja`) sin sesión y con sesión abierta para cada rol con `operate`: vista `operador` para el Cajero, `gestion` para Administrador y Gerente.
+- **F-2** Apertura (201 + `Location`), movimientos (alta y lista) y corte X con la sesión abierta; el X no cierra la sesión.
+- **F-3** Z por el Cajero: 201 con `result` que solo lleva lo contado y la diferencia de las formas que se cuentan; la sesión queda cerrada.
+- **F-4** `GET /caja/cortes/:id`: el Gerente recibe `detalle` con anexo y esperado; el Cajero que cerró, `resultado`, solo el día del negocio del cierre.
+- **F-5** Desglose del detalle: la suma por negocio, cajero y forma es igual a la de las líneas, con ventas de ambos negocios, dos cajeros, pagos mixtos y propina.
+- **F-6** Alta de forma de pago: aparece en `GET /ventas/opciones` en su orden y se acepta en una venta; el detalle de la venta muestra su `name`.
+- **F-7** Renombrar una forma: las ventas anteriores muestran el nombre vigente; el historial (`/historial`) registra el cambio.
+- **F-8** Desactivar una forma: desaparece de las opciones y venderla da 422; reactivarla la devuelve.
+- **F-9** Fondo sugerido: `PUT` con versión, historial con autor; el estado muestra el nuevo sugerido.
+- **F-10** «Fuera de corte» lista las ventas sin sesión (las hay porque `cashRequired` es `false`).
+
+### Pruebas negativas y casos límite
+
+- **N-1** 422 por campo de más en cada cuerpo, también dentro de `count`, `cash` y `amounts`; nada se escribe.
+- **N-2** Importes límite: negativos, decimales, `string` no numérico, mayores que `Number.MAX_SAFE_INTEGER`, piezas por encima de 9 999; nota obligatoria cuando el dominio la exige.
+- **N-3** Cuerpo por encima de `CASH_BODY_LIMIT` (16 kB): 413 o 422 sin escribir, sin 500.
+- **N-4** 409 con su código: abrir con una caja abierta, Z de una sesión cerrada o con `sessionId` ajeno, versión vieja en forma de pago y fondo, desactivar Efectivo (`PAYMENT_METHOD_PROTECTED`).
+- **N-5** PT-7: Cajero B pide el Z de Cajero A → 403; Cajero A pide su Z al día siguiente del negocio (fecha simulada) → 403; id inexistente → 404 (aceptado).
+- **N-6** Frontera de fecha en `BUSINESS_TIMEZONE`: Z cerrado a las 23:59 del negocio, consulta a las 00:00 del día siguiente, con el servidor en otra zona.
+- **N-7** Código de forma inválido en la ruta (`PATCH /caja/formas-de-pago/<inválido>`, mayúsculas, caracteres especiales, longitud) → 404 sin tocar la base.
+- **N-8** Más de 12 formas activas → 409/422 sin crear la 13.ª.
+- **N-9** Nombre con caracteres de control o vacío → 422 (DEF-002 del PR 1 en la frontera HTTP).
+- **N-10** Efectivo: solo se renombra; intentar cambiar su modo de conteo o desactivarlo → rechazado.
+- **N-11** 503 de base ocupada: respuesta sin detalles internos.
+
+### Matriz de permisos (CA-T2-9)
+
+- **M-1** Las 15 rutas × anónimo y los 5 roles (Administrador, Gerente, Cajero, Editor, Cocina): estado esperado según DT-T2-16 (Administrador y Gerente todo; Cajero solo estado, apertura, movimientos y Z, y su propio detalle; Editor y Cocina 403 en todo).
+- **M-2** Orden: sin sesión 401 aunque falte el CSRF y el cuerpo sea inválido; con sesión y sin permiso 403 antes del CSRF; con permiso y sin CSRF 403 `CSRF_INVALID` antes de validar el cuerpo.
+- **M-3** Cada escritura (`POST`, `PATCH`, `PUT`) sin CSRF o con uno de otra sesión → 403, sin escribir.
+- **M-4** Usuario desactivado o con sesión expirada → 401.
+- **M-5** Cambio de rol en caliente (Gerente → Cajero) con la sesión abierta: la siguiente petición usa el rol nuevo.
+- **M-6** Las rutas `/caja/*` no se confunden con `/:business` (p. ej. `/api/v1/admin/caja` no responde `BUSINESS_NOT_FOUND`) y las rutas de negocios siguen igual.
+
+### Privacidad del corte ciego (CA-T2-8, DT-T2-17)
+
+- **P-1** Barrido de todas las respuestas que recibe el Cajero (éxito, repetidas, 409, 422, 403, 404) buscando las claves `expectedCents`, `floatCents`, `suggestedFloatCents` de la sesión, `salesCents`, `breakdown`, `openCount`, `annex`, `figures` y valores numéricos del esperado conocidos de antemano.
+- **P-2** Lo mismo con los mensajes de texto de los errores (que no digan «faltan $X» ni el esperado).
+- **P-3** Logs de la API y del admin capturados durante el barrido: sin importes, conteos, notas ni motivos; solo ids, códigos y conteos (DT-T2-20).
+- **P-4** Segunda barrera: sonda que hace que el manejador intente poner un campo de más en la vista `operador` y comprueba que `send` lo quita (sobre la copia desechable, como mutante).
+- **P-5** HTML del admin para el Cajero: no ve «Caja» en el menú ni enlaces de gestión; las 6 pantallas le dan 403 sin cifras.
+- **P-6** La lista de ventas del Cajero no tiene totales por forma (CA-T2-15).
+- **P-7** El estado `operador` sí muestra el fondo sugerido para contar (`suggestedFloatCents` del ajuste), pero no el fondo contado; se comprueba que esa diferencia coincide con DT-T2-17 y no se clasifica como fuga.
+- **P-8** El 409 `CASH_SESSION_OPEN` dice quién abrió y cuándo, sin importes.
+
+### Idempotencia
+
+- **I-1** Reenvío de apertura, movimiento y Z con la misma clave y el mismo cuerpo: 200 con `replayed: true` y el mismo resultado; sin filas nuevas.
+- **I-2** Reenvío concurrente (10 peticiones en paralelo) de cada una: una sola fila; todas las respuestas iguales; ninguna 409 de «ya cortado» (regresión de DEF-001 por HTTP).
+- **I-3** Misma clave con otro cuerpo → 409 `IDEMPOTENCY_KEY_REUSED`.
+- **I-4** Sin `Idempotency-Key` o con formato inválido → 400/422 sin escribir.
+- **I-5** El reenvío del Z del Cajero sigue devolviendo solo `resultado` (sin esperado).
+
+### Pruebas UX/UI (admin, sin JavaScript)
+
+`_stich_source_/` no tiene pantallas de caja del admin (el diseño de Stitch aprobado es para el PR 3): se valida la conformidad con los patrones del admin existente (tablas con `caption`, formularios, avisos, subnavegación), no con un diseño nuevo.
+
+- **UI-1** Menú: «Caja» para Administrador y Gerente; ausente para Cajero, Editor y Cocina; 403 en las 6 pantallas para estos.
+- **UI-2** Corte X: cifras de la sesión abierta y movimientos; sin sesión, mensaje claro.
+- **UI-3** Cortes Z: lista paginada y detalle con anexo y esperado recalculado; diferencias con texto («Sobrante», «Faltante», «Cuadra»), no solo color.
+- **UI-4** Fuera de corte: lista y estado vacío.
+- **UI-5** Formas de pago: alta (POST → 303), edición con versión; con una versión vieja, aviso de conflicto con los datos vigentes y sin perder la edición; historial; Efectivo sin campos de estado ni conteo.
+- **UI-6** Fondo sugerido: guardado, conflicto de versión e historial.
+- **UI-7** Formularios con campos de más o valores imposibles → 400; errores junto al campo; con JavaScript desactivado todo funciona.
+
+### Punto de venta (PT-8)
+
+- **POS-1** Los campos `pago.<código>` salen de las formas activas, en su orden, con su etiqueta; sin campo de propina.
+- **POS-2** Una forma nueva se cobra y aparece con su nombre en la lista y el detalle; al desactivarla deja de mostrarse.
+- **POS-3** Formulario manipulado: `pago.<código>` inexistente o inactivo → la API responde 422 y el formulario muestra el error; código con formato inválido → 400.
+- **POS-4** Tope: 12 campos `pago.*` pasan; 13 → 400.
+- **POS-5** Cambio: solo con efectivo; con formas mixtas, el cálculo sigue correcto.
+
+### Pruebas responsive (navegador)
+
+- **BR-1** Las 6 pantallas de gestión y el POS a 360×800, 768×1024 y 1440×900: sin overflow horizontal (`scrollWidth` ≤ `clientWidth`), tablas legibles (desplazamiento propio si aplica), botones alcanzables.
+- **BR-2** Formas de pago con 12 activas: la lista y el formulario no se rompen.
+- **BR-3** Detalle del Z con desglose largo (varios cajeros y formas).
+- **BR-4** POS con 12 formas a 360 px: todos los campos alcanzables y con etiqueta.
+
+### Pruebas de accesibilidad
+
+- **A-1** axe-core (WCAG 2.1 A y AA) en las 6 pantallas, el detalle con conflicto de versión y el POS con 12 formas: 0 violaciones serias o críticas.
+- **A-2** Un `h1`, jerarquía de encabezados, landmarks, `caption` en tablas, `label` en cada campo, errores asociados con `aria-describedby` o texto junto al campo.
+- **A-3** Teclado: tabular por formularios y subnavegación con foco visible; el aviso de conflicto se anuncia (`role="alert"` o equivalente).
+- **A-4** Estados no dependen solo del color (diferencias y avisos con texto).
+
+### Pruebas de regresión
+
+- **R-1** `npm run build:css`, `npm run typecheck`, `npm run lint` (0, sin avisos) y `npm test` completo (api, landing-pages, inventory-manager).
+- **R-2** Pruebas del PR 1 (`cash.test.ts`, `prisma-cash.test.ts`, `prisma-sales.test.ts`) en verde.
+- **R-3** Ventas de T1 por la API y el admin: alta, lista, detalle, anulación y pendientes con pagos que ahora llevan `name`; la lista del Cajero sigue igual.
+- **R-4** Rutas de negocios, inventario, usuarios y bot sin cambios (M-6 y la suite).
+- **R-5** Mutaciones sobre una copia desechable (sin tocar el árbol): por ejemplo, Cajero con `manage`, quitar el CSRF en `PATCH`, cambiar `operatorSession` por `managerSession`, quitar el filtro de PT-7 por autor o por fecha, quitar `unknownCountFields`, quitar el tope de 12 del POS, aceptar formas inactivas en las opciones. Cada mutante vivo se informa como hallazgo de cobertura.
+
+### Pruebas de performance
+
+- **PF-1** Tiempos de respuesta de las rutas de caja con 12 formas y unos cientos de ventas (informativo, sin umbral).
+- **PF-2** Sin errores de consola ni recursos fallidos en las pantallas nuevas (no cargan JavaScript propio).
+
+### Pruebas automatizadas (existentes y sondas temporales)
+
+- Existentes: `admin-cash-api.test.ts` (6 casos), `admin-sales-e2e.test.ts` (caso nuevo de gestión), `bot-access.test.ts` e `inventory.test.ts` (menú), y la suite completa.
+- Sondas temporales (no se commitean; se borran al terminar): matriz de permisos y privacidad por HTTP en `api/tests/`, PT-7 y la frontera de fecha con fake timers, idempotencia concurrente contra MySQL real, controladores del admin y del POS en `inventory-manager/tests/`. Nombre `qa-req-f-057-pr2-*`. Si una sonda encuentra un defecto de un comportamiento sin cobertura, se propone como prueba permanente en el QA Report, sin añadirla.
+
+### Pruebas en navegador
+
+Claude in Chrome sobre la API y el admin locales (A-6), en una pestaña nueva. Antes, `tabs_context_mcp` para comprobar que hay un solo Chrome conectado; si hay dos o la extensión no responde tras 2–3 intentos, la parte visual queda pendiente de revisión manual y se informa con `NEEDS_USER_DECISION` si algún criterio depende solo de ella. Navegación con JavaScript desactivado no es posible desde la extensión: la ausencia de JavaScript se comprueba por el HTML (sin `<script>` propio en las pantallas) y por sondas HTTP (POST → 303).
+
+### Evidencia requerida
+
+Salida de los comandos de R-1; tabla de la matriz M-1 con el estado real de las 90 combinaciones (15 rutas × 6 sujetos) y las de M-2/M-3; lista de claves y textos revisados en P-1 a P-3 con el resultado; respuestas de I-1 a I-5; capturas y medidas de `scrollWidth` por pantalla y ancho; resultado de axe-core por pantalla; tabla de mutantes MUERTO/VIVO; comprobación de limpieza.
+
+### Criterios de aprobación
+
+- CA-T2-5, CA-T2-8 (API), CA-T2-9, CA-T2-12, CA-T2-15, PT-7 y PT-8 en PASS con evidencia.
+- Ninguna fuga del esperado, el fondo contado o el desglose hacia el Cajero (cualquier fuga es al menos CRITICAL).
+- Sin defectos BLOCKER ni CRITICAL; los MAJOR, con decisión del usuario.
+- `typecheck`, `lint` y `npm test` en 0.
+- Sin regresión en T1 ni en el PR 1.
+
+### Autorizaciones necesarias (cada una por separado; no se heredan las del PR 1)
+
+- **A-1** Sondas temporales en `restaurante/landing-pages/tests/` (MySQL real, concurrencia), borradas al terminar.
+- **A-2** Sondas temporales fuera de `landing-pages/tests/`: en `restaurante/api/tests/` y `restaurante/inventory-manager/tests/` (la regla del agente solo permite `landing-pages/tests/`, por eso se pide aparte), borradas al terminar.
+- **A-3** Bases desechables `restaurante_test_qa_pr2*` en el MySQL de pruebas (127.0.0.1:3307), con migraciones aplicadas y borradas al terminar.
+- **A-4** Copia desechable del árbol (clon APFS en el scratchpad) para las mutaciones de R-5; se borra al terminar y no toca el árbol de trabajo.
+- **A-5** `git worktree` de `main` `df16199` con `npm ci` (descarga paquetes) solo si hace falta comparar el comportamiento de T1 con el de la rama; se elimina al terminar. Si R-3 se cubre con la suite, no se usa.
+- **A-6** Servidores locales (API e inventory-manager) en `127.0.0.1` y puertos libres, contra una base de A-3, con usuarios de prueba de los 5 roles creados por script y logs capturados al scratchpad; se detienen al terminar.
+- **A-7** Claude in Chrome: una pestaña nueva sobre los servidores de A-6, cerrada al terminar.
+- **A-8** axe-core obtenido con `npm pack axe-core` (descarga del registro de npm) en un directorio propio del scratchpad, inyectado en la pestaña de A-7; se borra al terminar.
+
+## QA Report — PR 2
+
+### Ronda
+
+1 (2026-12-10). Rama `feature/REQ-F-057-ventas-caja-api`, árbol sin commit sobre `df16199`; `git status` igual al empezar y al terminar.
+
+### Pruebas ejecutadas
+
+- **R-1** (desde `restaurante/`): `npm run build:css` 0; `npm run typecheck` 0; `npm run lint` 0, sin avisos; `npm test` 0:
+  - `api`: 63 archivos, 1348 pruebas;
+  - `landing-pages`: 69 archivos, 935 pruebas;
+  - `inventory-manager`: 22 archivos, 346 pruebas.
+- **Sonda de la API**, en memoria con `startAdmin` y 6 usuarios (incluidos dos cajeros): 7 casos, todos en verde. Cubre:
+  - la matriz;
+  - el barrido de privacidad con los logs;
+  - PT-7 y la frontera de la fecha;
+  - idempotencia concurrente;
+  - catálogo, fondo y límites;
+  - el tope de 12 formas.
+- **Sonda MySQL real**: la API arrancada como proceso sobre una base `restaurante_test*` desechable. Lanza en paralelo 10 aperturas, 10 movimientos y 10 Z con la misma clave, más 5 ventas al mismo tiempo que el Z. Verde.
+- **Servidores locales (A-6)** sobre `restaurante_test_qa_pr2`:
+  - API en 127.0.0.1:3191 (webhook en 3192) e inventory-manager en 127.0.0.1:3193;
+  - 5 roles creados por la API;
+  - datos sembrados por la API: 3 sesiones, 2 Z, una venta en el anexo, movimientos, propina, 12 formas activas con nombres largos y una venta sin caja.
+  - Sobre ellos: recorrido HTTP del admin (todas las pantallas × 5 roles y anónimo, formularios, conflictos de versión), del punto de venta y de los logs.
+- **axe-core 4.14.1** (A-8, `npm pack` al scratchpad), ejecutado en jsdom: no pudo inyectarse en Chrome (ver abajo). Pantallas revisadas: las 8 de gestión, el conflicto de versión y el cobro del POS con 12 formas.
+- **Mutaciones** (A-4) sobre un clon APFS desechable: 14 mutantes. En cada uno se corrieron `admin-cash-api` y `admin-sales-api` (api), `admin-sales-e2e` (landing-pages) y la suite de inventory-manager.
+- **Navegador (A-7)**: `tabs_context_mcp` responde que hay dos Chrome conectados («Browser 1» y «Browser 2»). No se usó la extensión.
+- **A-5** (worktree de `main`): no se usó, porque la regresión de T1 la cubre la suite (R-3).
+
+### Criterios de aceptación
+
+| CA / PT | Resultado | Evidencia |
+|---|---|---|
+| CA-T2-5 | PASS | Una forma nueva aparece en las opciones y en la venta con su nombre vigente, también después de renombrarla. Desactivada, desaparece y venderla da 422. Efectivo: desactivarlo o cambiarle el modo da 409 `PAYMENT_METHOD_PROTECTED`; renombrarlo, 200. Tope: la 13.ª alta y la reactivación por encima del tope dan 422 «Ya hay 12 formas de pago activas». Nombre con caracteres de control, vacío o de más de 40 caracteres: 422. Código inválido en la ruta (mayúsculas, espacios, 80 caracteres, `%00`, `..`): 404 |
+| CA-T2-8 (API) | PASS | Barrido de 30 respuestas del Cajero: éxitos, repetidas, 409, 422, 403 y 404. Ninguna lleva `expectedCents`, `floatCents`, `salesCents`, `tipsCents`, `figures`, `breakdown`, `openCount`, `annex`, `count` ni `openNote`, ni el esperado (149413 y 4000) o el fondo contado (151234) en texto. Logs de la API y del admin: sin importes, conteos, notas ni motivos, solo ids, versiones y `saleCount`. Segunda barrera: con el mutante MU-3 (sesión de gestión en la vista `operador`) la respuesta sigue sin campos de gestión |
+| CA-T2-9 | PASS | Matriz de 15 rutas × anónimo y 5 roles, con y sin CSRF y con el CSRF de otra sesión: los estados coinciden con DT-T2-16. Orden: anónimo 401 aunque falte el CSRF; Editor y Cocina 403 `FORBIDDEN_ROLE` antes del CSRF; Cajero en rutas de gestión, 403 antes del CSRF; en escrituras permitidas sin CSRF, 403 `CSRF_INVALID`. Las peticiones rechazadas no escriben nada (0 movimientos). Sesión de un usuario desactivado: 401. Cambio de rol Gerente → Cajero en caliente: X 403 y vista `operador`. En el admin, «Caja» solo aparece en el menú de Administrador y Gerente; las 8 pantallas dan 403 «Sin permiso» a Cajero, Editor y Cocina y llevan al anónimo a `/acceso`. El Cajero recibe 403 aunque mande un CSRF válido a `/caja/fondo` y `/caja/formas-de-pago` |
+| CA-T2-12 | PASS | Lo prueba `admin-cash-api.test.ts`. En la base de los servidores, el detalle del Z muestra el desglose con 2 cajeros y 11 formas |
+| CA-T2-15 | PASS | La lista del Cajero solo trae `anyDate`, `costsVisible`, `date`, `page`, `sales` y `today`, con los pagos de cada venta y sin totales por forma |
+| PT-7 | PASS | Cerrado a las 23:59 (hora de México): su resultado se ve con 200 y vista `resultado`. A las 00:00: 403. Otra cajera: 403. El Gerente: 200. Id inexistente o `abc`: 404 (aceptado por el usuario) |
+| PT-8 | PASS | En el cobro, los 12 campos `pago.<código>` salen de las formas activas, en su orden y con su etiqueta, y no hay campo de propina. 13 campos: 400. Una forma inexistente: 422, con «Esa forma de pago no existe o no está activa». Código con formato inválido: 400. Pago mixto Efectivo $10 + forma nueva $35 con $50 recibidos: 303 con `cambio=4000`, y el detalle muestra «Efectivo $10.00 + Vales de despensa Edenred y Sodexo $35.00» |
+
+### Defectos encontrados
+
+#### DEF-005
+
+- Severidad: TRIVIAL
+- Criterio de aceptación afectado: ninguno (accesibilidad, A-1)
+- Descripción: en `/caja/corte-x` y `/caja/cortes/:id` hay dos regiones con el mismo nombre accesible. Cada una es una `section` con `aria-labelledby` hacia su `h2`, que contiene el contenedor desplazable de su tabla (`role="region"`, nombrado por el `caption`). Cuando el `h2` y el `caption` dicen lo mismo, los nombres coinciden: «Esperado por forma de pago» en el corte X y «Ajustes posteriores al corte» en el detalle del Z.
+- Pasos para reproducir: abrir esas pantallas como Gerente y ejecutar axe-core (WCAG 2.1 A y AA más buenas prácticas).
+- Resultado esperado: cada región con un nombre distinto.
+- Resultado actual: `landmark-unique` (moderate), un nodo en cada pantalla. Las otras 6 pantallas, el conflicto y el POS: 0 violaciones.
+- Evidencia: `section[aria-labelledby="cash-x-lines"]` y `section[aria-labelledby="cash-cut-annex"]`.
+- Impacto: en la lista de regiones de un lector de pantalla aparecen dos con el mismo nombre. No impide usar la pantalla.
+- Recomendación: que el `caption` o el `h2` de esas dos tablas no repitan el mismo texto.
+
+#### Hallazgos de cobertura (mutantes vivos)
+
+- **MU-6** (quitar la condición de fecha de PT-7): vivo en la suite. La sonda lo mata, pero ninguna prueba permanente comprueba que el Cajero deje de ver su Z al día siguiente del negocio. Es una regla de privacidad, así que es funcional según `testing.md`.
+- **MU-8** (quitar el tope de 12 campos `pago.*` del POS): vivo. La API sigue rechazando formas inexistentes; el tope es la defensa del formulario.
+- **MU-12** (quitar el filtro de rol en el controlador de caja del admin): vivo. La API sigue devolviendo 403 y el admin lo muestra («Sin permiso»), así que el efecto observable no cambia. Es defensa en profundidad.
+
+Muertos, 11: MU-1 (Cajero con `manage`), MU-2 (gestión sin CSRF), MU-4 (Cajero con vista de gestión), MU-5 (PT-7 sin autor), MU-7 (sin campos desconocidos en el conteo), MU-9 (opciones con formas inactivas), MU-10 (Cajero recibe el detalle), MU-11 (corte X con `operate`), MU-13 (resultado con formas sin conteo), MU-14 (fondo sin acceso) y, solo con la sonda, MU-3 (equivalente: la segunda barrera quita los campos).
+
+#### Observaciones (no son defectos)
+
+- **O-7:** sin `Idempotency-Key` la respuesta es 422 `requestId`; con una clave mal formada, 400. Las dos rechazan sin escribir.
+- **O-8:** el resultado del Z del Cajero trae lo contado y la diferencia, así que el esperado se puede deducir. Es lo que define RF-T2-9 (mostrar la diferencia después de confirmar), no una fuga.
+- **O-9:** tras un conflicto de versión, el admin muestra los datos vigentes y se pierde lo que se había escrito. El aviso lo dice («Se muestran los datos vigentes…»), igual que el resto del admin.
+
+### Regresión
+
+R-1 en verde; las pruebas del PR 1 están en la suite. Las rutas de negocios siguen intactas: `/api/v1/admin/molotes/productos` responde 200, `/api/v1/admin/cajas` 404 y `/caja` no se confunde con `/:business`. Las ventas de T1 (alta, lista y detalle) traen `name` en los pagos.
+
+### Responsive
+
+**BLOCKED** (pendiente): no se midió a 360, 768 ni 1440 px porque hay dos Chrome conectados. Por HTTP, el HTML de las 8 pantallas y del POS solo carga `/js/main.js`, el script del admin, en todas.
+
+### Accesibilidad
+
+- En jsdom: un `h1` por pantalla, `caption` en todas las tablas, una etiqueta para cada campo y avisos de conflicto con `role="alert"`.
+- Las diferencias se dicen con texto: «Faltante» y «Cuadra» en los datos sembrados (no hubo sobrante).
+- axe: solo DEF-005.
+- Pendientes de navegador: contraste (axe lo marca «incompleto» en jsdom), foco visible y recorrido con teclado.
+
+### UX/UI
+
+Por HTTP: formularios con POST y redirección 303 (`?ok=created`, `?ok=saved`, `?ok=float`); campos de más 400; valor inválido 422 con el error junto al campo; conflicto 409 con el aviso y los datos vigentes. El formulario de Efectivo solo manda `_csrf`, `version`, `name` y `action`. Faltan las capturas.
+
+### Performance
+
+Sin errores en los logs de la API ni del admin; los `request_error` del admin son los 400 de los formularios manipulados a propósito. No se midió en el navegador.
+
+### SEO
+
+No aplica: es el admin, no las landings.
+
+### Pendientes de revisión manual
+
+BR-1 a BR-4 (desbordamiento horizontal y capturas a 360, 768 y 1440 px de las 8 pantallas y del POS con 12 formas), A-3 (foco visible y teclado) y el contraste con axe en el navegador. Ningún CA depende solo de esto.
+
+### Limpieza
+
+- Servidores de A-6 detenidos (puertos 3191, 3192 y 3193 libres).
+- Base `restaurante_test_qa_pr2` borrada; `SHOW DATABASES LIKE 'restaurante_test%'` vacío.
+- Sondas borradas de `api/tests`, `landing-pages/tests` e `inventory-manager/tests`.
+- Clon de mutaciones y axe-core borrados del scratchpad; sin archivos `.orig`.
+- Sin procesos de Vitest ni servidores.
+- `git worktree list`: solo el árbol principal; no se creó ninguno.
+- No se abrió ninguna pestaña de Chrome.
+
+### Resultado final
+
+NEEDS_USER_DECISION
+
+### Ronda 2 (revalidación del delta, 2026-12-10)
+
+**Qué cambió:** se corrigió DEF-005 en `inventory-manager/src/views/cash.ts`: la sección del corte X ahora se llama «Formas de pago» y el `caption` del anexo, «Ventas anuladas o registradas después del corte». Hay aserciones nuevas en casos existentes:
+
+- MU-6, en `api/tests/integration/admin-cash-api.test.ts`;
+- MU-8, en `landing-pages/tests/integration/admin-sales-e2e.test.ts`.
+
+Las decisiones del usuario están en «Correcciones del QA del PR 2».
+
+**Pruebas ejecutadas**
+
+- **Regresión completa:** hubo cambio de código, así que se repitió entera.
+  - `npm run build:css` 0, `npm run typecheck` 0, `npm run lint` 0 (sin avisos) y `npm test` 0.
+  - `api`: 63 archivos y 1348 pruebas; `landing-pages`: 69 y 935; `inventory-manager`: 22 y 346.
+- **Mutantes** (A-4), sobre un clon APFS desechable:
+  - **MU-6** (quitar la condición de fecha de PT-7): **MUERTO**. `admin-cash-api.test.ts:137` falla con «expected 200 to be 403».
+  - **MU-8** (quitar el tope de 12 campos `pago.*`): **MUERTO**. `admin-sales-e2e.test.ts` falla con «expected 303 to be 400».
+- **DEF-005**, con el mismo escenario con el que se confirmó:
+  - Se usaron A-6 y A-8: API en 127.0.0.1:3191, webhook en 3192 e inventory-manager en 127.0.0.1:3193, sobre la base desechable `restaurante_test_qa_pr2`.
+  - Datos sembrados por la API: 12 formas activas, un Z con venta en el anexo, un movimiento y una sesión abierta con ventas.
+  - axe-core 4.14.1 (`npm pack` al scratchpad) en jsdom (WCAG 2.1 A y AA más buenas prácticas) sobre:
+    - las 8 pantallas de gestión: corte X, cortes Z, detalle del Z con anexo, Fuera de corte, formas de pago, edición, historial y fondo;
+    - el aviso de conflicto de versión (409);
+    - el cobro del POS con 12 campos `pago.*`.
+  - Resultado: **0 violaciones en todas**; `landmark-unique` ya no aparece.
+  - Logs de la API y del admin: 0 errores.
+- **Navegador (A-7):** `tabs_context_mcp` se llamó dos veces, al empezar y antes de la parte visual. Las dos veces respondió que siguen conectados dos Chrome: «Browser 1» (deviceId `9cbd1bfc…`) y «Browser 2» (deviceId `33d6f661…`). La extensión no se pudo usar y no se abrió ninguna pestaña.
+
+**Lo que no se repitió y por qué**
+
+- La matriz de permisos, el barrido de privacidad, la idempotencia concurrente y el recorrido HTTP del admin y del POS de la ronda 1 no se repitieron.
+- El delta no toca ni rutas, ni contratos, ni controladores, ni dominio: solo dos textos de una vista y aserciones de pruebas. Además, la suite completa, que incluye esas comprobaciones permanentes, está en verde.
+
+**Criterios de aceptación:** sin cambios desde la ronda 1. CA-T2-5, CA-T2-8 (API), CA-T2-9, CA-T2-12, CA-T2-15, PT-7 y PT-8 siguen en **PASS**.
+
+**Defectos:** DEF-005 **corregido y verificado**. No hay defectos abiertos. MU-12 sigue sin prueba, por decisión del usuario.
+
+**Pendiente:** la validación visual en Chrome sigue **BLOCKED** por entorno, porque continúan conectados dos navegadores. Abarca:
+
+- desbordamiento horizontal a 360, 768 y 1440 px;
+- foco visible y recorrido con teclado;
+- contraste medido en el navegador (en jsdom, axe lo deja como «incompleto»).
+
+Ningún criterio de aceptación depende solo de esto. Aun así, el usuario pidió hacerla y la sesión principal indicó devolver NEEDS_USER_DECISION si seguían dos Chrome.
+
+**Limpieza**
+
+- Servidores detenidos y puertos 3191 a 3193 libres.
+- Base `restaurante_test_qa_pr2` borrada; `SHOW DATABASES LIKE 'restaurante_test%'` vacío.
+- Sondas (`landing-pages/tests/qa-req-f-057-pr2-setup.ts` e `inventory-manager/tests/qa-req-f-057-pr2-axe.ts`), clon de mutaciones, axe-core y registros, borrados.
+- Sin archivos `.orig`, sin procesos de Vitest ni servidores.
+- `git worktree list`: solo el árbol principal. Sin pestañas abiertas.
+
+**Resultado final:** NEEDS_USER_DECISION
+
+**Decisión del usuario sobre la parte visual:** «Revisión manual mía (Recomendado)». El usuario revisará en el navegador, antes del merge, lo que no se pudo validar con la extensión. Ningún criterio de aceptación depende solo de esa revisión.
+
+**Pendiente de revisión manual del usuario.** Pantallas:
+
+- `/caja/corte-x` y `/caja/cortes`;
+- `/caja/cortes/:id`, con un Z que tenga anexo;
+- `/caja/fuera-de-corte`;
+- `/caja/formas-de-pago`, la edición y el historial;
+- `/caja/fondo`;
+- el aviso de conflicto: guardar una forma de pago o el fondo con un formulario abierto antes del último cambio;
+- el cobro de `/ventas/nueva` con 12 formas de pago activas.
+
+Qué mirar:
+
+1. **Desbordamiento:** a 360, 768 y 1440 px no debe haber desplazamiento horizontal de la página. Las tablas anchas se desplazan dentro de su propio contenedor, sin cortar texto, y los nombres de forma de hasta 40 caracteres no rompen las tablas ni los campos del cobro.
+2. **Teclado y foco:** con Tab se llega a la subnavegación de Caja, a los enlaces de cada fila (editar e historial), a los campos y a los botones. El foco se ve siempre y el orden es lógico.
+3. **Contraste:** diferencias («Sobrante», «Faltante», «Cuadra»), avisos (éxito y conflicto), errores junto al campo, textos secundarios y encabezados de tabla, sobre el fondo oscuro del admin. Puede medirse con axe DevTools o con Lighthouse.
+4. **Aviso de conflicto:** se ve arriba del formulario, se entiende sin depender del color y muestra los datos vigentes.
+5. **Cobro con 12 formas:** a 360 px todos los campos `pago.*` tienen su etiqueta visible y se alcanzan sin desbordar.
+
+### Cierre del QA del PR 2
+
+Con lo demostrado en las rondas 1 y 2 y la decisión del usuario sobre la parte visual:
+
+- CA-T2-5, CA-T2-8 (API), CA-T2-9, CA-T2-12, CA-T2-15, PT-7 y PT-8: PASS con evidencia.
+- DEF-005: corregido y verificado. Sin defectos abiertos.
+- `npm test`, `typecheck` y `lint`: en 0.
+- Sin regresión.
+
+Remanentes, comprobados de nuevo al cerrar:
+
+- ninguna base `restaurante_test*`;
+- ningún proceso de Vitest ni servidor;
+- puertos 3191 a 3193 libres;
+- solo el worktree principal;
+- ninguna sonda `qa-req-f-057-pr2*` en el árbol;
+- sin carpetas del QA en el scratchpad;
+- ninguna pestaña abierta.
+
+**Resultado final:** QA_APPROVED
+
 ## Historial de cambios
+
+### Cierre del QA del PR 2 (2026-12-10)
+
+senior-qa: QA_APPROVED para el PR 2, por decisión del usuario sobre la parte visual: «Revisión manual mía (Recomendado)». La revisión visual en el navegador queda como revisión manual del usuario antes del merge, con la lista de qué mirar en «QA Report — PR 2» → «Ronda 2».
+
+### QA del PR 2, ronda 2 (2026-12-10)
+
+senior-qa: DEF-005 verificado con axe (0 violaciones; `landmark-unique` ya no aparece), MU-6 y MU-8 muertos, y regresión completa en verde. La validación visual sigue bloqueada porque `tabs_context_mcp` sigue viendo dos Chrome conectados. Estado: NEEDS_USER_DECISION.
+
+### Correcciones del QA del PR 2 (2026-12-10)
+
+senior-fullstack (T3, PR 2): DEF-005 corregido (nombres de región únicos en el corte X y en el detalle del Z). Pruebas de MU-6 y MU-8 añadidas en archivos existentes y verificadas contra sus mutantes. Sin commit. Estado: NEEDS_IMPLEMENTATION_APPROVAL.
+
+### QA del PR 2, ronda 1 (2026-12-10)
+
+senior-qa: ejecución del plan aprobado. Todos los criterios en PASS con evidencia y sin fugas hacia el Cajero. DEF-005 (TRIVIAL), tres mutantes vivos y la validación visual bloqueada porque siguen conectados dos Chrome. Estado: NEEDS_USER_DECISION.
+
+### QA Action Plan del PR 2 (2026-12-10)
+
+senior-qa: QA Action Plan del PR 2 (API de caja, permisos, privacidad, gestión en el admin y POS desde el catálogo), con autorizaciones A-1 a A-8 por separado. Estado: NEEDS_QA_PLAN_APPROVAL.
+
+### Implementación del PR 2 (2026-12-10)
+
+senior-fullstack (T2, PR 2): permisos, rutas y contratos de la caja con la privacidad del corte ciego, nombres de las formas de pago en las ventas, gestión en el admin (corte X, cortes Z, Fuera de corte, formas de pago y fondo) y campos de pago del punto de venta desde el catálogo. Rama `feature/REQ-F-057-ventas-caja-api`, sin commit. Estado: NEEDS_IMPLEMENTATION_APPROVAL.
 
 ### Commit y Pull Request del PR 1 (2026-12-10)
 

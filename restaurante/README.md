@@ -414,8 +414,22 @@ La API propia (REQ-F-038 y REQ-F-039; pasos 3 y 4 de [Arquitectura](docs/arquite
     `POST /ventas/<id>/anulacion` (`reason`; 409 `SALE_ALREADY_CANCELLED`), `GET /ventas/pendientes`
     (`desde`, `hasta`) y los enlaces de las unidades de venta: `GET /ventas/enlaces`,
     `GET /ventas/enlaces/articulos`, `PUT|DELETE /ventas/enlaces/<clave>` (con `version`; 409
-    `SALE_LINK_VERSION_CONFLICT`) y `GET /ventas/enlaces/<clave>/historial`. El contrato está en
+    `SALE_LINK_VERSION_CONFLICT`) y `GET /ventas/enlaces/<clave>/historial`. Desde REQ-F-057, la
+    vista previa trae las propinas sugeridas (`tipSuggestions`: 10, 15 y 20 %) y el alta acepta
+    `tip` (`amountCents` y `method`, una forma pagada) y `tipConfirmed` (si la propina supera el
+    total); sin la caja abierta, 409 `CASH_SESSION_CLOSED` (o `CASH_CLOSED_DURING_SALE` si un Z la
+    cerró mientras se cobraba), salvo la captura diferida de quien gestiona. El contrato está en
     `packages/contracts/sales.ts`;
+  - caja (REQ-F-057) bajo `/caja`: administradores y gerentes, todo; el Cajero solo opera (estado,
+    apertura, movimientos, corte Z ciego y el resultado de su propio Z), sin el fondo contado ni lo
+    esperado; editor y Cocina, 403 `FORBIDDEN_ROLE`. `GET /caja`, `POST /caja/aperturas` (409
+    `CASH_SESSION_OPEN`), `GET|POST /caja/movimientos`, `GET /caja/corte-x`, `POST /caja/cortes` (el
+    Z ciego; 409 `CASH_ALREADY_CUT` o `CASH_SESSION_MISMATCH`), `GET /caja/cortes` y
+    `GET /caja/cortes/<id>`, `GET /caja/fuera-de-corte`, las formas de pago (`GET|POST
+    /caja/formas-de-pago`, `PATCH /caja/formas-de-pago/<código>` con versión y su `historial`) y el
+    fondo sugerido (`GET|PUT /caja/fondo`). La apertura, los movimientos y el Z exigen
+    `Idempotency-Key` (201 y, al reenviar, 200 con `replayed: true`; 409 `IDEMPOTENCY_KEY_REUSED` si
+    llega con otro cuerpo). El contrato está en `packages/contracts/cash.ts`;
   - los cuerpos tienen una lista cerrada de campos (otro campo: 422);
   - las escrituras exigen el token CSRF de la sesión en `X-CSRF-Token`; el límite de intentos cuenta
     el último valor de `X-Forwarded-For`, que escribe el admin.
@@ -526,6 +540,29 @@ El admin nuevo de REQ-F-039, REQ-F-040 y REQ-F-043 (paso 4 de [Arquitectura](doc
   confirmar) no duplican la venta, y si lo reenviado cambió, avisa de que ya se registró con su
   folio; para otra venta, «Nueva venta». Si cambió un precio, el cobro vuelve con el total vigente; si la API no responde, «Reintentar»
   conserva lo escrito. Con JavaScript, botones menos y más y el total y el cambio en vivo.
+- **Caja y corte ciego (REQ-F-057):** «Caja» (`/caja`) para administradores, gerentes y cajeros, sin
+  JavaScript. **Sin la caja abierta no se vende:** el cobro avisa «Abre la caja» (el enlace abre otra
+  pestaña para no perder la venta) y solo la captura con otra fecha de un Gerente o un Administrador
+  queda exenta, en «Fuera de corte». Operación (los tres roles):
+  - «Abrir caja»: conteo del fondo por denominación (billetes, monedas y «Otras monedas»), con el
+    fondo sugerido a la vista; «Calcular total» suma en el servidor y, si el total difiere del
+    sugerido, la nota es obligatoria;
+  - «Entradas y retiros» (`/caja/movimientos`): entrada, retiro o pago de propinas, con motivo; no se
+    editan;
+  - «Corte Z» (`/caja/corte-z`): el corte ciego, que cuenta el efectivo por denominación y el total
+    de cada forma que se cuenta por importe (Tarjeta, Vales…) **sin ver lo esperado**. Al confirmar,
+    el resultado (`/caja/cortes/<id>`) muestra lo contado y la diferencia por forma, y no se puede
+    recontar.
+
+  Solo administradores y gerentes: «Corte X» (lectura de la caja abierta), «Cortes Z» con su detalle
+  y ajustes posteriores, «Fuera de corte», «Formas de pago» (catálogo: agregar, renombrar, cambiar
+  cómo se cuenta y desactivar; Efectivo no se desactiva) y «Fondo sugerido», con historial. Cada
+  formulario lleva una clave oculta: un doble envío, la recarga o el botón atrás no duplican la
+  apertura, el movimiento ni el corte. El cobro del punto de venta ofrece las formas activas del
+  catálogo y la **propina** aparte del total: «Sin propina», las sugeridas del 10, 15 y 20 % (las
+  calcula la API, redondeadas al centavo) o un monto libre, y la forma en que se deja («Se deja en»);
+  los pagos deben sumar el total más la propina. Con JavaScript, la propina y el «Por cobrar» se
+  actualizan en vivo.
 - **Cambio de la propia contraseña:** la API devuelve una sesión nueva y el admin reescribe su cookie;
   las demás sesiones del usuario se cierran. Si un administrador
   se degrada, se desactiva o se restablece la contraseña a sí mismo, vuelve al acceso con un aviso.

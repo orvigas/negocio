@@ -31,6 +31,7 @@ import {
   SaleNotFoundError,
   SalePriceChangedError,
   SaleValidationError,
+  suggestedTips,
   type CashRepository,
   type PaymentMethodRepository,
   type Sale,
@@ -274,7 +275,7 @@ export function createSalesRoutes({
           noDiscountReason: line.noDiscountReason,
         }));
         if (!can(auth.user, 'costs')) {
-          send(ctx, salePreviewCashierResponseSchema, { costsVisible: false, business, totalCents: plan.totalCents, noDiscount: plan.noDiscount, lines });
+          send(ctx, salePreviewCashierResponseSchema, { costsVisible: false, business, totalCents: plan.totalCents, noDiscount: plan.noDiscount, lines, tipSuggestions: suggestedTips(plan.totalCents) });
           return;
         }
         send(ctx, salePreviewResponseSchema, {
@@ -282,6 +283,7 @@ export function createSalesRoutes({
           business,
           totalCents: plan.totalCents,
           noDiscount: plan.noDiscount,
+          tipSuggestions: suggestedTips(plan.totalCents),
           lines: lines.map((line, index) => ({ ...line, costValue: cost(plan.lines[index]?.costValue ?? null), costIncomplete: plan.lines[index]?.costIncomplete ?? false })),
           outflows: plan.outflows.map((outflow) => ({
             itemId: outflow.itemId,

@@ -6,6 +6,8 @@
  * - Paso 1 (`data-sale-products`): piezas y total estimado en vivo en `data-sale-summary`.
  * - Paso 2 (`data-sale-checkout`, con `data-total-cents`): cuánto falta o sobra en los pagos
  *   (`data-sale-balance`) y el cambio del efectivo (`data-sale-change`); el botón «Calcular cambio» se oculta.
+ *   Con la propina (REQ-F-057; `data-tip-option` y `data-tip-free`), actualiza la propina y el «Por cobrar»
+ *   (`data-sale-tip`, `data-sale-due`): los pagos deben sumar el total más la propina.
  *
  * El total y el folio los decide siempre el servidor; esto solo ayuda a cobrar.
  */
@@ -38,10 +40,23 @@ function updateSummary(form) {
   output.textContent = pieces > 0 ? `${pieces === 1 ? '1 pieza' : `${pieces} piezas`} · Total ${pesos(total)}` : 'Sin productos todavía. El total se confirma al revisar.';
 }
 
+/** Propina elegida en centavos; NaN si el monto libre no es válido. */
+function tipOf(form) {
+  const option = form.querySelector('[data-tip-option]:checked');
+  if (!option) return 0;
+  if (option.value !== 'libre') return Number(option.dataset.tipCents ?? 0);
+  return parsePesos(form.querySelector('[data-tip-free]')?.value) ?? 0;
+}
+
 function updateCheckout(form) {
-  const totalCents = Number(form.dataset.totalCents ?? 0);
+  const tipCents = tipOf(form);
+  const totalCents = Number(form.dataset.totalCents ?? 0) + (Number.isNaN(tipCents) ? 0 : tipCents);
+  const tipOutput = form.querySelector('[data-sale-tip]');
+  if (tipOutput) tipOutput.textContent = Number.isNaN(tipCents) ? '—' : pesos(tipCents);
+  const due = form.querySelector('[data-sale-due]');
+  if (due) due.textContent = pesos(totalCents);
   let paid = 0;
-  let valid = true;
+  let valid = !Number.isNaN(tipCents);
   for (const input of form.querySelectorAll('[data-sale-payment]')) {
     const amount = parsePesos(input.value);
     if (Number.isNaN(amount)) valid = false;
@@ -55,7 +70,9 @@ function updateCheckout(form) {
       : paid === 0
         ? 'Escribe al menos un pago.'
         : difference === 0
-          ? 'Los pagos cuadran con el total.'
+          ? tipCents > 0
+            ? 'Los pagos cuadran con el total más la propina.'
+            : 'Los pagos cuadran con el total.'
           : `Los pagos suman ${pesos(paid)}: ${difference < 0 ? `faltan ${pesos(-difference)}` : `sobran ${pesos(difference)}`}.`;
   }
   const change = form.querySelector('[data-sale-change]');

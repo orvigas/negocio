@@ -94,6 +94,29 @@ describe('permisos de la caja por rol (REQ-F-057, CA-T2-9)', () => {
   });
 });
 
+describe('caja obligatoria para vender (REQ-F-057, CA-T2-3 y PT-2)', () => {
+  it('con la caja cerrada la venta da 409 sin registrarse; la captura diferida del Gerente queda «Fuera de corte»; abierta, la venta entra en la caja', async () => {
+    const { url, json, manager, cashier, unit, sell, open } = await setup();
+    const closed = await sell(cashier, [{ method: 'efectivo', amountCents: unit.priceCents }]);
+    expect([closed.status, (await json<{ error: { code: string } }>(closed)).error.code]).toEqual([409, 'CASH_SESSION_CLOSED']);
+    expect((await json<{ sales: unknown[] }>(call(url, salesPaths.sales, manager))).sales).toEqual([]);
+
+    const late = await call(url, salesPaths.sales, manager, {
+      method: 'POST',
+      body: { business: 'molotes', lines: [{ unitKey: unit.key, quantity: 1 }], payments: [{ method: 'efectivo', amountCents: unit.priceCents }], expectedTotalCents: unit.priceCents, soldAt: '2026-10-25T13:00', lateNote: 'Sin red el domingo' },
+      headers: { 'Idempotency-Key': nextKey() },
+    });
+    expect(late.status).toBe(201);
+    expect((await json<{ sale: { cashAssignment: string | null } }>(late)).sale.cashAssignment).toBe('fuera_de_corte');
+    expect((await json<{ sales: unknown[] }>(call(url, cashPaths.outOfCut, manager))).sales).toHaveLength(1);
+
+    expect((await open(cashier)).status).toBe(201);
+    const sold = await sell(cashier, [{ method: 'efectivo', amountCents: unit.priceCents }]);
+    expect(sold.status).toBe(201);
+    expect((await json<{ sale: { cashAssignment: string | null } }>(sold)).sale.cashAssignment).toBe('sesion');
+  });
+});
+
 describe('privacidad del corte ciego (REQ-F-057, DT-T2-17 y PT-7)', () => {
   it('el Cajero nunca recibe lo esperado: ni al abrir, ni en el estado, ni al confirmar el Z, ni al ver su resultado', async () => {
     const { url, json, manager, cashier, unit, sell, open, close, clock } = await setup();
@@ -149,7 +172,8 @@ describe('privacidad del corte ciego (REQ-F-057, DT-T2-17 y PT-7)', () => {
 
 describe('catálogo de formas de pago (REQ-F-057, CA-T2-5)', () => {
   it('una forma nueva aparece en el punto de venta y en las ventas con su nombre; desactivada, desaparece; Efectivo no se desactiva', async () => {
-    const { url, json, manager, cashier, options, sell, unit } = await setup();
+    const { url, json, manager, cashier, options, sell, unit, open } = await setup();
+    expect((await open(cashier)).status).toBe(201);
     const created = await call(url, cashPaths.methods, manager, { method: 'POST', body: { name: 'Monedero electrónico', countMode: 'importe' } });
     expect(created.status).toBe(201);
     const { method } = await json<{ method: { code: string; version: number } }>(created);

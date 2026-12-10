@@ -321,7 +321,8 @@ export async function startAdmin({
   const reports = createReportRepository({ store: inventoryStore, timeZone: 'America/Mexico_City', now });
   // Ventas (REQ-F-056): sobre el mismo inventario en memoria y el menú de las pruebas.
   const salesStore = createMemorySalesStore({ inventory: inventoryStore, products: store });
-  const sales = createSaleRepository({ store: salesStore, timeZone: 'America/Mexico_City', now });
+  // La caja es obligatoria para vender, como en la `api` (REQ-F-057, PT-2).
+  const sales = createSaleRepository({ store: salesStore, timeZone: 'America/Mexico_City', now, cashRequired: true });
   const saleLinks = createSaleLinkRepository({ store: salesStore, now });
   // Caja (REQ-F-057): mismo store de ventas.
   const cash = createCashRepository({ store: salesStore, timeZone: 'America/Mexico_City', now });

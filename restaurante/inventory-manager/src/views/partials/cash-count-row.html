@@ -1,0 +1,11 @@
+
+              <tr class="cash-count__row border-t border-rim">
+                <th class="cash-count__label py-2 pr-2 font-bold tabular-nums" scope="row"><label for="{{ id }}"><span class="sr-only">{{ srPrefix }}</span>{{ label }}</label></th>
+                <td class="cash-count__field py-2 pr-2">
+                  <span class="flex items-center gap-2">
+                    <input class="field__input block w-24 rounded-lg border-[1.5px] border-outline bg-brasa text-right text-crema tabular-nums placeholder:text-placeholder focus:border-adobo focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-maiz aria-invalid:border-error" id="{{ id }}" name="{{ name }}" value="{{ value }}" autocomplete="off"{{{ attrs }}} />
+                    <span class="font-label text-xs font-bold tracking-wider text-masa uppercase" aria-hidden="true">{{ unit }}</span>
+                  </span>{{{ error }}}
+                </td>
+                <td class="cash-count__subtotal py-2 text-right tabular-nums">{{ subtotal }}</td>
+              </tr>

@@ -15,6 +15,7 @@ import {
   createMemorySalesStore,
   createPaymentMethodRepository,
   createSaleRepository,
+  suggestedTips,
   unitKeyOf,
   type SalePayment,
 } from '@restaurante/core/sales';
@@ -171,6 +172,18 @@ describe('venta, propina y sesión (REQ-F-057, RF-T2-4, RF-T2-6 y PC-8)', () => 
     // O-2: la venta pagada con Efectivo y Tarjeta cuenta una sola vez en el desglose.
     const { figures } = await cash.cutX();
     expect([figures.saleCount, figures.breakdown.reduce((sum, row) => sum + row.saleCount, 0)]).toEqual([2, 2]);
+  });
+
+  it('PC-5 (DEF-004): las propinas sugeridas son el 10, 15 y 20 % del total, redondeadas al centavo con la mitad hacia arriba', () => {
+    expect(suggestedTips(26_000)).toEqual([
+      { percent: 10, amountCents: 2_600 },
+      { percent: 15, amountCents: 3_900 },
+      { percent: 20, amountCents: 5_200 },
+    ]);
+    // 10 % de $10.05 = 100.5 ¢ -> 101; 15 % = 150.75 -> 151; 20 % = 201 exacto. 15 % de $0.10 = 1.5 ¢ -> 2.
+    expect(suggestedTips(1_005).map((tip) => tip.amountCents)).toEqual([101, 151, 201]);
+    expect(suggestedTips(10).map((tip) => tip.amountCents)).toEqual([1, 2, 2]);
+    expect(suggestedTips(0).map((tip) => tip.amountCents)).toEqual([0, 0, 0]);
   });
 
   it('CA-T2-4 y RN-T2-2: la propina es parte de la huella de la venta; con la misma clave y otra propina, no se reenvía', async () => {

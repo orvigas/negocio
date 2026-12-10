@@ -891,6 +891,38 @@ Cajero ya creados, necesita este paso previo:**
    Cajero a cada usuario anotado desde "Usuarios", y se comprueba el Kardex con
    `npm run inventory:verify` (debe terminar con 0).
 
+### Caja y corte ciego (REQ-F-057) y su vuelta atrás
+
+REQ-F-057 añade la caja en una migración aditiva (`ventas_caja`): crea el catálogo de formas de pago
+(`payment_method` con su historial `payment_method_change`, sembrado con Efectivo, Tarjeta,
+Transferencia y Vales), el fondo sugerido (`cash_setting` y `cash_setting_change`), la sesión de caja
+(`cash_session`), sus conteos (`cash_count_line`), los movimientos (`cash_movement`) y el corte Z
+(`cash_cut`, `cash_cut_line`, `cash_cut_breakdown` y el anexo `cash_cut_adjustment`); y en `sale`
+las columnas `cash_session_id`, `cash_assignment`, `tip_cents` y `tip_method`. Las ventas anteriores
+quedan sin caja (`cash_assignment` NULL) y conservan su forma de pago. No hay pasos manuales: la
+aplica `migrate` como cualquier otra, antes de arrancar la `api`.
+
+Desde el PR 3, **sin la caja abierta no se vende**: tras desplegarlo, un Cajero, un Gerente o un
+Administrador abre la caja en «Caja» del admin (conteo del fondo por denominación) antes del primer
+cobro del turno. Solo la captura con otra fecha de un Gerente o un Administrador queda exenta y va a
+«Fuera de corte».
+
+**Vuelta atrás a una `api` anterior a REQ-F-057.** Sigue los pasos de
+[arriba](#6-volver-a-una-versión-anterior-a-mano) con `DATABASE_ALLOW_NEWER_SCHEMA=true` para la
+`api`: sin esa variable no arranca sobre la base migrada (`DATABASE_NEWER_THAN_CODE`). Vuelve también
+`inventory-manager`, porque el actual muestra «Caja», que con una `api` anterior responde 404. Con
+esa versión:
+
+- no hay caja: se vende sin abrirla y las ventas nuevas quedan sin sesión, como las anteriores a
+  REQ-F-057; una caja abierta sigue abierta en la base y se corta al volver a avanzar (las ventas
+  hechas mientras tanto no entran en ese corte);
+- **las ventas cobradas con «Vales» (o con otra forma agregada al catálogo) se ven como «Efectivo»**
+  en la lista y el detalle, porque esa versión solo conoce Efectivo, Tarjeta y Transferencia;
+- **las ventas con propina pierden su propina en pantalla:** sus pagos suman más que el total sin
+  ninguna explicación.
+
+En ambos casos el dato en la base no cambia (no hay error 500) y todo vuelve a verse bien al avanzar.
+
 ### Vuelta atrás tras el corte de la página (REQ-F-044)
 
 Histórico: solo aplica a las versiones anteriores a REQ-F-045, que se arrancan con el compose de su

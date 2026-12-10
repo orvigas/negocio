@@ -2,7 +2,17 @@
 
 ## Estado
 
-QA_APPROVED (PR 2, 2026-12-10). Pull Request del PR 2: https://github.com/orvigas/negocio/pull/230 (commit `2264ee1`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. No trae migración nueva ni activa la obligación de caja abierta (PR 3). Todos los criterios del PR 2 están en PASS, con evidencia de las rondas 1 y 2. DEF-005 está corregido y no hay defectos abiertos. La regresión completa está en verde. La revisión visual en el navegador (desbordamiento a 360, 768 y 1440 px, teclado y foco, y contraste) queda como revisión manual del usuario antes del merge. Decisión del usuario: «Revisión manual mía (Recomendado)». La lista de qué mirar está en «QA Report — PR 2» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
+QA_APPROVED (PR 3, ronda 2, 2026-12-10). DEF-006 está corregido y verificado, sin defectos abiertos. La regresión completa está en verde. La revisión visual (Stitch UI-1 a UI-8, 360/768/1440 px, teclado, foco, contraste e impresión del Z) queda como revisión manual del usuario, por su decisión («Revisión manual mía (Recomendado)»). La lista está en «QA Report — PR 3» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 3, correcciones del QA, 2026-12-10). DEF-006 corregido: un importe inválido ya no se lee como $0. En «Corte Z» y en «Entradas y retiros» devuelve 422 junto a su campo, conserva lo escrito, no guarda nada y no consume la clave. Prueba funcional añadida al e2e, que mata al mutante. Ver «Implementation Result» → «PR 3» → «Correcciones del QA del PR 3».
+
+Anterior: QA_REJECTED (PR 3, ronda 1, 2026-12-10). DEF-006 (CRITICAL): en «Corte Z», un importe contado inválido (p. ej. `1,000.00`) se guarda como $0 y el Z inmutable queda con un faltante falso. Los demás criterios aplicables pasan por HTTP. La revisión visual está pendiente: hay dos Chrome conectados. Ver «QA Report — PR 3».
+
+Anterior: NEEDS_QA_PLAN_APPROVAL (PR 3, 2026-12-10). El usuario aprobó la implementación del PR 3 («Aprobar e ir a QA (Recomendado)») y la desviación de DT-T2-18: `cashRequired` se conserva («Conservarla (Recomendado)»). El QA Action Plan del PR 3 está escrito y pide 8 autorizaciones por separado (A-1 a A-8). Ver «QA Action Plan — PR 3».
+
+Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 3, 2026-12-10). El PR 2 está mergeado en `main` (#230, `356622f`). El PR 3 está implementado en `feature/REQ-F-057-ventas-caja-pantallas`, sin commit. Incluye: la operación de la caja en el admin (abrir, entradas y retiros, Z ciego y su resultado); la caja obligatoria para vender (PT-2); el cobro con propina y vales (cierra DEF-004); la medición R-T2-2; la documentación; y la lista de revisión manual. Hay una desviación: `cashRequired` se conserva como opción. Ver «Implementation Result» → «PR 3».
+
+Anterior: QA_APPROVED (PR 2, 2026-12-10). Pull Request del PR 2: https://github.com/orvigas/negocio/pull/230 (commit `2264ee1`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. No trae migración nueva ni activa la obligación de caja abierta (PR 3). Todos los criterios del PR 2 están en PASS, con evidencia de las rondas 1 y 2. DEF-005 está corregido y no hay defectos abiertos. La regresión completa está en verde. La revisión visual en el navegador (desbordamiento a 360, 768 y 1440 px, teclado y foco, y contraste) queda como revisión manual del usuario antes del merge. Decisión del usuario: «Revisión manual mía (Recomendado)». La lista de qué mirar está en «QA Report — PR 2» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
 
 Anterior: NEEDS_USER_DECISION (QA del PR 2, ronda 2, 2026-12-10). Se revalidó el delta: DEF-005 está corregido (axe, 0 violaciones), MU-6 y MU-8 mueren, y la regresión completa está en verde. Los criterios de aceptación siguen en PASS y no hay defectos abiertos. La validación visual en Chrome sigue bloqueada: `tabs_context_mcp` sigue viendo dos navegadores conectados («Browser 1» y «Browser 2»). Ver «QA Report — PR 2» → «Ronda 2». Correcciones aprobadas por el usuario: «Aprobar y volver a QA (Recomendado)».
 
@@ -1184,6 +1194,201 @@ Todas son funcionales: permisos, privacidad, catálogo, desglose y gestión de p
 - **Ruta de un corte ajeno:** `GET /caja/cortes/:id` responde 404 a un id inexistente antes de comprobar si el corte es del Cajero. Para un Cajero, eso revela si el id existe, pero no su contenido. Recomendación: aceptarlo.
 - **Rendimiento:** la gestión del catálogo busca una forma en la lista completa porque no hay `GET` por código. Son 12 activas como máximo, así que el costo es despreciable.
 
+### PR 3. Pantallas de la caja, caja obligatoria y cobro con propina
+
+#### Rama
+
+`feature/REQ-F-057-ventas-caja-pantallas`, desde `main` en `356622f` (PR 2 mergeado). Sin commit ni PR en esta fase.
+
+#### Cambios realizados
+
+**Diseño.** Antes de implementar se revisaron `_stich_source_/` y los patrones del admin: BEM, Tailwind, `fieldset`, `field-*`, avisos y radios con `has-checked:`. Se siguió el diseño aprobado en Stitch (proyecto 7363205880969846098: abrir caja, Z y cobro) con sus 6 ajustes:
+
+1. «Se deja en» es la forma de pago.
+2. Las opciones de propina son radios con marca de selección y texto, no solo color.
+3. El resultado del Z no tiene botón Imprimir y está todo en español.
+4. El total contado sale sin JavaScript, y no hay pie fijo que tape campos.
+5. No hay barra de navegación inferior.
+6. No hay JavaScript obligatorio: el servidor calcula los totales con «Calcular total» o «Calcular totales y cambio».
+
+No se guardó nada en `_stich_source_/`.
+
+**Operación de la caja en `inventory-manager`** (`src/controllers/cash.ts` y `src/views/cash.ts`; rutas en `src/routes.ts`). Sirve a Cajero, Gerente y Administrador.
+
+- `GET /caja`:
+  - con la caja cerrada muestra «Abrir caja»: las tablas de billetes y monedas con sus piezas, «Otras monedas» en pesos, el subtotal por fila y el total contado, calculados en el servidor; el fondo sugerido a la vista; el aviso «Difiere del fondo sugerido por ±$X: escribe una nota.»; la nota; y los botones «Calcular total» y «Abrir caja»;
+  - con la caja abierta muestra quién la abrió y cuándo, el aviso de caja olvidada (PC-4) y los enlaces. No muestra cifras (DT-T2-17).
+- `POST /caja/apertura` (`review` u `open`):
+  - un 409 `CASH_SESSION_OPEN` muestra la caja vigente con el aviso;
+  - los errores de la API (`count.*`, `note`) se colocan junto a su campo.
+- `GET|POST /caja/movimientos`: el alta (tipo, importe y motivo) y la lista sin totales. Usa PRG (redirige con 303 tras guardar). Con la caja cerrada redirige a `/caja?ok=cerrada`.
+- `GET|POST /caja/corte-z`, el Z ciego:
+  - banner «Cuenta sin ver lo esperado…»;
+  - 1. Efectivo por denominación, y después cada forma que se cuenta por importe (las «sin conteo» no aparecen);
+  - «Calcular total» y «Confirmar corte»;
+  - al confirmar, 303 a `/caja/cortes/<id>?ok=corte`.
+  - Los importes se leen de lo enviado, no del estado vigente, para que el reenvío del mismo Z dé el mismo cuerpo y la API devuelva su resultado (replay).
+  - Si otro confirmó el Z mientras se contaba, se avisa con un 409 y nada se guarda.
+- `GET /caja/cortes/<id>`: el resultado para el Cajero (contado y diferencia por forma, con icono y texto; sin imprimir) o el detalle para quien gestiona. La API decide la vista.
+- Cada formulario lleva una `clave` oculta (la `Idempotency-Key`), así que un doble envío, la recarga o el botón atrás no duplican nada (comprobado en el e2e para la apertura y el Z).
+- Formularios cerrados y del mismo origen: un campo desconocido, un código o una sesión imposibles, o más de 12 importes, dan 400.
+- Logs con ids únicamente: `cash_opened`, `cash_open_replayed`, `cash_open_conflict`, `cash_movement_added`, `cash_movement_replayed`, `cash_cut_closed`, `cash_cut_replayed` y `cash_cut_conflict`.
+- Navegación: «Caja» aparece en la cabecera para los tres roles y lleva a `/caja`. La subnavegación tiene «Caja», «Entradas y retiros» y «Corte Z»; administradores y gerentes ven además «Corte X», «Cortes Z», «Fuera de corte», «Formas de pago» y «Fondo sugerido».
+- Parciales nuevos: `pages/cash-form.html`, `partials/cash-count-table.html`, `cash-count-row.html`, `cash-group.html`, `cash-total.html`, `cash-submit.html`, `cash-result-row.html`, `tip-option.html`, `sale-tip.html`, `sale-due.html` y `link-paragraph-new-tab.html`.
+
+**Caja obligatoria (PT-2, D-T2-2).**
+
+- `api/src/server.ts` pasa `cashRequired: true`. Sin la caja abierta, la venta responde 409 `CASH_SESSION_CLOSED`. Solo la captura diferida de Gerente o Administrador queda exenta, en «Fuera de corte» (DT-T2-10).
+- El cobro del punto de venta muestra «Abre la caja para cobrar.» cuando `options.cash.open` es falso, después de los errores. El enlace «Abre la caja (se abre en otra pestaña)» lleva `target="_blank" rel="noopener"` y lo anuncia en su texto.
+- Un 409 `CASH_SESSION_CLOSED` o `CASH_CLOSED_DURING_SALE` (PC-9) devuelve el cobro con lo escrito y la misma clave: «Confirmar venta» lo reintenta.
+- **Desviación de DT-T2-18 («quita la opción»):** `cashRequired` se conserva en `createSaleRepository`, con `false` por defecto. La `api` y el arnés de sus pruebas la encienden. Las pruebas del dominio de ventas de T1 (`sales.test.ts`, el store Prisma) y la semilla de desarrollo siguen sin caja. Quitarla obligaría a reescribir esas pruebas para abrir una caja sin que eso proteja ningún comportamiento nuevo; el comportamiento en producción es el mismo. Si el usuario prefiere quitarla, es un cambio acotado.
+
+**Cobro con propina y vales (DT-T2-15, PC-5, cierra DEF-004 y CA-T2-4).**
+
+- Core: `TIP_SUGGESTION_PERCENTS` y `suggestedTips(total)` en `sale-schema.ts`, con la fórmula `floor((total × p + 50) / 100)`.
+- La vista previa de la API (contrato `packages/contracts/sales.ts`) trae `tipSuggestions` para el Cajero y para quien gestiona.
+- El cobro tiene un `fieldset` «Propina» con radios: «Sin propina», «10 % ($X)», «15 % …», «20 % …» y «Monto libre», más el campo de monto libre, «Se deja en» (las formas activas) y, si la API pide `tipConfirmed`, la casilla de confirmación.
+- El bloque «Venta / Propina / Por cobrar» se calcula en el servidor. Los pagos ofrecen todas las formas activas del catálogo; su texto de ayuda dice que la suma debe ser el total más la propina. El botón pasó de «Calcular cambio» a «Calcular totales y cambio».
+- Los errores `tip.amount`, `tip.method` y `tipConfirmed` se colocan junto a su campo. Un valor imposible en la propina da 400.
+- `public/js/modules/sale-pos.js` (opcional) actualiza en vivo la propina, «Por cobrar» y lo que falta.
+
+**Pruebas permanentes.** Todas son funcionales y están en archivos existentes.
+
+- `api/tests/unit/cash.test.ts`: el redondeo de las sugeridas (DEF-004 y PC-5: $260 → $26/$39/$52; los medios centavos suben).
+- `api/tests/integration/admin-cash-api.test.ts`: la caja obligatoria (CA-T2-3 y PT-2). El Cajero sin caja recibe 409 `CASH_SESSION_CLOSED` y no se registra la venta. La captura diferida del Gerente da 201 «Fuera de corte». Con la caja abierta, la venta entra en la sesión.
+- `api/tests/integration/admin-sales-api.test.ts` y `api/tests/support/admin.ts`: se adaptaron a la caja obligatoria; el arnés abre la caja.
+- `inventory-manager/tests/unit/enhancements.test.ts`: la propina en el balance en vivo.
+- `landing-pages/tests/integration/admin-sales-e2e.test.ts`, con los procesos reales:
+  - caso 1: el Cajero sin caja ve «Abre la caja» con el enlace en otra pestaña, y confirmar da 409 con la misma clave y sin venta; después abre la caja desde `/caja` y el recorrido de T1 sigue igual. La cabecera del Cajero ahora es «Ventas» y «Caja»;
+  - caso 3: recorre CA-T2-17 de punta a punta, sin JavaScript:
+    - apertura con «Calcular total», el aviso de diferencia, la nota obligatoria (422) y el doble envío, que deja una sola sesión;
+    - cobro con la propina sugerida del 10 % en Vales: si los pagos solo cubren la venta, 422 con «faltan $X»; si la cubren, 303 con `tip_cents` y `tip_method`;
+    - un retiro con motivo;
+    - el corte X de quien gestiona, con la propina y el retiro;
+    - el Z ciego, sin «Esperado», sin la diferencia ni los importes esperados, sin campo de Transferencia, con «Calcular total» y «Confirmar»;
+    - el resultado «Cuadra», sin botones; el reenvío da el mismo Z y el Corte Z, con la caja cerrada, redirige;
+    - el detalle para quien gestiona;
+    - la subnavegación del Cajero y los 403 en la gestión.
+
+#### Criterios de aceptación (lo que cubre el PR 3)
+
+- **CA-T2-2:** PASS. La pantalla exige la nota si el conteo difiere del fondo sugerido, y el 422 aparece junto a la nota (e2e). La regla del dominio está probada desde el PR 1.
+- **CA-T2-3:** PASS. «Abre la caja» con el enlace, y la API responde 409 (API y e2e).
+- **CA-T2-4:** PASS. La sugerida del 10 % de $260 es $26 (unitaria). Pagos con propina y la diferencia indicada (core desde el PR 1, e2e con Vales).
+- **CA-T2-6:** PASS. Motivo e importe se validan en la API (desde el PR 2) y el error aparece junto a su campo. La clave oculta evita duplicar el movimiento.
+- **CA-T2-8:** PASS. El Cajero no ve lo esperado ni en la pantalla ni en la API (e2e y PR 2). Ve la diferencia tras confirmar, el reenvío devuelve el mismo Z y un recuento se rechaza.
+- **CA-T2-17:** PASS sin JavaScript y con CSRF y sesión (e2e). Queda para la revisión manual y el QA en navegador: solo con teclado y a 360 px.
+- **CA-T2-1, 5, 7, 9 a 16:** cubiertos por el PR 1 y el PR 2. Sus pruebas siguen en verde.
+
+#### Medición R-T2-2 (evidencia; la sonda no se queda)
+
+Sonda temporal sobre MySQL 8.4 local con la `api` real arrancada (siembra), y los repositorios del dominio sobre Prisma con `cashRequired: true`. Se borró al terminar.
+
+Límites de la sonda:
+- no incluye el HTTP;
+- los 5 «cajeros» comparten el usuario administrador, con nombres distintos;
+- usa el pool de 5 conexiones de su propio cliente.
+
+| Escenario | Resultado | Objetivo |
+| --- | --- | --- |
+| 1 cajero × 100 ventas (con propina) | p50 ≈ 16 ms, p95 ≈ 20–22 ms, máx. ≈ 40 ms | p95 < 300 ms |
+| 5 cajeros × 40 ventas, con 10 corte X y 10 entradas durante la carga, y el Z en carrera con las últimas ventas | p50 ≈ 33 ms, p95 ≈ 36–41 ms, máx. ≈ 69 ms, 0 rechazadas | p95 < 1 s, sin 503 |
+| Espera del Z | ≈ 20 ms | — |
+| Corte X | ≈ 9 ms en régimen y sin carga. La primera lectura de la ráfaga tardó ≈ 1.3 s: esperaba una conexión mientras el pool de la sonda abría sus 5 conexiones a la vez | — |
+| `EXPLAIN` de las ventas del corte | `ref` sobre `sale_cash_session_id_cash_assignment_status_idx` (200 filas) | usa el índice |
+
+Hubo tres ejecuciones con resultados parecidos.
+
+#### Validaciones ejecutadas (desde `restaurante/`)
+
+- `npm run build:css`: 0.
+- `npm run typecheck`: 0.
+- `npm run lint`: 0, sin errores ni avisos. `check-private-data` revisó 1023 archivos sin datos privados.
+- `npm test`: 0.
+  - landing-pages: 63 archivos y 1350 pruebas.
+  - api: 69 archivos y 935 pruebas.
+  - inventory-manager: 22 archivos y 347 pruebas.
+  - `admin-sales-e2e.test.ts` tarda ≈ 10 s en local.
+- Limpieza comprobada: no queda ninguna base `restaurante_test*` en el MySQL de pruebas, ningún proceso de Vitest ni del servidor, un solo worktree. La sonda y los registros temporales se borraron. Se conserva `stitch-caja` en el scratchpad (las capturas del diseño).
+
+#### Documentación
+
+- `restaurante/docs/arquitectura.md`: sección «Caja y corte ciego» (dominio, concurrencia y R-T2-2, store y migración, API y privacidad, pantallas) y el árbol de `sales/`.
+- `restaurante/README.md`: la API de la caja, la propina y el 409 de caja cerrada en ventas, y las pantallas de «Caja» y el cobro con propina.
+- `restaurante/docs/despliegue.md`: sección «Caja y corte ciego (REQ-F-057) y su vuelta atrás». Cubre la migración aditiva `ventas_caja`, que hay que abrir la caja antes del primer cobro tras desplegar, y la nota O-6: con `DATABASE_ALLOW_NEWER_SCHEMA=true` los «Vales» se ven como «Efectivo» y las ventas pierden su propina en pantalla, sin 500 y sin cambiar datos.
+- `.claude/CLAUDE.md` §8: la API de la caja, la sección «Caja» del admin y el Cajero que opera la caja.
+
+#### Archivos afectados
+
+- **Modificados:**
+  - `api/src/admin/sales-routes.ts`, `api/src/server.ts`;
+  - `api/tests/integration/admin-cash-api.test.ts`, `api/tests/integration/admin-sales-api.test.ts`, `api/tests/support/admin.ts`, `api/tests/unit/cash.test.ts`;
+  - `inventory-manager/public/js/modules/sale-pos.js`;
+  - `inventory-manager/src/controllers/cash.ts`, `inventory-manager/src/controllers/sale-pos.ts`, `inventory-manager/src/routes.ts`;
+  - `inventory-manager/src/views/cash.ts`, `inventory-manager/src/views/index.ts`, `inventory-manager/src/views/pages/sale-checkout.html`, `inventory-manager/src/views/sales-pos.ts`;
+  - `inventory-manager/tests/unit/enhancements.test.ts`, `landing-pages/tests/integration/admin-sales-e2e.test.ts`;
+  - `packages/contracts/sales.ts`, `packages/core/sales/sale-repository.ts` (solo el comentario), `packages/core/sales/sale-schema.ts`;
+  - `docs/arquitectura.md`, `docs/despliegue.md`, `README.md` (todos bajo `restaurante/`);
+  - `.claude/CLAUDE.md` y este ticket.
+- **Nuevos:** los 11 parciales y páginas listados arriba, en `inventory-manager/src/views/`.
+- **No se tocan ni se commitean:** `prompt.md`, `.github/hooks/` y `restaurante/inventory-manager/PRODUCT.md`.
+
+#### Riesgos o pendientes
+
+- **Al desplegar el PR 3, producción deja de vender hasta que alguien abra la caja.** Lo anota `despliegue.md`. El primer turno tras el despliegue debe abrirla en «Caja».
+- **Desviación de DT-T2-18:** `cashRequired` se conserva como opción. Ver arriba. Requiere el visto bueno del usuario.
+- **Faltan la validación visual y por teclado en un navegador real** (360 px, foco visible, lector de pantalla y axe). No se hizo en esta fase; corresponde al QA del PR 3 y a la revisión manual.
+- **Límites de la sonda R-T2-2:** no incluye el HTTP. Sus cifras son de un equipo local, no de la VPS.
+- **Sin JavaScript, la propina y el «Por cobrar» se recalculan con «Calcular totales y cambio»**. Al confirmar, la API siempre valida la suma.
+
+#### Lista de revisión manual del usuario
+
+1. Con la caja cerrada, entra como Cajero en «Nueva venta», llega al cobro y comprueba el aviso «Abre la caja para cobrar.». Su enlace debe abrir «Abrir caja» en otra pestaña sin perder el cobro.
+2. En «Caja», cuenta un fondo distinto del sugerido, pulsa «Calcular total» y comprueba el subtotal por fila, el total y el aviso «Difiere…». Comprueba también que sin nota no abre, y que con nota sí abre.
+3. Vuelve a la pestaña del cobro y pulsa «Confirmar venta»: se registra en la caja abierta.
+4. En una venta nueva, elige la propina del 10 %. Comprueba que la marca de selección se ve, no solo el color, y que «Se deja en» lista las formas activas. Paga con Vales el total más la propina. Prueba también «Monto libre» y una propina mayor que el total, que pide la confirmación.
+5. Revisa el cobro sin JavaScript: «Calcular totales y cambio» actualiza la propina, «Por cobrar» y el cambio.
+6. En «Entradas y retiros», registra un retiro con motivo. Sin motivo o con importe 0 debe marcar el error junto al campo.
+7. Como Cajero, en «Corte Z» comprueba que no aparece lo esperado ni ninguna cifra de ventas, y que «Transferencia» no se cuenta. Pulsa «Calcular total», confirma, y revisa el resultado: contado y diferencia por forma, con texto y no solo color, sin botón Imprimir y en español.
+8. Recarga el resultado y reenvía el formulario del Z con el botón atrás: no se crea otro corte.
+9. Como Gerente o Administrador, revisa el «Corte X» con la caja abierta (propina y retiro incluidos) y el detalle del Z en «Cortes Z».
+10. Recorre la apertura, el cobro con propina y el Z solo con el teclado, a 360 px de ancho. Comprueba el foco visible y que nada queda tapado (no hay pie fijo ni barra inferior).
+11. Como Gerente con la caja cerrada, haz una captura con otra fecha y nota: debe quedar en «Fuera de corte».
+
+#### Correcciones del QA del PR 3 (ronda 1)
+
+**DEF-006 (CRITICAL, CA-T2-7 y CA-T2-8): corregido.**
+
+- **Causa:** `pesosOrZero`, en `inventory-manager/src/controllers/cash.ts`, hacía `parsePesos(raw) ?? 0`. Como `parsePesos` devuelve `undefined` para un texto inválido y `?? 0` lo convertía en 0, las comprobaciones `amount === undefined` del Z y de los movimientos nunca se cumplían.
+- **Corrección:** la función ahora distingue tres casos: vacío da `null`; «0» da 0; un importe inválido da `undefined`.
+- **Efecto con un importe inválido** (`1,000.00`, `1 000`, `abc`, `12.345`):
+  - en el Z, en cualquier forma contada por importe, «Confirmar» responde 422 con «Escribe un importe en pesos…» junto al campo;
+  - en «Entradas y retiros» pasa lo mismo;
+  - lo escrito se conserva y no se llama a la API, así que no se guarda nada y la clave de idempotencia sigue libre.
+- **Campos vacíos (decisión, según el ticket):**
+  - una forma por importe vacía en el Z no se envía, y la API pide «Escribe el total contado de X» (422); el campo indica «Escribe 0 si no hubo»;
+  - una denominación vacía cuenta 0 piezas;
+  - «Otras monedas» vacía cuenta $0;
+  - un movimiento sin importe se manda como 0 y la API lo rechaza con «mayor que $0», que en ese caso es el mensaje correcto.
+- **Revisión del mismo patrón en los demás importes.** Todos rechazan un valor inválido y ninguno lo convierte en 0:
+  - apertura (denominaciones y «Otras monedas», con `readCountFields`);
+  - denominaciones del Z;
+  - fondo sugerido;
+  - pagos, efectivo recibido y propina libre del cobro.
+  - El único otro `?? 0` sobre `parsePesos` está en la vista del cobro y solo sirve para mostrar el balance, porque el controlador valida.
+
+**Prueba permanente.** Va en el caso 3 de `landing-pages/tests/integration/admin-sales-e2e.test.ts`, en un archivo existente:
+- un movimiento con `1,000` da 422 con el error en `#f-importe-error`, conserva el valor y no crea ningún movimiento; después, el mismo formulario con `100` se guarda;
+- el Z con `m.vales = 1,000.00` da 422 con el error en `#f-m-vales-error`, conserva el valor, no crea ningún corte y la caja sigue abierta; después, la misma clave confirma el Z correcto.
+- **Mutante verificado:** con `return amount ?? 0;` la prueba falla («Escribe un importe mayor que…» en lugar de «Escribe un importe en pesos»). Restaurado el código, pasa.
+
+No hay pruebas para M3 ni M7, por indicación del coordinador.
+
+**Validaciones:**
+- `npm run build:css`, `npm run typecheck` y `npm run lint`: 0.
+- `npm test`: 0 (landing-pages 1350, api 935 e inventory-manager 347).
+- Limpieza comprobada: no quedan bases `restaurante_test*` ni procesos, hay un solo worktree y la copia temporal del mutante se borró.
+
 ## QA Action Plan — PR 1
 
 ### Objetivo
@@ -2007,7 +2212,471 @@ Remanentes, comprobados de nuevo al cerrar:
 
 **Resultado final:** QA_APPROVED
 
+## QA Action Plan — PR 3
+
+### Objetivo
+
+Validar con evidencia que el PR 3 cumple CA-T2-2, 3, 4, 6, 8 (pantallas) y 17, PT-2 y DEF-004 (PC-5), y que no hay regresión en T1, el PR 1 ni el PR 2. El PR 3 trae la operación de la caja en el admin, la caja obligatoria para vender, el cobro con propina y vales, la medición R-T2-2 y la documentación. El Cajero no debe ver lo esperado en ningún HTML, error ni log. La experiencia sin JavaScript, por teclado y a 360, 768 y 1440 px debe ser utilizable y fiel al diseño aprobado en Stitch con sus 6 ajustes. El despliegue debe advertir que hay que abrir la caja antes del primer cobro.
+
+Base: rama `feature/REQ-F-057-ventas-caja-pantallas`, árbol sin commit sobre `main` `356622f`. Fuera de alcance: `.github/hooks/`, `prompt.md` y `restaurante/inventory-manager/PRODUCT.md`.
+
+El usuario aceptó la desviación de DT-T2-18 («Conservarla (Recomendado)»): `cashRequired` sigue como opción, la `api` la enciende y el dominio la deja apagada por defecto. Se valida que en la `api` real esté encendida y no se trata como defecto.
+
+NotebookLM no está disponible como herramienta en este agente, así que no se consultó.
+
+Código explorado con CodeGraph: `suggestedTips`, `TIP_SUGGESTION_PERCENTS`, `readTip` (core y POS), `renderCheckout`, `createSaleRepository` (`cashRequired`, `placeSale`) y `createCashController`. El blast radius de `suggestedTips` → `cash.test.ts`, de `readTip` → `prisma-sales.test.ts` y `admin-sales-e2e.test.ts`, y de `createSaleRepository` → `server.ts`, `inventory-seed-dev.ts`, `prisma-sales`, `prisma-cash` y el arnés de la `api`.
+
+### Requisito bajo prueba
+
+PR 3 del Technical Action Plan:
+
+- pantallas de la caja: abrir con conteo por denominación y fondo sugerido, entradas y retiros, Z ciego y su resultado (RF-T2-2 a RF-T2-9 en el admin);
+- caja obligatoria para vender (PT-2, D-T2-2) con la captura diferida exenta y su paso a «Fuera de corte» (DT-T2-10);
+- cobro con propina sugerida de 10, 15 y 20 % y monto libre, con «Se deja en», la confirmación de una propina mayor que el total (PC-5, PC-6, DT-T2-15) y las formas del catálogo, incluidos los vales (CA-T2-4);
+- menú «Caja» por rol;
+- R-T2-2;
+- documentación: `arquitectura.md`, `README.md`, `despliegue.md` con la vuelta atrás (O-6) y `.claude/CLAUDE.md` §8.
+
+### Criterios de aceptación (cada uno → pruebas que lo cubren)
+
+| CA / regla | Pruebas |
+|---|---|
+| CA-T2-2 (apertura con nota si difiere) | F-1 a F-4, N-1, N-2, BR, A |
+| CA-T2-3 (sin caja no se cobra) | F-10 a F-12, N-8, I-4 |
+| CA-T2-4 (propina y vales) | F-13 a F-19, N-9 a N-12 |
+| CA-T2-6 (entradas y retiros) | F-5, F-6, N-3, N-4, I-2 |
+| CA-T2-8 (Z ciego en las pantallas) | F-7 a F-9, P-1 a P-5, I-3 |
+| CA-T2-17 (de punta a punta sin JS, teclado y 360 px) | F-1 a F-19, NJ-1 a NJ-3, BR-1 a BR-4, A-1 a A-5 |
+| PT-2 y DT-T2-10 (caja obligatoria, captura diferida exenta) | F-10 a F-12, F-20, D-2 |
+| DEF-004 / PC-5 (redondeo de las sugeridas) | F-14, N-11 |
+| DT-T2-16 (menú y pantallas por rol) | M-1, M-2 |
+| R-T2-2 (rendimiento) | PF-1 a PF-3 |
+| Documentación y despliegue | D-1 a D-4 |
+| Diseño aprobado de Stitch (6 ajustes) | UI-1 a UI-8 |
+
+### Riesgos identificados
+
+1. **Fuga del esperado al Cajero** en el HTML del Z, en los errores (422, 409) o en el resultado: un importe esperado o una cifra de ventas en un `value`, un atributo `data-*`, un comentario o un texto de ayuda.
+2. **Caja obligatoria**: que una venta pase sin caja, que se bloquee también la captura diferida, o que el 409 pierda lo escrito o cambie la clave y genere un duplicado al reintentar.
+3. **Redondeo de la propina**: diferencias de un centavo entre la vista previa, la vista con «Calcular totales y cambio», el JS opcional y la API.
+4. **Propina en una forma no pagada o mayor que su pago**; confirmación de una propina mayor que el total que se pierda al recalcular.
+5. **Idempotencia en el navegador**: doble clic, recarga del POST, botón atrás y reenvío en apertura, movimientos, Z y venta.
+6. **Z en carrera** con otra persona que confirma el Z mientras se cuenta (409 sin guardar) o con una venta (PC-9).
+7. **Responsive**: tablas de denominaciones y el cobro con 12 formas a 360 px; un pie fijo o una barra inferior que tape campos (ajustes 4 y 5).
+8. **Accesibilidad**: radios de propina que solo cambien de color (ajuste 2), errores no asociados, foco perdido tras el PRG, y el enlace que abre otra pestaña sin anunciarlo.
+9. **Despliegue**: producción deja de vender hasta que se abra la caja, y la vuelta atrás (O-6).
+10. **Regresión de T1**: POS, anulación, pendientes, enlaces y lista del Cajero, ahora que el arnés y el e2e abren la caja.
+
+### Pruebas funcionales
+
+- **F-1** «Abrir caja» con la caja cerrada:
+  - tablas de billetes y monedas, «Otras monedas» y fondo sugerido a la vista;
+  - «Calcular total» da el subtotal por fila y el total, calculados en el servidor y sin JS.
+- **F-2** Un conteo igual al sugerido abre sin nota (303).
+- **F-3** Un conteo distinto muestra «Difiere del fondo sugerido por ±$X: escribe una nota.». Sin nota da 422 con el error junto al campo; con nota abre.
+- **F-4** Con la caja abierta, la página muestra quién la abrió y cuándo, sin cifras. Una caja olvidada de un día anterior (PC-4, con fecha simulada o datos sembrados) muestra su aviso.
+- **F-5** Entrada y retiro con motivo: PRG 303, aparecen en la lista sin totales.
+- **F-6** Movimientos con la caja cerrada: redirige a `/caja?ok=cerrada`.
+- **F-7** Z ciego:
+  - banner «Cuenta sin ver lo esperado…»;
+  - Efectivo por denominación, y las formas «por importe» en orden;
+  - las «sin conteo» no aparecen;
+  - «Calcular total» y «Confirmar corte» → 303 a `/caja/cortes/<id>?ok=corte`.
+- **F-8** Resultado del Cajero:
+  - contado y diferencia por forma, con icono y texto («Sobrante», «Faltante», «Cuadra»);
+  - sin botón Imprimir y en español;
+  - el Gerente ve el detalle con lo esperado.
+- **F-9** «Corte Z» con la caja cerrada redirige.
+- **F-10** Venta sin caja (Cajero): el cobro muestra «Abre la caja para cobrar.» después de los errores, con el enlace a otra pestaña (`target="_blank" rel="noopener"`, anunciado en el texto). «Confirmar venta» da 409 con lo escrito y la misma `clave`.
+- **F-11** Se abre la caja en la otra pestaña y se vuelve a «Confirmar venta» con la misma clave: 303, una sola venta y asignada a la sesión.
+- **F-12** PC-9: el Z se confirma entre la vista y la confirmación → 409 `CASH_CLOSED_DURING_SALE` con lo escrito; no se guarda nada.
+- **F-13** Cobro con propina: `fieldset` «Propina» con «Sin propina», «10 % ($X)», «15 %», «20 %» y «Monto libre»; «Se deja en» con las formas activas; el bloque «Venta / Propina / Por cobrar».
+- **F-14** Sugeridas: $260 → $26/$39/$52. Totales con medio centavo, por ejemplo $25.05 → 10 % = $2.505 → $2.51; 15 % de $0.10 = 1.5 c → 2 c. Deben coincidir la vista sin JS, el JS opcional y la API.
+- **F-15** Monto libre, con decimales y con coma o punto según la regla del campo.
+- **F-16** Propina mayor que el total: aparece la casilla de confirmación (`tipConfirmed`). Sin marcarla, 422 junto al campo; marcada, 303.
+- **F-17** Pagos que cubren solo la venta y no la propina: 422 «faltan $X». Si cubren venta más propina: 303, con `tip_cents` y `tip_method` en el detalle.
+- **F-18** Vales y formas nuevas del catálogo: pago mixto con cambio en efectivo; «Se deja en» en una forma no pagada da 422 `tip.method`.
+- **F-19** «Calcular totales y cambio» sin JS recalcula la propina, «Por cobrar» y el cambio, y conserva la elección.
+- **F-20** Captura diferida del Gerente o Administrador con la caja cerrada (otra fecha y nota): 201, en «Fuera de corte». Un Cajero no puede capturar con otra fecha.
+
+### Pruebas negativas y casos límite
+
+- **N-1** Apertura con piezas negativas, decimales, más de 9 999, una denominación inventada o un campo de más → 400 o 422 sin escribir.
+- **N-2** 409 `CASH_SESSION_OPEN` (otra persona abrió mientras se contaba): se muestra la caja vigente con el aviso.
+- **N-3** Movimiento con importe 0, negativo o por encima del tope, o sin motivo: 422 junto al campo.
+- **N-4** Movimiento con un tipo manipulado: 400.
+- **N-5** Z con el `sessionId` de otra sesión o con más de 12 importes: 400. Un Z que otra persona ya confirmó: 409 sin guardar.
+- **N-6** Z con importes inválidos («Otras monedas» por encima del tope, negativos o texto): 422 junto al campo.
+- **N-7** Formularios desde otro origen o sin CSRF: rechazados.
+- **N-8** Cajero sin caja que manipula el formulario para mandar `soldAt` o `fecha`: rechazado. La venta no se registra fuera de corte.
+- **N-9** Propina con importe imposible (texto, negativo, más de dos decimales): 400 o error junto al campo.
+- **N-10** Propina en una forma inactiva o inexistente: 422.
+- **N-11** Total 0 o muy pequeño, y total en el tope: la sugerida no desborda ni da negativo.
+- **N-12** Propina con la caja cerrada: el 409 de caja cerrada tiene prioridad y conserva la propina escrita.
+
+### Idempotencia en el navegador
+
+- **I-1** Doble clic en «Abrir caja», «Confirmar corte» y «Confirmar venta»: una sola fila.
+- **I-2** Recarga de la respuesta de un POST y el botón atrás con reenvío en apertura, movimiento, Z y venta: no se duplica nada. El reenvío del Z muestra el mismo resultado.
+- **I-3** El reenvío del Z por el Cajero sigue sin lo esperado.
+- **I-4** El reintento tras el 409 de caja cerrada usa la misma clave y no deja venta doble.
+
+### Privacidad del corte ciego en las pantallas (CA-T2-8)
+
+- **P-1** HTML de `/caja`, del Z (GET, con errores 422, 409 y la vista de «Calcular total") y del resultado del Cajero: se buscan los valores esperados conocidos de antemano, las cifras de ventas, `expected`, «Esperado» y los atributos `data-*` con importes.
+- **P-2** El resultado del Cajero solo muestra contado y diferencia. Además se informa que el esperado puede deducirse de ellos (RF-T2-9, O-8 del PR 2).
+- **P-3** Logs de la `api` y del admin durante todo el recorrido: solo ids y códigos, sin importes, conteos, notas ni motivos.
+- **P-4** El JS opcional no pide ni recibe datos de la caja.
+- **P-5** El Cajero no llega a «Corte X», «Cortes Z», «Fuera de corte», «Formas de pago» ni «Fondo sugerido» (403).
+
+### Menú y roles
+
+- **M-1** «Caja» en la cabecera para Cajero, Gerente y Administrador; ausente para Editor y Cocina, que reciben 403 en `/caja`, en movimientos y en el Z.
+- **M-2** Subnavegación: el Cajero ve «Caja», «Entradas y retiros» y «Corte Z»; el Gerente y el Administrador ven además los 5 enlaces de gestión.
+
+### Sin JavaScript
+
+- **NJ-1** Apertura, movimientos, Z y cobro con propina completos por HTTP sin ejecutar JS (sondas) y en el navegador con JS desactivado para el origen local, si la extensión lo permite. Si no, se demuestra con las sondas HTTP.
+- **NJ-2** No hay pie fijo ni barra inferior que tapen campos (ajustes 4 y 5).
+- **NJ-3** Con JS, `sale-pos.js` actualiza en vivo la propina, «Por cobrar» y lo que falta, con los mismos importes que el servidor. Sin errores en consola.
+
+### Pruebas UX/UI (frente a Stitch y sus 6 ajustes)
+
+Se comparan con las capturas aprobadas de `/private/tmp/claude-501/s/272227893274/scratchpad/stitch-caja/` (`abrir.png`, `cobro.png`, `cobro-s.png`, `z.png` y `z-s.png`). `_stich_source_/` no tiene estas pantallas.
+
+- **UI-1** «Abrir caja»: estructura, orden, tablas, total y aviso de diferencia.
+- **UI-2** Z ciego: banner, grupos y botones.
+- **UI-3** Cobro: bloque de propina, «Se deja en», pagos y totales.
+- **UI-4** Ajuste 1: «Se deja en» es la forma de pago.
+- **UI-5** Ajuste 2: los radios de propina tienen marca y texto, no solo color.
+- **UI-6** Ajuste 3: el resultado del Z no tiene Imprimir y está en español.
+- **UI-7** Ajustes 4 y 6: el total contado y los totales salen sin JS y sin pie fijo.
+- **UI-8** Ajuste 5: no hay barra de navegación inferior. Colores, tipografía y espaciados con los tokens del admin.
+
+### Pruebas responsive (navegador)
+
+- **BR-1** Con 12 formas activas, a 360×800, 768×1024 y 1440×900: `/caja` cerrada y abierta, movimientos, Z, resultado, cobro con propina y el aviso de caja cerrada. Sin desbordamiento horizontal (`scrollWidth` ≤ `clientWidth`) y con capturas.
+- **BR-2** Las tablas de denominaciones a 360 px: sin cortes y con los campos alcanzables.
+- **BR-3** Nombres de forma de 40 caracteres en el Z y en el cobro.
+- **BR-4** Áreas táctiles de radios, casillas y botones adecuadas a 360 px.
+
+### Pruebas de accesibilidad
+
+- **A-1** axe-core (WCAG 2.1 A y AA más buenas prácticas) en el navegador, con contraste medido, en todas las pantallas y estados: errores, 409, aviso de diferencia, caja cerrada en el cobro y confirmación de propina. Objetivo: 0 violaciones serias o críticas.
+- **A-2** Un `h1`, jerarquía de encabezados, `fieldset` y `legend` en propina y conteos, `label` en cada campo, y errores asociados (`aria-describedby` o junto al campo) y anunciados (`role="alert"` en el resumen).
+- **A-3** Recorrido completo solo con teclado a 360 px: apertura, cobro con propina y Z. Foco siempre visible, orden lógico, y nada tapado.
+- **A-4** Estados que no dependen solo del color: diferencias del Z, propina elegida y avisos.
+- **A-5** El enlace que abre otra pestaña lo anuncia en su texto.
+
+### Pruebas de performance
+
+- **PF-1** Se repite R-T2-2 con HTTP real: 1 y 5 cajeros contra la `api` local, con propina, corte X y el Z en carrera. Se mide p50 y p95 de la venta y la espera del Z, y se compara con la medición de la implementación (p95 < 300 ms con 1 cajero y < 1 s con 5; sin 503). Son tres repeticiones, sin reducirlas.
+- **PF-2** `EXPLAIN` de las ventas del corte: usa el índice de sesión.
+- **PF-3** Peso de `sale-pos.js` y CSS del admin dentro del presupuesto del admin (JS < 300 kB y CSS < 50 kB gzip, como orientación) y sin errores de consola.
+
+### Documentación y despliegue
+
+- **D-1** `restaurante/docs/arquitectura.md`, `restaurante/README.md` y `.claude/CLAUDE.md` §8 describen lo que existe: rutas, roles, caja obligatoria y captura diferida. No describen nada inexistente.
+- **D-2** `restaurante/docs/despliegue.md`: dice que tras desplegar hay que abrir la caja antes del primer cobro, y explica la migración aditiva y la vuelta atrás O-6 (con `DATABASE_ALLOW_NEWER_SCHEMA=true`, Vales se ven como Efectivo y la propina no se ve, sin 500 ni cambios de datos).
+- **D-3** Se comprueba lo que la nota describe: con la `api` real recién migrada, la primera venta sin caja da 409 y tras abrir, 201. La vuelta atrás con el código de `main` anterior a T2 (worktree de A-5) sobre la misma base, con ventas con propina y vales, se ejecuta tal como está escrita.
+- **D-4** `cashRequired`: encendido en `api/src/server.ts` y apagado por defecto en el dominio, según la decisión del usuario.
+
+### Pruebas de regresión
+
+- **R-1** `npm run build:css`, `npm run typecheck`, `npm run lint` (0, sin avisos) y `npm test` completo.
+- **R-2** T1 por la `api` y el admin con la caja abierta: POS (variantes, cambio y precio cambiado), captura diferida, anulación, pendientes, enlaces, lista y detalle del Cajero.
+- **R-3** PR 1 y PR 2: privacidad de la API, matriz de permisos y catálogo (las pruebas permanentes de la suite).
+- **R-4** Mutaciones sobre una copia desechable. Por ejemplo:
+  - `cashRequired` a `false` en `server.ts`;
+  - quitar la exención de la captura diferida;
+  - cambiar la fórmula de `suggestedTips` (sin el +50, con `round`);
+  - pintar el esperado en el Z del Cajero;
+  - cambiar la `clave` tras el 409;
+  - quitar el aviso «Abre la caja para cobrar.»;
+  - aceptar la propina sin `tipConfirmed`;
+  - aceptar movimientos con la caja cerrada.
+
+  Cada mutante vivo se informa como hallazgo de cobertura.
+
+### Pruebas automatizadas (existentes y sondas temporales)
+
+- Existentes: `cash.test.ts`, `admin-cash-api.test.ts`, `admin-sales-api.test.ts`, `enhancements.test.ts`, `admin-sales-e2e.test.ts` (casos 1 y 3) y la suite completa.
+- Sondas temporales (`qa-req-f-057-pr3-*`, no se commitean y se borran):
+  - recorrido HTTP del admin por rol con barrido de privacidad del HTML y los logs;
+  - propina y redondeo, comparando servidor, JS opcional en jsdom y API;
+  - idempotencia;
+  - PC-9;
+  - R-T2-2 con HTTP;
+  - axe.
+
+  Un defecto sin cobertura se propone como prueba permanente en el QA Report, sin añadirla.
+
+### Pruebas en navegador
+
+Claude in Chrome sobre los servidores de A-6, en una pestaña nueva:
+
+- capturas a los 3 anchos;
+- medición de desbordamiento;
+- recorrido con teclado y foco;
+- axe con contraste;
+- el JS opcional en vivo y la consola;
+- el enlace «Abre la caja» en otra pestaña (sin seguir enlaces externos);
+- comparación con las capturas de Stitch.
+
+**Si la extensión sigue viendo dos Chrome** (en el PR 2 respondió «Browser 1» y «Browser 2» aunque se cerró uno): no se elige ninguno por cuenta propia. Primero se hace todo lo demás.
+
+- **CA-T2-17** pide expresamente el recorrido por teclado y a 360 px. Si nada más cubre ese criterio, se devuelve `NEEDS_USER_DECISION` con tres opciones:
+  - desconectar la extensión en uno de los dos navegadores o perfiles, porque cerrar una ventana no basta si el otro navegador sigue abierto;
+  - indicar qué navegador usar;
+  - aceptar esa parte como revisión manual del usuario, con la lista de revisión manual del ticket.
+- Con el navegador bloqueado, axe se ejecuta en jsdom (sin contraste) como evidencia parcial.
+
+### Evidencia requerida
+
+- Salidas de R-1.
+- Tabla de F, N, I, P y M con el estado real.
+- Barrido de privacidad: valores buscados y resultado.
+- Comparación del redondeo (servidor, JS y API) con sus casos.
+- Capturas por pantalla y ancho, con `scrollWidth`.
+- axe por pantalla y estado.
+- Tabla de mutantes.
+- PF-1 con sus tres repeticiones y el `EXPLAIN`.
+- Revisión de la documentación con el procedimiento ejecutado.
+- Limpieza comprobada.
+
+### Criterios de aprobación
+
+- CA-T2-2, 3, 4, 6, 8 y 17, PT-2 y PC-5 en PASS con evidencia; CA-T2-17 con navegador o con la decisión del usuario.
+- Ninguna fuga del esperado hacia el Cajero: cualquiera es CRITICAL.
+- Sin defectos BLOCKER ni CRITICAL; los MAJOR, con decisión del usuario.
+- `typecheck`, `lint` y `npm test` en 0. Sin regresión en T1, el PR 1 ni el PR 2.
+- Documentación coherente con lo implementado, y la nota de despliegue verificada.
+
+### Autorizaciones necesarias (cada una por separado; no se heredan de los PR 1 y 2)
+
+- **A-1** Sondas temporales en `restaurante/landing-pages/tests/`: MySQL real, R-T2-2 con HTTP, PC-9 y la vuelta atrás. Se borran al terminar.
+- **A-2** Sondas temporales en `restaurante/api/tests/` y `restaurante/inventory-manager/tests/`: recorrido HTTP, redondeo, jsdom y axe. Se piden aparte porque la regla del agente solo permite `landing-pages/tests/`. Se borran al terminar.
+- **A-3** Bases desechables `restaurante_test_qa_pr3*` en el MySQL de pruebas (127.0.0.1:3307), migradas y borradas al terminar.
+- **A-4** Copia desechable del árbol (clon APFS en el scratchpad) para las mutaciones de R-4. Se borra al terminar.
+- **A-5** `git worktree` de `main` anterior a T2 con `npm ci` (descarga paquetes), para ejecutar la vuelta atrás de `despliegue.md` (D-3) sobre una base de A-3. Se elimina al terminar.
+- **A-6** Servidores locales (`api` e `inventory-manager`; para D-3, también la `api` del worktree) en `127.0.0.1` y puertos libres, contra bases de A-3. Usuarios de prueba de los 5 roles creados por la API y logs capturados al scratchpad. Se detienen al terminar.
+- **A-7** Claude in Chrome: una pestaña nueva sobre los servidores de A-6, cerrada al terminar. Incluye desactivar JavaScript solo para el origen local, si la extensión lo permite, y volver a activarlo. Si sigue viendo dos Chrome, se aplica lo descrito en «Pruebas en navegador».
+- **A-8** axe-core obtenido con `npm pack axe-core` (descarga del registro de npm) en un directorio propio del scratchpad, inyectado en la pestaña de A-7 o en jsdom, y borrado al terminar. No se añade al proyecto.
+
+## QA Report — PR 3
+
+### Ronda
+
+1 (2026-12-10). Rama `feature/REQ-F-057-ventas-caja-pantallas`, sin commit, sobre `main` `356622f`. Autorizaciones aplicadas: solo A-1 a A-8 del plan del PR 3.
+
+### Pruebas ejecutadas
+
+| Prueba | Comando o acción | Resultado real |
+| ------ | ---------------- | -------------- |
+| Regresión completa | `npm run build:css`, `typecheck`, `lint`, `npm test` (desde `restaurante/`) | Todo con código 0. landing-pages: 63 archivos, 1350 pruebas. api: 69 archivos, 935 pruebas. inventory-manager: 22 archivos, 347 pruebas. |
+| Recorrido del admin por HTTP, sin JavaScript (A-2, A-3, A-6) | Sondas temporales `inventory-manager/tests/qa-req-f-057-pr3-*.ts` contra la `api` (127.0.0.1:3291) y el admin (127.0.0.1:3293) reales, con la base desechable `restaurante_test_qa_pr3` y cinco roles | Ver los criterios y los defectos. |
+| Privacidad del Z ciego (P-1 a P-5) | Barrido de las páginas de la Cajera: GET, «Calcular», 422, 409, resultado y reenvío. Busca las 9 cifras secretas del corte X (esperado, ventas y propinas por forma) en 5 formatos | Ninguna cifra esperada en ninguna página de la Cajera. «Esperado» solo sale en la instrucción «Cuenta sin ver lo esperado». La única coincidencia fue un importe que la propia Cajera escribió. |
+| Logs | Búsqueda de notas, motivos, importes y «propina» en los logs de la `api` y del admin | Nada privado. Solo eventos con su id (`cash_opened`, `cash_open_replayed`, `cash_open_conflict`, `cash_movement_added/replayed`, `cash_cut_closed/replayed/conflict` y `sale_cash_closed`) y ningún `level:error`. |
+| Redondeo de la propina | `suggestedTips` contra la regla «mitad hacia arriba», exhaustivo para totales de $0 a $2 000.00 | 600 003 casos y 0 diferencias. $260 da 26/39/52; $25.05 da 2.51/3.76/5.01. |
+| JS opcional | `sale-pos.js` en jsdom sobre el cobro real de Birria ($195) | La propina y el «Por cobrar» coinciden con el servidor: 0 → $195.00; 10 % → $214.50; 15 % → $224.25; 20 % → $234.00; monto libre 12.5 → $207.50. |
+| Accesibilidad (A-8) | axe-core 4.14.1 en jsdom (wcag2a/aa, 21a/aa y best-practice) sobre 18 pantallas o estados de caja y cobro | 0 violaciones y un solo `h1` en cada una. El contraste queda «incompleto» en jsdom. |
+| R-T2-2 (PF-1) | Ventas por HTTP con la caja abierta, 3 repeticiones | 1 cajero (n=40): p50 de 18.7 a 20.2 ms y p95 de 22.9 a 27.9 ms. 5 cajeros (n=60): p50 de 34.3 a 36.1 ms y p95 de 47.6 a 51.2 ms. Corte X: p95 de 13.6 a 18.1 ms. Z frente a 5 ventas en vuelo: el Z da 201 (35.8 ms), las 5 ventas dan 409 y ninguna da 500. `EXPLAIN` usa `ref` sobre `sale_cash_session_id_cash_assignment_status_idx`. |
+| Peso (PF-3) | gzip | `sale-pos.js` pesa 2 074 B y `main.css` del admin 6 621 B. |
+| Despliegue (D-3) | Primera venta sobre la base recién migrada | 409 `CASH_SESSION_CLOSED`. Tras abrir la caja, 201. |
+| Vuelta atrás (A-5, D-4) | Worktree de `main` anterior a T2 (`bd63ba3`) con `npm ci`, y su `api` (`DATABASE_ALLOW_NEWER_SCHEMA=true`) y su admin sobre la base del PR 3, siguiendo `docs/despliegue.md` tal como está escrito | Coincide con lo documentado. Las ventas con Vales se ven como Efectivo y la propina no se ve. `/caja` da 404. Una venta sin caja da 201 con `cash_assignment` NULL. Ningún error. De vuelta al PR 3, las ventas conservan Vales y su propina. |
+| Mutaciones (A-4) | Copia APFS desechable con 8 mutantes | 6 muertos y 2 vivos (ver «Regresión»). |
+| Navegador (A-7) | `tabs_context_mcp` al empezar y antes de la parte visual | Las dos veces había dos Chrome conectados («Browser 1» y «Browser 2»). No elegí ninguno y no se hizo la parte visual. |
+
+### Criterios de aceptación
+
+| CA | Resultado | Evidencia |
+| -- | --------- | --------- |
+| CA-T2-1 | PASS | Doble envío simultáneo de la apertura más una recarga: tres respuestas 303 y una sola sesión. Dos personas con su propio formulario: la segunda recibe 409 «Ya hay una caja abierta… Tu conteo no se guardó», sin cifras. |
+| CA-T2-2 | PASS | Fondo sugerido $1 500 y contados $1 030.50: «Calcular» avisa «Difiere… por -$469.50». Sin nota da 422 con el error en el campo (`aria-invalid` y `aria-describedby`). Con nota, la caja se abre. 10 000 piezas, piezas negativas o decimales, o una denominación inventada: 422. |
+| CA-T2-3 | PASS | Cobro con la caja cerrada: aviso «Abre la caja para cobrar.» y enlace `/caja` con `target=_blank` y `rel=noopener` («Abre la caja (se abre en otra pestaña)»). Al confirmar: 409, la misma `clave`, y conserva el pago y la propina. El gerente abre la caja, la Cajera reintenta y queda una sola venta. |
+| CA-T2-4 | PASS | Venta de $260 por el admin: las opciones son 10 % ($26.00), 15 % ($39.00) y 20 % ($52.00). Efectivo $200 + Tarjeta $80 da 422 «faltan $6.00». Efectivo $200 + Tarjeta $86, con la propina en Tarjeta: total 26000 y propina 2600 en Tarjeta. |
+| CA-T2-6 | PASS | Importe 0 y sin motivo: 422 con los dos errores. Tipo manipulado: 422. Reenvío con la misma clave: un solo movimiento. |
+| CA-T2-7 | **FAIL** | DEF-006. |
+| CA-T2-8 | PASS en privacidad e idempotencia; afectado por DEF-006 | El barrido no encuentra fugas. Dos confirmaciones simultáneas y un reenvío dan un solo Z. Sesión manipulada: 409. Más de 12 importes: 400. Resultado de otra Cajera: 403. |
+| CA-T2-9 | PASS | En el menú, la Cajera solo ve Caja, Entradas y retiros y Corte Z. El Gerente y el Administrador ven además Corte X, Cortes Z, Fuera de corte, Formas de pago y Fondo sugerido. El Editor y Cocina reciben 403. |
+| CA-T2-10 | PASS | PC-9: un Z entre el cobro y su confirmación da 409, la misma clave y nada registrado. Ninguna venta queda fuera de una sesión ni en dos. |
+| CA-T2-13 | PASS | Caja olvidada de ayer: aviso «Caja abierta desde el 09/12/2026: haz el corte» y se sigue vendiendo en esa sesión. |
+| CA-T2-14 | PASS | La captura diferida del Gerente va a `fuera_de_corte` y aparece en «Fuera de corte». La Cajera no tiene `fecha` ni `nota`; si las manipula, 403. |
+| CA-T2-16 | PASS | Regresión completa y vuelta atrás. |
+| CA-T2-17 | PASS por HTTP, sin JavaScript; BLOCKED en navegador | Teclado, foco y 360 px pendientes por los dos Chrome conectados. |
+
+### Defectos encontrados
+
+### DEF-006
+- Severidad: CRITICAL
+- Criterio de aceptación afectado: CA-T2-7 y CA-T2-8 (el Z registra lo contado). En el plan, N-5: un importe inválido en el Z da 422 y no se guarda nada.
+- Descripción: en «Corte Z», un importe contado que no es un número válido en pesos (`1,000.00`, `1 000`, `abc`, `12.345`) se toma como $0 al confirmar. El Z se cierra con un faltante falso y no se puede recontar. «Calcular» sí marca el campo como erróneo, pero no impide confirmar. Causa observada: `pesosOrZero` (`restaurante/inventory-manager/src/controllers/cash.ts`, línea 92) hace `parsePesos(raw) ?? 0`, que convierte el `undefined` de un valor inválido en 0. Por eso las comprobaciones `amount === undefined` (líneas 289 y 347) nunca se cumplen. Su comentario dice «inválido, undefined».
+- Pasos para reproducir: 1) abrir la caja; 2) registrar una venta con Tarjeta de $990; 3) como Cajera, escribir Tarjeta `1,000.00` en `/caja/corte-z` y pulsar «Confirmar corte Z».
+- Resultado esperado: 422 «Escribe un importe en pesos…» en el campo, sin guardar nada.
+- Resultado actual: 303 `/caja/cortes/1?ok=corte`. La Cajera ve «Tarjeta $0.00 ! Faltante $990.00» y el Z guardado tiene `tarjeta contado=0 dif=-99000`. Con `m.vales=abc` pasa lo mismo.
+- Evidencia: sondas `qa-req-f-057-pr3-def.ts` y `qa-req-f-057-pr3-z.ts`. `parsePesos('1,000.00')` devuelve `undefined` y `pesosOrZero` devuelve 0.
+- Impacto: el Z es el registro de cierre y es inmutable. Un error de captura común (la coma de miles) deja un faltante falso permanente a nombre de la Cajera. En «Entradas y retiros», la misma causa convierte `1,000` en 0: la API lo rechaza con un mensaje engañoso («importe mayor que $0») y no guarda nada.
+- Recomendación: un importe inválido en el Z y en los movimientos debe dar 422 en su campo, sin llamar a la API. Conviene una prueba funcional del Z con un importe inválido.
+
+### Regresión
+
+- `npm test` completo en verde (2 632 pruebas). `typecheck` y `lint` en 0. Las ventas de T1 y su detalle no cambian.
+- Mutantes:
+  - M1 (`cashRequired: false` en `server.ts`): MUERTO.
+  - M2 (redondeo +49): MUERTO.
+  - M3 (cambiar «Abre la caja para cobrar.»): **VIVO**.
+  - M4 (propina mayor sin confirmar): MUERTO.
+  - M5 (otra clave tras el 409): MUERTO.
+  - M6 (quitar la exención de la captura diferida): MUERTO.
+  - M7 (movimiento sin comprobar que la sesión bloqueada sigue `abierta`, es decir, en carrera con el Z): **VIVO**.
+  - M9 (el JS ignora la propina sugerida): MUERTO.
+- Los dos vivos no son defectos, son huecos de prueba:
+  - M3: la e2e comprueba el texto del enlace, que ya cubre CA-T2-3.
+  - M7: ninguna prueba cubre un movimiento concurrente con el Z. Es candidata a una prueba de MySQL si el usuario lo decide.
+- No se mutó la vista para que el resultado del Z de la Cajera muestre el esperado: el contrato de la vista «resultado» no lo trae (PR 2). Lo cubre el barrido de privacidad.
+
+### Responsive
+
+Sin comprobar en el navegador por los dos Chrome conectados. Quedan pendientes 360, 768 y 1440 px.
+
+### Accesibilidad
+
+axe da 0 violaciones en 18 estados. Los errores están junto a su campo con `aria-invalid` y `aria-describedby`. El Z indica su estado con texto («Cuadra», «Sobrante» y «Faltante»), no solo con color. El enlace que abre otra pestaña lo dice en su texto. Foco visible, tabulación y contraste quedan pendientes en el navegador.
+
+### UX/UI
+
+Por HTML, la estructura sigue el plan: «Abrir caja» con tablas de billetes y monedas, «Calcular total» y «Abrir caja»; la instrucción del Z ciego; el bloque Venta / Propina / Por cobrar; «Se deja en»; y el «Resultado del corte Z». La comparación visual con Stitch (UI-1 a UI-8) queda pendiente del navegador.
+
+### Performance
+
+R-T2-2 está en el orden de lo que midió el desarrollo. El índice se usa y los assets están dentro del presupuesto del admin.
+
+### SEO
+
+No aplica (admin interno).
+
+### Pendientes de revisión manual
+
+- La lista de «Implementation Result → PR 3».
+- UI-1 a UI-8.
+- Responsive.
+- Teclado y foco.
+- Contraste.
+- Impresión del resultado.
+- El JS en un navegador real.
+
+Se retoman en la revalidación tras corregir DEF-006, si para entonces hay un solo Chrome conectado.
+
+### Resultado final
+
+QA_REJECTED
+
+### Ronda 2
+
+2026-12-10. Revalidación de la corrección de DEF-006 («Correcciones del QA del PR 3 (ronda 1)»). Decisiones del usuario:
+- corrección: «Aprobar y volver a QA (Recomendado)»;
+- sin prueba para M7: «No añadirla (Recomendado)»;
+- parte visual: «Revisión manual mía (Recomendado)».
+
+No se usó Chrome. Autorizaciones usadas: A-2 y A-3 (sondas temporales y la base `restaurante_test_qa_pr3`), A-4 (copia desechable para el mutante) y A-6 (servidores en 127.0.0.1:3291 y 3293).
+
+**Qué cambió desde la ronda 1:** `pesosOrZero` en `inventory-manager/src/controllers/cash.ts` (un importe inválido da `undefined`, el vacío da `null` y «0» da 0) y el caso 3 de `landing-pages/tests/integration/admin-sales-e2e.test.ts`.
+
+#### Pruebas ejecutadas
+
+| Prueba | Resultado real |
+| ------ | -------------- |
+| `build:css`, `typecheck`, `lint` y `npm test` | Todo con código 0. landing-pages: 63 archivos, 1350 pruebas. api: 69 archivos, 935 pruebas. inventory-manager: 22 archivos, 347 pruebas. |
+| Importes inválidos (`1,000.00`, `1 000`, `abc`, `12.345`) en el **Z**: Tarjeta y Vales, con «Calcular» y con «Confirmar» | 16 de 16 dan 422, con `aria-invalid=true`, el valor conservado y «Escribe un importe en pesos…» en el campo. Ningún corte creado y la caja sigue abierta. Después, la misma clave confirma el Z correcto (303), el reenvío lleva al mismo Z y hay un solo corte. |
+| Z con una forma por importe vacía | 422 «Escribe el total contado de Tarjeta» en el campo, con la ayuda «Escribe 0 si no hubo», como se decidió. |
+| Los mismos importes en **Entradas y retiros** | 4 de 4 dan 422 «Escribe un importe en pesos…» en el campo, con el valor conservado. Vacío da 422 «mayor que $0», según lo decidido. Ningún movimiento creado. Después, la misma clave guarda el movimiento y el reenvío no lo duplica (1 movimiento). |
+| Los mismos importes en **«Otras monedas» de la apertura**, con «Calcular» y con «Abrir» | 8 de 8 dan 422 en el campo, con el valor conservado. No se abre ninguna sesión. Después, la misma clave abre la caja (303). |
+| Los mismos importes en el **cobro** (`pago.efectivo`, `recibido` y `propina.libre`) | 12 de 12 dan 422 con su mensaje en el campo y el valor conservado. Ninguna venta creada. Después, la misma clave registra la venta (303 `/ventas/1`). |
+| Privacidad del Z ciego | Busqué las 9 cifras secretas del corte X en 5 formatos en estas páginas de la Cajera: GET, «Calcular», 422 por importe inválido, 422 por vacío, 422 por «Otras monedas», y el resultado. No hay ninguna fuga. |
+| Logs | Ningún importe escrito ni motivo, y ningún `level:error` en la `api` ni en el admin. |
+| Prueba permanente contra su mutante (A-4) | En una copia APFS desechable restauré `return amount ?? 0;` y la e2e falla: espera «Escribe un importe en pesos» y recibe «Escribe un importe mayor que $0…». Mutante MUERTO. |
+
+#### Criterios de aceptación (ronda 2)
+
+- **CA-T2-7: PASS.** Lo contado se guarda tal como se escribe, o el formulario se rechaza.
+- **CA-T2-8: PASS.** Se mantienen la privacidad y la idempotencia.
+- Los demás criterios aplicables siguen en PASS. No se repitieron porque su código no cambió.
+- **CA-T2-17:** el recorrido por HTTP sin JavaScript pasa. Teclado, foco y 360 px quedan para la revisión manual del usuario, por su decisión.
+
+#### Defectos
+
+- **DEF-006: corregido y verificado.**
+- No hay defectos abiertos.
+- M3 y M7 siguen vivos sin prueba, por decisión del usuario.
+
+#### Qué no se repitió y por qué
+
+No cambió el código que comprueban estas pruebas, así que no se repitieron:
+- **Redondeo de la propina:** `sale-schema` no cambió.
+- **JS opcional:** `sale-pos.js` no cambió.
+- **R-T2-2 y `EXPLAIN`:** ni la API ni el dominio cambiaron.
+- **Vuelta atrás con `bd63ba3`:** ni la migración ni `despliegue.md` cambiaron.
+- **axe:** las vistas no cambiaron, y los errores usan el mismo parcial que ya se auditó.
+- **Mutantes M1 a M9:** su código no cambió.
+
+La regresión completa sí se repitió.
+
+#### Pendientes de revisión manual del usuario
+
+Con la `api` y el admin en local, una caja con ventas en varias formas de pago, y como Cajera y como Gerente:
+1. **«Caja → Abrir caja»** (Cajera):
+   - a 360, 768 y 1440 px, sin desplazamiento horizontal (las tablas de billetes y monedas);
+   - tabulación en orden y foco visible en las piezas, «Otras monedas», la nota y los botones;
+   - el aviso de diferencia con el fondo y el error junto a la nota.
+   - Comparar con Stitch `abrir.png` (UI-1 y UI-2).
+2. **«Entradas y retiros»**: el formulario y la lista a 360 px, y el error con `1,000` junto al importe.
+3. **Cobro** (`/ventas/nueva` → cobro):
+   - la propina 10/15/20 % y el monto libre, «Se deja en» y el bloque Venta / Propina / Por cobrar;
+   - la casilla de confirmación de una propina mayor que el total.
+   - Con JavaScript, que la propina y el «Por cobrar» se actualicen al elegir.
+   - Con la caja cerrada, que el aviso «Abre la caja para cobrar.» y su enlace abran otra pestaña.
+   - Comparar con `cobro.png` y `cobro-s.png` (UI-3 a UI-5).
+4. **«Corte Z»** (Cajera):
+   - que no se vea ninguna cifra esperada;
+   - el banner «Cuenta sin ver lo esperado»;
+   - a 360 px;
+   - el teclado;
+   - el error con `1,000.00` en Tarjeta o Vales.
+   - Comparar con `z.png` y `z-s.png` (UI-6 y UI-7).
+5. **Resultado del Z**:
+   - «Cuadra», «Sobrante» y «Faltante» se distinguen sin depender del color;
+   - contraste;
+   - la impresión del navegador (vista previa legible, sin menú) (UI-8).
+6. **Gerente**: corte X, «Cortes Z» y su detalle, «Fuera de corte», «Formas de pago» y «Fondo sugerido», a 360 y 1440 px, con foco y contraste.
+7. **Menú por rol**: la Cajera solo ve Caja, Entradas y retiros y Corte Z.
+
+Las capturas de Stitch están en `/private/tmp/claude-501/s/272227893274/scratchpad/stitch-caja/`, si siguen ahí. Si no, en el proyecto de Stitch del ticket.
+
+#### Resultado final (ronda 2)
+
+QA_APPROVED
+
 ## Historial de cambios
+
+### QA Report del PR 3, ronda 2 (2026-12-10)
+
+senior-qa: DEF-006 corregido y verificado. 40 importes inválidos dan 422 en el Z, los movimientos, la apertura y el cobro, sin guardar nada y sin consumir la clave. La prueba permanente mata a su mutante. La privacidad del Z ciego y la idempotencia siguen bien. La regresión completa está en verde. La parte visual es revisión manual del usuario. Estado: QA_APPROVED.
+
+### Correcciones del QA del PR 3 (2026-12-10)
+
+senior-fullstack (T3): DEF-006 corregido en `pesosOrZero` (un importe inválido da 422 junto a su campo en el Z y en los movimientos, sin guardar nada ni consumir la clave). Prueba funcional en el caso 3 del e2e, verificada contra el mutante. Todas las validaciones en verde. Estado: NEEDS_IMPLEMENTATION_APPROVAL.
+
+### QA Report del PR 3, ronda 1 (2026-12-10)
+
+senior-qa: ejecución del QA Action Plan del PR 3. DEF-006 (CRITICAL): un importe contado inválido en el Z se guarda como $0. Los demás criterios pasan por HTTP, y la revisión visual quedó bloqueada por los dos Chrome conectados. Estado: QA_REJECTED.
+
+### QA Action Plan del PR 3 (2026-12-10)
+
+senior-qa: QA Action Plan del PR 3 (pantallas de la caja, caja obligatoria, cobro con propina y vales, R-T2-2, documentación y despliegue), con las autorizaciones A-1 a A-8 por separado. Estado: NEEDS_QA_PLAN_APPROVAL.
+
+### Implementación del PR 3 (2026-12-10)
+
+senior-fullstack (T2): rama `feature/REQ-F-057-ventas-caja-pantallas` desde `main` (`356622f`), sin commit. Incluye: las pantallas de la caja (abrir, entradas y retiros, Z ciego y resultado); la caja obligatoria para vender (`cashRequired: true` en la `api`, con «Abre la caja» en el cobro); el cobro con propina (radios 10, 15 y 20 % o monto libre, y «Se deja en») y las formas del catálogo (cierra DEF-004); la medición R-T2-2; y la documentación (con la nota O-6 en `despliegue.md`). Desviación de DT-T2-18: se conserva la opción `cashRequired`. build:css, typecheck, lint y npm test en verde. Estado: NEEDS_IMPLEMENTATION_APPROVAL.
 
 ### Commit y Pull Request del PR 2 (2026-12-10)
 

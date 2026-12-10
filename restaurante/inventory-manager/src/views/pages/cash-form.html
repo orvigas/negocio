@@ -1,0 +1,11 @@
+<p><a class="font-semibold text-maiz underline underline-offset-4" href="{{ backHref }}">{{ backLabel }}</a></p>
+      <h1 class="mt-4 font-headline text-3xl font-black tracking-tight break-words uppercase">{{ title }}</h1>
+      {{{ notices }}}
+      <div class="cash-intro mt-4 rounded-lg border border-rim bg-surface p-4">{{{ intro }}}
+      </div>
+      <form id="{{ formId }}" class="cash-form mt-6 space-y-6" method="post" action="{{ action }}" novalidate data-submit-guard>
+        <input type="hidden" name="_csrf" value="{{ csrfToken }}" />{{{ hidden }}}
+        {{{ sections }}}
+        <div class="cash-form__actions flex flex-wrap items-center gap-3">{{{ buttons }}}
+        </div>
+      </form>

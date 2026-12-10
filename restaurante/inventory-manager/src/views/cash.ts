@@ -3,18 +3,21 @@ import {
   CASH_COUNT_MODE_LABELS,
   CASH_METHOD_CASH,
   CASH_METHOD_NAME_MAX,
+  CASH_MOVEMENT_KINDS,
   CASH_MOVEMENT_TYPE_LABELS,
   pesos,
   type CashCutDetailDto,
   type CashCutListResponse,
   type CashCutXResponse,
   type CashFloatResponse,
+  type CashCutResultDto,
   type CashMovementDto,
   type CashOutOfCutResponse,
   type CashSessionManagerDto,
   type PaymentMethodDto,
   type PaymentMethodHistoryResponse,
   type PaymentMethodListResponse,
+  type CashStateResponse,
   type PublicBusinessId,
 } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
@@ -22,6 +25,7 @@ import type { Renderer, SafeHtml } from '@restaurante/web';
 import type { NoticeOptions, PageContext, PageOptions } from './index.ts';
 import { dayText } from './inventory-kardex.ts';
 import { salePath } from './sales.ts';
+import { parsePesos } from './sales-pos.ts';
 
 /**
  * Gestión de la caja en el admin (REQ-F-057, PR 2; solo Administrador y Gerente): corte X de la sesión abierta,
@@ -32,6 +36,10 @@ import { salePath } from './sales.ts';
  */
 
 export const CASH_PATH = '/caja';
+/** Operación de la caja (REQ-F-057, PR 3): apertura, entradas y retiros, y Z ciego. */
+export const CASH_OPEN_PATH = `${CASH_PATH}/apertura`;
+export const CASH_MOVEMENTS_PATH = `${CASH_PATH}/movimientos`;
+export const CASH_Z_PATH = `${CASH_PATH}/corte-z`;
 export const CASH_X_PATH = `${CASH_PATH}/corte-x`;
 export const CASH_CUTS_PATH = `${CASH_PATH}/cortes`;
 export const CASH_OUT_OF_CUT_PATH = `${CASH_PATH}/fuera-de-corte`;
@@ -51,6 +59,56 @@ const SELECTABLE_MODES = ['importe', 'sin_conteo'] as const;
 export const differenceText = (cents: number | null): string => (cents === null ? 'Sin conteo' : cents === 0 ? 'Cuadra' : cents > 0 ? `Sobrante ${pesos(cents)}` : `Faltante ${pesos(-cents)}`);
 const denominationText = (line: { kind: string; denominationCents: number | null }): string =>
   line.kind === 'otras' || line.denominationCents === null ? 'Otras monedas' : `${line.kind === 'billete' ? 'Billete' : 'Moneda'} de ${pesos(line.denominationCents)}`;
+
+/** Campos del conteo: piezas por denominación (`d.billete-100000`), otras monedas en pesos y totales por importe. */
+export const denominationField = (key: string): string => `d.${key}`;
+export const OTHER_COINS_FIELD = 'otras';
+export const countAmountField = (code: string): string => `m.${code}`;
+export const CASH_NOTE_FIELD = 'nota';
+export const MOVEMENT_TYPE_FIELD = 'tipo';
+export const MOVEMENT_AMOUNT_FIELD = 'importe';
+export const MOVEMENT_REASON_FIELD = 'motivo';
+const CASH_TEXT_MAX = 400;
+const MAX_PIECES = 9_999;
+
+type Denomination = CashStateResponse['denominations'][number];
+
+/** «$1,000», «$0.50»: el valor de una denominación como se lee en la caja. */
+const denominationLabel = (cents: number): string => (cents % 100 === 0 ? `$${(cents / 100).toLocaleString('es-MX')}` : `$${(cents / 100).toFixed(2)}`);
+
+/**
+ * Conteo escrito en el formulario (sin JavaScript, el servidor calcula subtotales y total; ajustes 4 y 6 del diseño).
+ * Un campo vacío vale 0; un valor que no es un número válido deja su error junto al campo y no suma.
+ */
+export function readCountFields(values: Readonly<Record<string, string>>, denominations: readonly Denomination[]): { pieces: Record<string, number>; otherCents: number; totalCents: number; subtotals: Map<string, number>; errors: Record<string, string> } {
+  const pieces: Record<string, number> = {};
+  const subtotals = new Map<string, number>();
+  const errors: Record<string, string> = {};
+  let totalCents = 0;
+  for (const denomination of denominations) {
+    const name = denominationField(denomination.key);
+    const text = (values[name] ?? '').trim();
+    if (text === '') continue;
+    if (!/^\d{1,4}$/.test(text) || Number(text) > MAX_PIECES) {
+      errors[name] = `Escribe un número entero de piezas, de 0 a ${MAX_PIECES.toLocaleString('es-MX')}.`;
+      continue;
+    }
+    const count = Number(text);
+    if (count === 0) continue;
+    pieces[denomination.key] = count;
+    subtotals.set(name, count * denomination.cents);
+    totalCents += count * denomination.cents;
+  }
+  const other = parsePesos(values[OTHER_COINS_FIELD]);
+  let otherCents = 0;
+  if (other === undefined) errors[OTHER_COINS_FIELD] = 'Escribe el importe en pesos, por ejemplo 12.50.';
+  else if (other !== null) {
+    otherCents = other;
+    subtotals.set(OTHER_COINS_FIELD, other);
+    totalCents += other;
+  }
+  return { pieces, otherCents, totalCents, subtotals, errors };
+}
 
 export interface PaymentMethodFormValues {
   name: string;
@@ -173,7 +231,251 @@ export function createCashViews({ render, join, attrs, page, notice, errorSummar
       : empty('Sin entradas, retiros ni pagos de propinas.');
   const countTable = (id: string, caption: string, lines: CashSessionManagerDto['openCount']) =>
     table(id, caption, ['Denominación', ['Piezas', 'text-right'], ['Importe', 'text-right']], lines.filter((line) => line.amountCents > 0).map((line) => row([cell(denominationText(line)), cell(line.kind === 'otras' ? '—' : String(line.pieces), RIGHT), cell(pesos(line.amountCents), RIGHT)])));
+  const textarea = (name: string, label: string, value: string, error: string | undefined, help: string) => {
+    const field = describe(name, help, error);
+    return render('partials/field-textarea', { ...field, label, optional: '', value, attrs: attrs([['maxlength', CASH_TEXT_MAX], ...field.aria]) });
+  };
+  const primary = (value: string, label: string, busy: string) => render('partials/cash-submit', { value, label, busy });
+  const secondary = (value: string, label: string) => render('partials/submit-secondary', { value, label });
+  const group = (id: string, title: string, content: SafeHtml) => render('partials/cash-group', { id, title, content });
+  const totalBlock = (label: string, cents: number) => render('partials/cash-total', { label, total: pesos(cents) });
+  /** Lista de errores con enlace a cada campo (una sola alerta con foco). */
+  const errorList = (errors: Record<string, string>, labels: Readonly<Record<string, string>>) =>
+    errorSummary(
+      errors,
+      Object.keys(errors)
+        .filter((name) => labels[name] !== undefined)
+        .map((name) => ({ name, label: labels[name] ?? '' })),
+    );
+
+  /** Tablas del conteo por denominación (billetes, monedas y «Otras monedas»), con subtotales del servidor. */
+  function countTables(denominations: readonly Denomination[], values: Readonly<Record<string, string>>, errors: Record<string, string>, subtotals: ReadonlyMap<string, number>): SafeHtml {
+    const rowOf = (name: string, label: string, srPrefix: string, unit: string, inputmode: string) => {
+      const id = fieldId(name);
+      const error = errors[name];
+      return render('partials/cash-count-row', {
+        id,
+        name,
+        label,
+        srPrefix,
+        unit,
+        value: values[name] ?? '',
+        attrs: attrs([
+          ['inputmode', inputmode],
+          ['aria-invalid', error ? 'true' : undefined],
+          ['aria-describedby', error ? `${id}-error` : undefined],
+        ]),
+        error: error ? render('partials/field-error', { id: `${id}-error`, message: error }) : none(),
+        subtotal: pesos(subtotals.get(name) ?? 0),
+      });
+    };
+    const rows = (kind: 'billete' | 'moneda') =>
+      denominations.filter((entry) => entry.kind === kind).map((entry) => rowOf(denominationField(entry.key), denominationLabel(entry.cents), kind === 'billete' ? 'Piezas de billetes de ' : 'Piezas de monedas de ', 'pza', 'numeric'));
+    return join([
+      render('partials/cash-count-table', { caption: 'Billetes', rows: join(rows('billete')) }),
+      render('partials/cash-count-table', { caption: 'Monedas', rows: join([...rows('moneda'), rowOf(OTHER_COINS_FIELD, 'Otras monedas', 'Importe en pesos de ', '$', 'decimal')]) }),
+    ]);
+  }
+  /** Etiquetas de los campos del conteo para el resumen de errores. */
+  const countLabels = (denominations: readonly Denomination[]): Record<string, string> => ({
+    ...Object.fromEntries(denominations.map((entry) => [denominationField(entry.key), `${entry.kind === 'billete' ? 'Billetes' : 'Monedas'} de ${denominationLabel(entry.cents)}`])),
+    [OTHER_COINS_FIELD]: 'Otras monedas',
+  });
+
   return {
+    /**
+     * Abrir caja (RF-T2-3, PT-3; diseño aprobado en Stitch): conteo del fondo por denominación con el fondo sugerido a
+     * la vista, total contado calculado en el servidor («Calcular total») y la nota obligatoria si difiere.
+     */
+    cashOpen({ context, state, values, requestId, errors = {}, notices = [] }: { context: PageContext; state: CashStateResponse; values: Readonly<Record<string, string>>; requestId: string; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+      const count = readCountFields(values, state.denominations);
+      const allErrors = { ...count.errors, ...errors };
+      const difference = count.totalCents - state.suggestedFloatCents;
+      const labels = { ...countLabels(state.denominations), [CASH_NOTE_FIELD]: 'Nota' };
+      const summary = errorList(allErrors, labels);
+      const differenceNotice =
+        difference === 0
+          ? none()
+          : notice({ tone: 'warning', title: `Difiere del fondo sugerido por ${difference < 0 ? '-' : '+'}${pesos(Math.abs(difference))}: escribe una nota.`, paragraphs: [`Contaste ${pesos(count.totalCents)} y el fondo sugerido es ${pesos(state.suggestedFloatCents)}.`] });
+      return page({
+        title: 'Abrir caja',
+        context,
+        section: 'cash-session',
+        body: render('pages/cash-form', {
+          backHref: CASH_PATH,
+          backLabel: 'Volver a la caja',
+          title: 'Abrir caja',
+          notices: join([...(summary ? [summary] : []), ...notices, ...generalErrors(allErrors, Object.keys(labels))]),
+          intro: paragraph(`Cuenta el fondo con el que empieza la caja. Fondo sugerido: ${pesos(state.suggestedFloatCents)}.`),
+          formId: 'cash-open-form',
+          action: CASH_OPEN_PATH,
+          csrfToken: context.csrfToken,
+          hidden: render('partials/hidden', { name: 'clave', value: requestId }),
+          sections: join([
+            group('cash-open-count', 'Fondo contado', countTables(state.denominations, values, allErrors, count.subtotals)),
+            totalBlock('Total contado', count.totalCents),
+            differenceNotice,
+            textarea(CASH_NOTE_FIELD, 'Nota (obligatoria si difiere del fondo sugerido)', values[CASH_NOTE_FIELD] ?? '', allErrors[CASH_NOTE_FIELD], `Por ejemplo, de qué denominaciones faltó cambio. Máximo ${CASH_TEXT_MAX} caracteres.`),
+          ]),
+          buttons: join([secondary('review', 'Calcular total'), primary('open', 'Abrir caja', 'Abriendo…')]),
+        }),
+      });
+    },
+
+    /** Caja abierta: quién y cuándo, el aviso de caja olvidada (PC-4) y las operaciones del turno. Sin cifras (DT-T2-17). */
+    cashSession({ context, state, manager, notices = [] }: { context: PageContext; state: CashStateResponse; manager: boolean; notices?: SafeHtml[] }): SafeHtml {
+      const session = state.session;
+      const stale = state.staleSince ? [notice({ tone: 'warning', title: `Caja abierta desde el ${dayText(state.staleSince)}: haz el corte.`, paragraphs: ['Se sigue vendiendo en esta caja hasta que alguien confirme su corte Z.'] })] : [];
+      return page({
+        title: 'Caja',
+        context,
+        section: 'cash-session',
+        body: render('pages/inventory-detail', {
+          backHref: '/',
+          backLabel: 'Volver al inicio',
+          eyebrow: 'Caja',
+          title: 'Caja abierta',
+          subtitle: session ? `Abierta el ${displayDate(session.openedAt)} por ${session.openedBy}.` : '',
+          actions: join([actionLink(CASH_MOVEMENTS_PATH, 'Entradas y retiros'), actionLink(CASH_Z_PATH, 'Hacer el corte Z'), ...(manager ? [actionLink(CASH_X_PATH, 'Ver el corte X')] : [])]),
+          buttons: none(),
+          notices: join([...notices, ...stale]),
+          sections: section('cash-session-facts', 'Sesión', dataRows(session ? [['Fecha del negocio', dayText(session.businessDate)], ['Abierta', `${displayDate(session.openedAt)} por ${session.openedBy}`]] : [])),
+        }),
+      });
+    },
+
+    /** Entradas, retiros y pagos de propinas de la caja abierta (RF-T2-5, PT-7): el alta y la lista, sin totales. */
+    cashMovements({ context, movements, values, requestId, errors = {}, notices = [] }: { context: PageContext; movements: readonly CashMovementDto[]; values: Readonly<Record<string, string>>; requestId: string; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+      const labels = { [MOVEMENT_TYPE_FIELD]: 'Tipo', [MOVEMENT_AMOUNT_FIELD]: 'Importe', [MOVEMENT_REASON_FIELD]: 'Motivo' };
+      const summary = errorList(errors, labels);
+      const type = values[MOVEMENT_TYPE_FIELD] ?? 'entrada';
+      const form = join([
+        render('partials/hidden', { name: '_csrf', value: context.csrfToken }),
+        render('partials/hidden', { name: 'clave', value: requestId }),
+        render('partials/fieldset', {
+          legend: 'Registrar un movimiento',
+          intro: none(),
+          fields: join([
+            select(MOVEMENT_TYPE_FIELD, 'Tipo', CASH_MOVEMENT_KINDS.map((kind) => option(kind, CASH_MOVEMENT_TYPE_LABELS[kind], type)), errors[MOVEMENT_TYPE_FIELD], 'Entrada: efectivo que se agrega. Retiro: efectivo que sale. Pago de propinas: lo que se reparte al personal.'),
+            input(MOVEMENT_AMOUNT_FIELD, 'Importe (pesos)', values[MOVEMENT_AMOUNT_FIELD] ?? '', errors[MOVEMENT_AMOUNT_FIELD], 'Mayor que 0, por ejemplo 200 o 200.50.', [['inputmode', 'decimal'], ['autocomplete', 'off'], ['required', true]]),
+            textarea(MOVEMENT_REASON_FIELD, 'Motivo', values[MOVEMENT_REASON_FIELD] ?? '', errors[MOVEMENT_REASON_FIELD], `Obligatorio. Máximo ${CASH_TEXT_MAX} caracteres. Un movimiento no se puede cambiar después.`),
+          ]),
+        }),
+        primary('save', 'Registrar movimiento', 'Registrando…'),
+      ]);
+      return page({
+        title: 'Entradas y retiros',
+        context,
+        section: 'cash-movements',
+        body: render('pages/inventory-detail', {
+          backHref: CASH_PATH,
+          backLabel: 'Volver a la caja',
+          eyebrow: 'Caja',
+          title: 'Entradas y retiros',
+          subtitle: 'Efectivo que entra o sale de la caja abierta, fuera de las ventas.',
+          actions: none(),
+          buttons: none(),
+          notices: join([...(summary ? [summary] : []), ...notices, ...generalErrors(errors, Object.keys(labels))]),
+          sections: join([
+            section('cash-movement-new', 'Nuevo movimiento', render('partials/cash-form', { action: CASH_MOVEMENTS_PATH, content: form })),
+            section('cash-movement-list', 'Movimientos de esta caja', movementsTable('cash-movement-list-caption', movements)),
+          ]),
+        }),
+      });
+    },
+
+    /**
+     * Corte Z ciego (RF-T2-9, CA-T2-8; diseño aprobado en Stitch): el conteo de cada forma que se cuenta, sin lo esperado.
+     * El total contado lo calcula el servidor («Calcular total»); al confirmar no se puede recontar.
+     */
+    cashClose({ context, state, values, requestId, errors = {}, notices = [] }: { context: PageContext; state: CashStateResponse; values: Readonly<Record<string, string>>; requestId: string; errors?: Record<string, string>; notices?: SafeHtml[] }): SafeHtml {
+      const session = state.session;
+      const count = readCountFields(values, state.denominations);
+      const amountErrors: Record<string, string> = {};
+      let amountsTotal = 0;
+      const others = state.countMethods.filter((method) => method.code !== CASH_METHOD_CASH && method.countMode === 'importe');
+      for (const method of others) {
+        const name = countAmountField(method.code);
+        const amount = parsePesos(values[name]);
+        if (amount === undefined) amountErrors[name] = 'Escribe un importe en pesos, por ejemplo 860 o 860.50.';
+        else amountsTotal += amount ?? 0;
+      }
+      const allErrors = { ...count.errors, ...amountErrors, ...errors };
+      const labels = { ...countLabels(state.denominations), ...Object.fromEntries(others.map((method) => [countAmountField(method.code), `Total contado en ${method.name}`])) };
+      const summary = errorList(allErrors, labels);
+      const methodGroups = others.map((method, index) =>
+        group(
+          `cash-z-${method.code}`,
+          `${index + 2}. ${method.name}`,
+          input(countAmountField(method.code), `Total contado en ${method.name} (pesos)`, values[countAmountField(method.code)] ?? '', allErrors[countAmountField(method.code)], 'Por ejemplo, el total del cierre de la terminal o de los vales recibidos. Escribe 0 si no hubo.', [
+            ['inputmode', 'decimal'],
+            ['autocomplete', 'off'],
+          ]),
+        ),
+      );
+      return page({
+        title: 'Corte Z ciego',
+        context,
+        section: 'cash-z',
+        body: render('pages/cash-form', {
+          backHref: CASH_PATH,
+          backLabel: 'Volver a la caja',
+          title: 'Corte Z ciego',
+          notices: join([...(summary ? [summary] : []), ...notices, ...generalErrors(allErrors, Object.keys(labels))]),
+          intro: join([
+            paragraph('Cuenta sin ver lo esperado. Al confirmar verás la diferencia y no podrás recontar.'),
+            ...(session ? [paragraph(`Caja del ${dayText(session.businessDate)}, abierta por ${session.openedBy}. Las formas que no se cuentan (por ejemplo, Transferencia) no aparecen aquí.`)] : []),
+          ]),
+          formId: 'cash-z-form',
+          action: CASH_Z_PATH,
+          csrfToken: context.csrfToken,
+          hidden: join([render('partials/hidden', { name: 'sesion', value: String(session?.id ?? '') }), render('partials/hidden', { name: 'clave', value: requestId })]),
+          sections: join([
+            group('cash-z-efectivo', '1. Efectivo', join([countTables(state.denominations, values, allErrors, count.subtotals), totalBlock('Subtotal de efectivo', count.totalCents)])),
+            ...methodGroups,
+            totalBlock('Total contado', count.totalCents + amountsTotal),
+          ]),
+          buttons: join([secondary('review', 'Calcular total'), primary('confirm', 'Confirmar corte', 'Confirmando…')]),
+        }),
+      });
+    },
+
+    /** Resultado del Z para quien lo confirmó (RF-T2-9, PT-7): contado y diferencia por forma, con texto. Sin imprimir. */
+    cashCutResult({ context, result, notices = [] }: { context: PageContext; result: CashCutResultDto; notices?: SafeHtml[] }): SafeHtml {
+      const rows = result.lines.map((line) =>
+        render('partials/cash-result-row', {
+          name: line.methodName,
+          counted: pesos(line.countedCents),
+          difference: differenceText(line.differenceCents),
+          icon: line.differenceCents === 0 ? '✓' : '!',
+          toneClass: line.differenceCents === 0 ? 'text-crema' : line.differenceCents < 0 ? 'text-error' : 'text-maiz',
+        }),
+      );
+      return page({
+        title: 'Resultado del corte Z',
+        context,
+        section: 'cash-z',
+        body: render('pages/inventory-detail', {
+          backHref: CASH_PATH,
+          backLabel: 'Volver a la caja',
+          eyebrow: 'Caja',
+          title: 'Resultado del corte Z',
+          subtitle: `Caja del ${dayText(result.businessDate)}. Confirmado el ${displayDate(result.closedAt)} por ${result.closedBy}.`,
+          actions: none(),
+          buttons: none(),
+          notices: join(notices),
+          sections: section(
+            'cash-result',
+            'Contado y diferencia',
+            join([
+              table('cash-result-caption', 'Contado y diferencia por forma de pago', ['Forma de pago', ['Contado', 'text-right'], 'Diferencia'], rows),
+              paragraph('La caja quedó cerrada. Para volver a vender, abre la caja de nuevo.'),
+            ]),
+          ),
+        }),
+      });
+    },
+
     /** Corte X (RF-T2-8): lectura de la sesión abierta, sin cerrarla; o el aviso de que la caja está cerrada. */
     cashCutX({ context, data, staleSince }: { context: PageContext; data: CashCutXResponse | null; staleSince: string | null }): SafeHtml {
       const title = 'Corte X';
@@ -243,7 +545,7 @@ export function createCashViews({ render, join, attrs, page, notice, errorSummar
     },
 
     /** Detalle de un Z (RF-T2-10): copia fija, conteo, movimientos, desglose y anexo con el esperado recalculado. */
-    cashCutDetail({ context, data }: { context: PageContext; data: CashCutDetailDto }): SafeHtml {
+    cashCutDetail({ context, data, notices = [] }: { context: PageContext; data: CashCutDetailDto; notices?: SafeHtml[] }): SafeHtml {
       const { session, cut, movements, annex } = data;
       const title = `Corte Z del ${dayText(session.businessDate)}`;
       const annexBlock =
@@ -282,7 +584,7 @@ export function createCashViews({ render, join, attrs, page, notice, errorSummar
         subtitle: `Cerrado el ${displayDate(cut.closedAt)} por ${cut.closedBy}.`,
         actions: none(),
         buttons: none(),
-        notices: none(),
+        notices: join(notices),
         sections: join([
           section('cash-cut-lines', 'Contado y diferencias', linesTable('cash-cut-lines-caption', 'Esperado, contado y diferencia por forma de pago', cut.lines, true)),
           section('cash-cut-figures', 'Resumen', dataRows(figureFacts(cut))),

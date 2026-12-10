@@ -1,4 +1,5 @@
 import type { BusinessId } from '../shared/index.ts';
+import type { CashAssignment } from './cash-schema.ts';
 
 /**
  * Ventas (REQ-F-056, E2 T1): tipos guardados, listas cerradas y límites. Importes en centavos (enteros),
@@ -9,11 +10,11 @@ export const SALE_STATUSES = Object.freeze(['vigente', 'anulada'] as const);
 export type SaleStatus = (typeof SALE_STATUSES)[number];
 export const SALE_STATUS_LABELS: Readonly<Record<SaleStatus, string>> = Object.freeze({ vigente: 'Vigente', anulada: 'Anulada' });
 
-/** Formas de pago (RF-3, P-5). */
-export const PAYMENT_METHODS = Object.freeze(['efectivo', 'tarjeta', 'transferencia'] as const);
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
-export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = Object.freeze({ efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' });
-export const isPaymentMethod = (value: unknown): value is PaymentMethod => typeof value === 'string' && (PAYMENT_METHODS as readonly string[]).includes(value);
+/**
+ * Forma de pago: el código de una forma del catálogo `payment_method` (REQ-F-057, DT-T2-1 y DT-T2-2). La lista
+ * ya no es cerrada: la valida la venta contra las formas activas (cash-schema.ts).
+ */
+export type PaymentMethod = string;
 
 /** Motivo de una línea «Sin descuento» (RF-5, DT-6). */
 export const NO_DISCOUNT_REASONS = Object.freeze(['sin_enlace', 'sin_receta', 'articulo_inactivo'] as const);
@@ -28,10 +29,9 @@ export const NO_DISCOUNT_REASON_LABELS: Readonly<Record<NoDiscountReason, string
 export const SALE_LINK_ACTIONS = Object.freeze(['crear', 'cambiar', 'quitar'] as const);
 export type SaleLinkAction = (typeof SALE_LINK_ACTIONS)[number];
 
-/** Límites (DT-12 y DT-13). */
+/** Límites (DT-12 y DT-13; los pagos, DT-T2-3 de REQ-F-057: `PAYMENT_METHOD_MAX_ACTIVE`). */
 export const SALE_MAX_LINES = 30;
 export const SALE_LINE_MAX_QUANTITY = 99;
-export const SALE_MAX_PAYMENTS = PAYMENT_METHODS.length;
 export const SALE_NOTE_MAX = 400;
 /** Mayor total de una venta en centavos (cabe en INT con margen). */
 export const SALE_MAX_TOTAL_CENTS = 100_000_000;
@@ -137,7 +137,16 @@ export interface Sale {
   cancelledByName: string | null;
   cancelDocumentId: number | null;
   lines: SaleLine[];
+  /** Suman `totalCents + tipCents` (RF-T2-6). */
   payments: SalePayment[];
+  /** Propina (REQ-F-057, RF-T2-6): aparte del total, del costo y del inventario (RN-T2-3). */
+  tipCents: number;
+  /** Forma de pago de la propina; null sin propina. */
+  tipMethod: PaymentMethod | null;
+  /** Sesión de caja (DT-T2-7); null en `fuera_de_corte` y en las ventas anteriores a la caja. */
+  cashSessionId: number | null;
+  /** null: anterior a la caja (PT-1). */
+  cashAssignment: CashAssignment | null;
 }
 
 export type NewSale = Omit<Sale, 'id'>;

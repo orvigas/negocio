@@ -17,23 +17,20 @@ import {
 } from '../inventory/index.ts';
 import { getWeekday } from '../schedule/index.ts';
 import { BUSINESS, isBusinessId, type BusinessId } from '../shared/index.ts';
-import { SaleAlreadyCancelledError, SaleForbiddenError, SaleKeyReusedError, SaleNotFoundError, SalePriceChangedError, SaleValidationError, type SaleFieldErrors } from './errors.ts';
-import { planSale, type SaleLinePlan, type SalePlan, type SalePlanRequestLine } from './sale-plan.ts';
+import { PAYMENT_METHOD_MAX_ACTIVE, isPaymentMethodCode, type CashAssignment, type PaymentMethodRecord } from './cash-schema.ts';
 import {
-  PAYMENT_METHOD_LABELS,
-  SALE_LINE_MAX_QUANTITY,
-  SALE_MAX_LINES,
-  SALE_MAX_PAYMENTS,
-  SALE_MAX_TOTAL_CENTS,
-  SALE_NOTE_MAX,
-  SALE_STATUSES,
-  isPaymentMethod,
-  type PaymentMethod,
-  type Sale,
-  type SalePayment,
-  type SaleStatus,
-  type SaleUnit,
-} from './sale-schema.ts';
+  CashClosedDuringSaleError,
+  CashSessionClosedError,
+  SaleAlreadyCancelledError,
+  SaleForbiddenError,
+  SaleKeyReusedError,
+  SaleNotFoundError,
+  SalePriceChangedError,
+  SaleValidationError,
+  type SaleFieldErrors,
+} from './errors.ts';
+import { planSale, type SaleLinePlan, type SalePlan, type SalePlanRequestLine } from './sale-plan.ts';
+import { SALE_LINE_MAX_QUANTITY, SALE_MAX_LINES, SALE_MAX_TOTAL_CENTS, SALE_NOTE_MAX, SALE_STATUSES, type Sale, type SalePayment, type SaleStatus, type SaleUnit } from './sale-schema.ts';
 import { saleUnitsOf } from './sale-units.ts';
 import type { PendingLineRow, SalesStore, SalesStoreReader, SalesStoreTx } from './sales-store.ts';
 
@@ -48,6 +45,12 @@ import type { PendingLineRow, SalesStore, SalesStoreReader, SalesStoreTx } from 
  *   5. calcula el descuento (sale-plan.ts) y comprueba el total esperado (DT-7) y los pagos (RN-2);
  *   6. toma el folio (último candado, DT-1), escribe el documento `venta` si hay alguna salida (DT-4) y la venta.
  * Nunca se bloquea una venta por existencias, enlace o receta (RF-5, RN-4).
+ *
+ * Caja (REQ-F-057): antes del plan, la venta valida sus pagos contra las formas activas (DT-T2-3) y toma un
+ * candado compartido sobre la sesión abierta (DT-T2-8): las ventas no se esperan entre sí, pero un Z espera a
+ * las que están en curso. Si la sesión se cerró mientras tanto, la venta se rechaza sin escribir nada (PC-9).
+ * Con `cashRequired: false` (PR 1 y PR 2, DT-T2-18) se vende sin caja, como en T1. La captura diferida va a la
+ * sesión, al anexo de un Z o a «Fuera de corte» (PC-8). La propina va aparte del total (RF-T2-6).
  *
  * El dominio no conoce los roles: la API decide los permisos y pasa `canManage` (captura diferida, DA-6).
  */
@@ -72,6 +75,10 @@ export interface SaleInput {
   /** Captura diferida (DA-6): `AAAA-MM-DDTHH:MM` en BUSINESS_TIMEZONE. Solo con `canManage`. */
   soldAt?: unknown;
   lateNote?: unknown;
+  /** Propina (REQ-F-057, RF-T2-6): `{ amountCents, method }`. */
+  tip?: unknown;
+  /** Confirma una propina mayor que el total (PC-6). */
+  tipConfirmed?: unknown;
 }
 
 export interface SaleListFilterInput {
@@ -184,12 +191,26 @@ interface ParsedSale {
   expectedTotalCents: number | null;
   soldAt: Date | null;
   lateNote: string | null;
+  tipCents: number;
+  tipMethod: string | null;
+  tipConfirmed: boolean;
 }
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) => (entry instanceof Date ? entry.toISOString() : entry));
 const hashOf = (input: ParsedSale): string => createHash('sha256').update(canonical({ type: 'venta', input })).digest('hex');
 
-export function createSaleRepository({ store, timeZone, now = () => new Date() }: { store: SalesStore; timeZone: string; now?: () => Date }): SaleRepository {
+export function createSaleRepository({
+  store,
+  timeZone,
+  now = () => new Date(),
+  cashRequired = false,
+}: {
+  store: SalesStore;
+  timeZone: string;
+  now?: () => Date;
+  /** D-T2-2: exige la caja abierta para vender. Se enciende en el PR 3 de REQ-F-057 (DT-T2-18). */
+  cashRequired?: boolean;
+}): SaleRepository {
   if (!store) throw new TypeError('createSaleRepository requiere un store');
   if (typeof timeZone !== 'string' || timeZone === '') throw new TypeError('createSaleRepository requiere la zona horaria del negocio');
 
@@ -240,28 +261,108 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
     });
   }
 
+  /** Pagos (DT-T2-3): de 1 a PAYMENT_METHOD_MAX_ACTIVE; las formas activas se comprueban en la transacción. */
   function readPayments(raw: unknown, errors: SaleFieldErrors): SalePayment[] {
     if (!Array.isArray(raw) || raw.length === 0) {
       errors.payments = 'Registra al menos un pago.';
       return [];
     }
-    if (raw.length > SALE_MAX_PAYMENTS) {
-      errors.payments = `Como máximo ${SALE_MAX_PAYMENTS} pagos, uno por forma de pago.`;
+    if (raw.length > PAYMENT_METHOD_MAX_ACTIVE) {
+      errors.payments = `Como máximo ${PAYMENT_METHOD_MAX_ACTIVE} pagos, uno por forma de pago.`;
       return [];
     }
-    const seen = new Set<PaymentMethod>();
     const payments: SalePayment[] = [];
     for (const [index, entry] of (raw as unknown[]).entries()) {
       const payment = isRecord(entry) ? entry : {};
-      if (!isPaymentMethod(payment.method)) errors[`payments.${index}.method`] = 'Elige la forma de pago.';
-      else if (seen.has(payment.method)) errors[`payments.${index}.method`] = `Ya hay un pago en ${PAYMENT_METHOD_LABELS[payment.method]}: súmalo en uno solo.`;
+      if (!isPaymentMethodCode(payment.method)) errors[`payments.${index}.method`] = 'Elige la forma de pago.';
       const amountCents = readCents(payment.amountCents, `payments.${index}.amount`, 'Escribe un importe mayor que 0.', errors);
-      if (isPaymentMethod(payment.method) && amountCents !== null) {
-        seen.add(payment.method);
-        payments.push({ method: payment.method, amountCents });
-      }
+      if (isPaymentMethodCode(payment.method) && amountCents !== null) payments.push({ method: payment.method, amountCents });
     }
     return payments;
+  }
+
+  /** Propina opcional (RF-T2-6): importe ≥ 0 y la forma en que se deja; 0 equivale a sin propina. */
+  function readTip(input: SaleInput, errors: SaleFieldErrors): Pick<ParsedSale, 'tipCents' | 'tipMethod' | 'tipConfirmed'> {
+    const tipConfirmed = input.tipConfirmed === true;
+    if (!isBlank(input.tipConfirmed) && typeof input.tipConfirmed !== 'boolean') errors.tipConfirmed = 'Debe ser sí o no.';
+    if (isBlank(input.tip)) return { tipCents: 0, tipMethod: null, tipConfirmed };
+    if (!isRecord(input.tip)) {
+      errors.tip = 'Propina no válida.';
+      return { tipCents: 0, tipMethod: null, tipConfirmed };
+    }
+    const raw = input.tip.amountCents;
+    const zero = raw === 0 || (typeof raw === 'string' && /^0+$/.test(raw.trim()));
+    const amount = zero ? 0 : readCents(raw, 'tip.amount', 'Escribe una propina de 0 o más.', errors);
+    if (amount === 0) return { tipCents: 0, tipMethod: null, tipConfirmed };
+    if (!isPaymentMethodCode(input.tip.method)) {
+      errors['tip.method'] = 'Elige con qué forma de pago se deja la propina.';
+      return { tipCents: 0, tipMethod: null, tipConfirmed };
+    }
+    return { tipCents: amount ?? 0, tipMethod: input.tip.method, tipConfirmed };
+  }
+
+  /** DT-T2-3: cada pago es de una forma activa y distinta de las demás. */
+  function checkPayments(parsed: ParsedSale, methods: readonly PaymentMethodRecord[]): void {
+    const active = new Map(methods.filter((method) => method.active).map((method) => [method.code, method]));
+    const errors: SaleFieldErrors = {};
+    const seen = new Set<string>();
+    for (const [index, payment] of parsed.payments.entries()) {
+      const method = active.get(payment.method);
+      if (!method) errors[`payments.${index}.method`] = 'Esa forma de pago no existe o no está activa: elige otra.';
+      else if (seen.has(payment.method)) errors[`payments.${index}.method`] = `Ya hay un pago en ${method.name}: súmalo en uno solo.`;
+      seen.add(payment.method);
+    }
+    fail(errors);
+  }
+
+  /** RF-T2-6, PT-4 y PC-6: los pagos suman total + propina; la propina va en una forma pagada y no la supera. */
+  function checkTotals(parsed: ParsedSale, totalCents: number, methods: readonly PaymentMethodRecord[]): void {
+    const paid = parsed.payments.reduce((sum, payment) => sum + payment.amountCents, 0);
+    const due = totalCents + parsed.tipCents;
+    if (paid !== due) {
+      const difference = paid - due;
+      const what = parsed.tipCents > 0 ? `el total más la propina es ${pesosText(due)}` : `el total es ${pesosText(totalCents)}`;
+      throw new SaleValidationError({ payments: `Los pagos suman ${pesosText(paid)} y ${what}: ${difference < 0 ? `faltan ${pesosText(-difference)}` : `sobran ${pesosText(difference)}`}.` });
+    }
+    if (parsed.tipMethod === null) return;
+    const payment = parsed.payments.find((entry) => entry.method === parsed.tipMethod);
+    const name = methods.find((method) => method.code === parsed.tipMethod)?.name ?? parsed.tipMethod;
+    if (!payment) throw new SaleValidationError({ 'tip.method': 'La propina tiene que ir en una de las formas de pago de la venta.' });
+    if (parsed.tipCents > payment.amountCents) {
+      throw new SaleValidationError({ 'tip.amount': `La propina en ${name} (${pesosText(parsed.tipCents)}) supera el pago en ${name} (${pesosText(payment.amountCents)}).` });
+    }
+    if (parsed.tipCents > totalCents && !parsed.tipConfirmed) {
+      throw new SaleValidationError({ tipConfirmed: `La propina (${pesosText(parsed.tipCents)}) es mayor que el total de la venta (${pesosText(totalCents)}): confirma que es correcta.` });
+    }
+  }
+
+  interface CashPlacement {
+    sessionId: number | null;
+    assignment: CashAssignment | null;
+    /** La venta cae en un Z cerrado: deja su registro en el anexo. */
+    annex: boolean;
+  }
+  const NO_CASH: CashPlacement = { sessionId: null, assignment: null, annex: false };
+
+  /**
+   * Sesión de la venta (DT-T2-7 a DT-T2-10). Toma el candado compartido de la sesión antes del plan, de modo que
+   * un Z (exclusivo) espera a esta venta o esta venta lo ve cerrado.
+   */
+  async function placeSale(tx: SalesStoreTx, soldAt: Date | null): Promise<CashPlacement> {
+    const open = await tx.openCashSession();
+    if (soldAt === null) {
+      if (open && (await tx.lockCashSession(open.id, 'share')) === 'abierta') return { sessionId: open.id, assignment: 'sesion', annex: false };
+      if (!cashRequired) return NO_CASH;
+      throw open ? new CashClosedDuringSaleError() : new CashSessionClosedError();
+    }
+    // Captura diferida (PC-8): la sesión abierta, el periodo de un Z cerrado o «Fuera de corte».
+    if (open && soldAt.getTime() >= open.openedAt.getTime() && (await tx.lockCashSession(open.id, 'share')) === 'abierta') {
+      return { sessionId: open.id, assignment: 'sesion', annex: false };
+    }
+    const closed = await tx.closedCashSessionAt(soldAt);
+    if (closed) return { sessionId: closed.id, assignment: 'anexo', annex: true };
+    // PT-1: mientras la caja no se exige, una venta sin sesión es «anterior a la caja».
+    return cashRequired ? { sessionId: null, assignment: 'fuera_de_corte', annex: false } : NO_CASH;
   }
 
   function readSale(input: SaleInput, mode: 'preview' | 'create', canManage: boolean): ParsedSale {
@@ -269,6 +370,7 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
     if (!isBusinessId(input.business)) errors.business = 'Elige el negocio.';
     const lines = readLines(input.lines, errors);
     const payments = mode === 'create' ? readPayments(input.payments, errors) : [];
+    const tip = mode === 'create' ? readTip(input, errors) : { tipCents: 0, tipMethod: null, tipConfirmed: false };
     let expectedTotalCents: number | null = null;
     if (mode === 'create') {
       expectedTotalCents = readCents(input.expectedTotalCents, 'expectedTotalCents', 'Falta el total: revisa el resumen de la venta.', errors);
@@ -284,7 +386,7 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
       if (lateNote === null && !errors.lateNote) errors.lateNote = 'Escribe por qué se registra con otra fecha.';
     }
     fail(errors);
-    return { business: input.business as BusinessId, lines, payments, expectedTotalCents, soldAt, lateNote };
+    return { business: input.business as BusinessId, lines, payments, expectedTotalCents, soldAt, lateNote, ...tip };
   }
 
   /** Lee el menú, los enlaces, los artículos y las recetas, bloquea las existencias y calcula el plan. */
@@ -394,15 +496,13 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
         return await store.saleTransaction(async (tx): Promise<SaleResult> => {
           const existing = await tx.saleByIdempotencyKey(key);
           if (existing) return replayOf(existing, hash);
+          const methods = await tx.ensurePaymentMethods({ lock: false });
+          checkPayments(parsed, methods);
+          // DT-T2-8: la sesión (candado compartido) antes que las existencias y el folio.
+          const placement = await placeSale(tx, parsed.soldAt);
           const plan = await planOn(tx, parsed, tx);
           if (plan.totalCents !== parsed.expectedTotalCents) throw new SalePriceChangedError(plan.totalCents);
-          const paid = parsed.payments.reduce((sum, payment) => sum + payment.amountCents, 0);
-          if (paid !== plan.totalCents) {
-            const difference = paid - plan.totalCents;
-            throw new SaleValidationError({
-              payments: `Los pagos suman ${pesosText(paid)} y el total es ${pesosText(plan.totalCents)}: ${difference < 0 ? `faltan ${pesosText(-difference)}` : `sobran ${pesosText(difference)}`}.`,
-            });
-          }
+          checkTotals(parsed, plan.totalCents, methods);
           const at = now();
           const soldAt = parsed.soldAt ?? at;
           const date = businessDate(soldAt, timeZone);
@@ -463,7 +563,14 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
               noDiscountReason: line.noDiscountReason,
             })),
             payments: parsed.payments,
+            tipCents: parsed.tipCents,
+            tipMethod: parsed.tipMethod,
+            cashSessionId: placement.sessionId,
+            cashAssignment: placement.assignment,
           });
+          if (placement.annex && placement.sessionId !== null) {
+            await tx.insertCashAdjustment({ sessionId: placement.sessionId, saleId: sale.id, kind: 'captura_diferida', at, actorId, actorName: author.name });
+          }
           return { sale, replayed: false };
         });
       } catch (err) {
@@ -511,6 +618,10 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
       if (reason === null && !errors.reason) errors.reason = 'Escribe el motivo de la anulación.';
       fail(errors);
       return store.saleTransaction(async (tx) => {
+        // DT-T2-8: la sesión de la venta (compartido) antes que la venta; la sesión de una venta no cambia.
+        const before = await tx.saleById(id);
+        if (!before) throw new SaleNotFoundError();
+        const sessionStatus = before.cashSessionId === null ? null : await tx.lockCashSession(before.cashSessionId, 'share');
         if (!(await tx.lockSale(id))) throw new SaleNotFoundError();
         const sale = await tx.saleById(id);
         if (!sale) throw new SaleNotFoundError();
@@ -527,6 +638,11 @@ export function createSaleRepository({ store, timeZone, now = () => new Date() }
         }
         if (!(await tx.cancelSale(id, { cancelledAt: at, cancelReason: reason ?? '', cancelledById: actorId, cancelledByName: author.name, cancelDocumentId: reversal?.id ?? null }))) {
           throw new SaleAlreadyCancelledError();
+        }
+        // D-T2-9: anular una venta de un Z ya cerrado no toca el Z; va a su anexo. En una sesión abierta deja de
+        // contar en el esperado (PC-11).
+        if (sale.cashSessionId !== null && sessionStatus === 'cerrada' && (sale.cashAssignment === 'sesion' || sale.cashAssignment === 'anexo')) {
+          await tx.insertCashAdjustment({ sessionId: sale.cashSessionId, saleId: id, kind: 'anulacion', at, actorId, actorName: author.name });
         }
         const saved = await tx.saleById(id);
         if (!saved) throw new SaleNotFoundError();

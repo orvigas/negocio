@@ -73,3 +73,103 @@ export class SaleForbiddenError extends SaleError {
     this.name = 'SaleForbiddenError';
   }
 }
+
+/**
+ * Caja (REQ-F-057). Heredan de SaleError: el store no los reintenta. La API los traduce: validación 422,
+ * conflictos de estado 409 (DT-T2-20) y «no encontrado» 404.
+ */
+export class CashError extends SaleError {}
+
+/** Errores por campo de la caja (`count.N`, `amountCents`, `reason`…); 422. */
+export class CashValidationError extends CashError {
+  readonly fields: SaleFieldErrors;
+
+  constructor(fields: SaleFieldErrors) {
+    super('Datos de la caja inválidos');
+    this.name = 'CashValidationError';
+    this.fields = fields;
+  }
+}
+
+/** RN-T2-1: ya hay una sesión abierta. */
+export class CashSessionOpenError extends CashError {
+  readonly openedByName: string;
+  readonly openedAt: Date;
+
+  constructor(session: { openedByName: string; openedAt: Date }) {
+    super('Ya hay una caja abierta.');
+    this.name = 'CashSessionOpenError';
+    this.openedByName = session.openedByName;
+    this.openedAt = session.openedAt;
+  }
+}
+
+/** D-T2-2: no hay una sesión abierta. */
+export class CashSessionClosedError extends CashError {
+  constructor() {
+    super('La caja está cerrada: abre la caja para continuar.');
+    this.name = 'CashSessionClosedError';
+  }
+}
+
+/** PC-9: un Z cerró la sesión mientras se confirmaba la venta; no se escribió nada. */
+export class CashClosedDuringSaleError extends CashError {
+  constructor() {
+    super('La caja se cerró: abre la caja y vuelve a cobrar.');
+    this.name = 'CashClosedDuringSaleError';
+  }
+}
+
+/** CA-T2-8: la sesión ya tiene su Z; no se recuenta. */
+export class CashAlreadyCutError extends CashError {
+  constructor() {
+    super('Esta caja ya tiene su corte Z: no se puede volver a contar.');
+    this.name = 'CashAlreadyCutError';
+  }
+}
+
+/** DT-T2-13: el Z es de otra sesión que la abierta. */
+export class CashSessionMismatchError extends CashError {
+  constructor() {
+    super('La caja que intentas cortar ya no es la abierta: recarga la página.');
+    this.name = 'CashSessionMismatchError';
+  }
+}
+
+/** La misma clave de envío llegó con otros datos. */
+export class CashKeyReusedError extends CashError {
+  constructor() {
+    super('Este envío ya se registró con otros datos: recarga la página e inténtalo de nuevo.');
+    this.name = 'CashKeyReusedError';
+  }
+}
+
+export class CashCutNotFoundError extends CashError {
+  constructor() {
+    super('Corte no encontrado');
+    this.name = 'CashCutNotFoundError';
+  }
+}
+
+export class PaymentMethodNotFoundError extends CashError {
+  constructor() {
+    super('Forma de pago no encontrada');
+    this.name = 'PaymentMethodNotFoundError';
+  }
+}
+
+/** RN-T2-5: Efectivo no se desactiva ni cambia de modo. */
+export class PaymentMethodProtectedError extends CashError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PaymentMethodProtectedError';
+  }
+}
+
+/** Otro usuario cambió la forma de pago o el fondo sugerido desde que se abrió el formulario. */
+export class CashVersionConflictError extends CashError {
+  constructor() {
+    super('Otro usuario cambió este dato: revisa el valor vigente antes de guardar.');
+    this.name = 'CashVersionConflictError';
+  }
+}

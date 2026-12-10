@@ -1,8 +1,8 @@
 import {
   SALE_NO_DISCOUNT_LABELS,
-  SALE_PAYMENT_LABELS,
   SALES_MANAGER_ROLES,
   pesos,
+  salePaymentLabel,
   type PublicBusinessId,
   type SaleAnyResponse,
   type SaleLinkHistoryResponse,
@@ -54,7 +54,7 @@ export const unitName = (unit: { productName: string; label?: string | null; uni
 };
 /** Hora local de un instante ISO con desfase («2026-10-26T12:05:00-06:00» -> «12:05»). */
 const timeText = (iso: string): string => /T(\d{2}:\d{2})/.exec(iso)?.[1] ?? '';
-const paymentsText = (payments: readonly { method: keyof typeof SALE_PAYMENT_LABELS; amountCents: number }[]): string => payments.map((payment) => `${SALE_PAYMENT_LABELS[payment.method]} ${pesos(payment.amountCents)}`).join(' + ');
+const paymentsText = (payments: readonly { method: string; amountCents: number }[]): string => payments.map((payment) => `${salePaymentLabel(payment.method)} ${pesos(payment.amountCents)}`).join(' + ');
 
 export interface SaleListFilterValues {
   fecha: string;

@@ -2,7 +2,9 @@
 
 ## Estado
 
-QA_APPROVED (PR 3, ronda 2, 2026-12-10). DEF-006 está corregido y verificado, sin defectos abiertos. La regresión completa está en verde. La revisión visual (Stitch UI-1 a UI-8, 360/768/1440 px, teclado, foco, contraste e impresión del Z) queda como revisión manual del usuario, por su decisión («Revisión manual mía (Recomendado)»). La lista está en «QA Report — PR 3» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
+READY_FOR_MERGE (PR 3, 2026-12-10). Pull Request del PR 3: https://github.com/orvigas/negocio/pull/231 (commit `ff9a163`, hacia `main`). Se abrió como borrador y se marca listo tras este commit. Se puede mergear cuando su CI completo (calidad, docker, auditoria y pruebas) esté en `pass`, y después de la revisión manual del usuario (descripción del PR). No incluye `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`. `cashRequired` se conserva, por decisión del usuario. M3 y M7 quedan sin prueba, por decisión del usuario.
+
+Anterior: QA_APPROVED (PR 3, ronda 2, 2026-12-10). DEF-006 está corregido y verificado, sin defectos abiertos. La regresión completa está en verde. La revisión visual (Stitch UI-1 a UI-8, 360/768/1440 px, teclado, foco, contraste e impresión del Z) queda como revisión manual del usuario, por su decisión («Revisión manual mía (Recomendado)»). La lista está en «QA Report — PR 3» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
 
 Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 3, correcciones del QA, 2026-12-10). DEF-006 corregido: un importe inválido ya no se lee como $0. En «Corte Z» y en «Entradas y retiros» devuelve 422 junto a su campo, conserva lo escrito, no guarda nada y no consume la clave. Prueba funcional añadida al e2e, que mata al mutante. Ver «Implementation Result» → «PR 3» → «Correcciones del QA del PR 3».
 
@@ -2657,6 +2659,10 @@ Las capturas de Stitch están en `/private/tmp/claude-501/s/272227893274/scratch
 QA_APPROVED
 
 ## Historial de cambios
+
+### Commit y Pull Request del PR 3 (2026-12-10)
+
+senior-fullstack (T4): commit `ff9a163` y PR #231 hacia `main` (https://github.com/orvigas/negocio/pull/231). Se abrió como borrador; su CI de borrador terminó con «cambios» y GitGuardian en `pass` y las validaciones omitidas. Se marca listo en un comando aparte tras registrar el PR. La descripción lleva la lista de revisión manual del usuario. Estado: READY_FOR_MERGE.
 
 ### QA Report del PR 3, ronda 2 (2026-12-10)
 

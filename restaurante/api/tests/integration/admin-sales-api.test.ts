@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { salesPaths, type SaleOptionsResponse } from '@restaurante/contracts';
+import { cashPaths, salesPaths, type SaleOptionsResponse } from '@restaurante/contracts';
 
 import { ADMIN, CASHIER, KITCHEN, MANAGER, MOLOTES_EDITOR, call, session, startAdmin, type Session } from '../support/admin.ts';
 
@@ -17,6 +17,9 @@ const nextKey = () => KEY(++keyCounter);
 async function setup() {
   const harness = await startAdmin({ users: [ADMIN, MOLOTES_EDITOR, MANAGER, KITCHEN, CASHIER] });
   const [admin, editor, manager, kitchen, cashier] = await Promise.all([session(harness.url, ADMIN), session(harness.url, MOLOTES_EDITOR), session(harness.url, MANAGER), session(harness.url, KITCHEN), session(harness.url, CASHIER)]);
+  // Sin la caja abierta no se vende (REQ-F-057, PT-2): se abre con el fondo sugerido inicial de $0.
+  const opened = await call(harness.url, cashPaths.openings, cashier, { method: 'POST', body: { count: { pieces: {} } }, headers: { 'Idempotency-Key': nextKey() } });
+  if (opened.status !== 201) throw new Error(`No se abrió la caja: ${opened.status}`);
   const optionsRes = await call(harness.url, `${salesPaths.options}?negocio=molotes`, cashier);
   const options = (await optionsRes.json()) as SaleOptionsResponse;
   const unit = options.units.find((entry) => entry.variants === null && entry.priceCents > 0);

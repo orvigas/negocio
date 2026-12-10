@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { pesos } from '@restaurante/contracts';
 import { businessDate, createInventoryRepository, createKardexRepository } from '@restaurante/core/inventory';
-import { createCashRepository, createSaleRepository } from '@restaurante/core/sales';
+import { createSaleRepository } from '@restaurante/core/sales';
 import { createPrismaInventoryStore } from '@restaurante/db/prisma-inventory-store';
 import { createPrismaSalesStore } from '@restaurante/db/prisma-sales-store';
 
@@ -22,9 +22,11 @@ import { databaseUrl } from '../support/test-database-config.ts';
  * existencia (tampoco tras un 422, «Calcular cambio» o atrás y reenviar el paso 1, DEF-005); el formulario del
  * cobro es cerrado y del mismo origen; el Cajero la ve en su lista sin costos y no puede anularla; el
  * administrador la anula y la existencia vuelve. Otro caso recorre lo del Gerente y los errores del cobro: precio cambiado, captura
- * diferida sin nota y con nota, y la clave del envío reutilizada. El último (REQ-F-057, PR 2) recorre la gestión de
- * la caja: el catálogo de formas de pago que arma los campos del cobro, el fondo sugerido, el corte X, el Z con su
- * detalle y «Fuera de corte», y el Cajero sin acceso a esa gestión.
+ * diferida sin nota y con nota, y la clave del envío reutilizada. El último (REQ-F-057, PR 2 y PR 3) recorre la
+ * caja: el catálogo de formas de pago que arma los campos del cobro y el fondo sugerido; el Cajero abre la caja con
+ * su conteo, cobra con propina en vales, registra un retiro y confirma el Z ciego (sin ver lo esperado) con su
+ * resultado; el corte X y el detalle del Z para quien gestiona, y el Cajero sin acceso a esa gestión (CA-T2-17).
+ * Sin la caja abierta, el cobro avisa «Abre la caja» y no registra la venta (CA-T2-3).
  */
 
 const API_ENTRY = join('..', 'api', 'src', 'server.ts');
@@ -74,13 +76,13 @@ function browser(base: string) {
 const page = (html: string) => new JSDOM(html).window.document;
 const text = (html: string) => page(html).body.textContent?.replace(/\s+/g, ' ') ?? '';
 
-/** Campos del formulario como los enviaría el navegador (las casillas, solo si están marcadas). */
+/** Campos del formulario como los enviaría el navegador (casillas y radios, solo si están marcados). */
 function formFields(html: string, selector: string): Record<string, string> {
   const form = page(html).querySelector(selector);
   if (!form) throw new Error(`No se encontró ${selector}`);
   const fields: Record<string, string> = {};
   for (const element of form.querySelectorAll<HTMLInputElement>('input[name], select[name], textarea[name]')) {
-    if (element.type === 'checkbox' && !element.checked) continue;
+    if ((element.type === 'checkbox' || element.type === 'radio') && !element.checked) continue;
     fields[element.name] = element.value;
   }
   return fields;
@@ -154,6 +156,21 @@ describe('ventas entre la API real y el admin nuevo', () => {
     expect(page(checkout).querySelector('input[name="fecha"]')).toBeNull();
     const pay = formFields(checkout, '#sale-checkout-form');
     expect(pay['pago.efectivo']).toBe((total / 100).toFixed(2));
+
+    // Sin la caja abierta (REQ-F-057, PT-2 y CA-T2-3): el cobro avisa y su enlace abre la caja en otra pestaña;
+    // confirmar es 409 con lo escrito y no registra nada.
+    const closedLink = page(checkout).querySelector<HTMLAnchorElement>('[role="alert"] a[href="/caja"]');
+    expect(closedLink?.textContent).toBe('Abre la caja (se abre en otra pestaña)');
+    expect(closedLink?.getAttribute('target')).toBe('_blank');
+    const closedTry = await caro.post('/ventas/nueva/cobro', { ...pay, action: 'confirm' });
+    expect(closedTry.status).toBe(409);
+    expect(formFields(await closedTry.text(), '#sale-checkout-form').clave).toBe(pay.clave);
+    expect(await database.prisma.sale.count()).toBe(0);
+    // El Cajero abre la caja desde «Caja»: fondo sugerido $0 y conteo vacío, sin nota.
+    const openPage = await (await caro.get('/caja')).text();
+    expect(page(openPage).querySelector('h1')?.textContent).toBe('Abrir caja');
+    expect((await caro.post('/caja/apertura', { ...formFields(openPage, '#cash-open-form'), action: 'open' })).headers.get('location')).toBe('/caja?ok=abierta');
+
     const short = await caro.post('/ventas/nueva/cobro', { ...pay, 'pago.efectivo': ((total - 100) / 100).toFixed(2), action: 'confirm' });
     expect(short.status).toBe(422);
     const shortHtml = await short.text();
@@ -202,7 +219,7 @@ describe('ventas entre la API real y el admin nuevo', () => {
     const list = await (await caro.get('/ventas')).text();
     expect(text(list)).toContain(`Folio ${sale.folio}`);
     expect([...page(list).querySelectorAll('thead th')].map((th) => th.textContent)).not.toContain('Costo');
-    expect([...page(list).querySelectorAll('.admin-header__nav a')].map((anchor) => anchor.textContent)).toEqual(['Ventas']);
+    expect([...page(list).querySelectorAll('.admin-header__nav a')].map((anchor) => anchor.textContent)).toEqual(['Ventas', 'Caja']);
     expect(page(list).querySelector('.admin-header__subnav')).toBeNull();
     expect(page(list).querySelector('input[name="fecha"]')).toBeNull();
     const cashierDetail = await (await caro.get(`/ventas/${sale.id}`)).text();
@@ -268,14 +285,13 @@ describe('ventas entre la API real y el admin nuevo', () => {
     expect(await database.prisma.sale.count()).toBe(1);
   }, 120_000);
 
-  it('gestión de la caja (REQ-F-057): formas de pago en el cobro, fondo sugerido, corte X, Z con su detalle y el Cajero sin acceso', async () => {
+  it('caja (REQ-F-057): formas de pago en el cobro, fondo, apertura, cobro con propina en vales, retiro, Z ciego con su resultado y el Cajero sin la gestión', async () => {
     const { database, adminUrl } = await startStack();
     const owner = browser(adminUrl);
     expect((await owner.post('/acceso', { username: ADMIN_USER, password: ADMIN_PASSWORD })).status).toBe(303);
     const admin = await database.prisma.user.findFirstOrThrow({ where: { username: ADMIN_USER } });
     const author = { id: admin.id, name: admin.displayName };
     const sales = createSaleRepository({ store: createPrismaSalesStore({ prisma: database.prisma }), timeZone: TIME_ZONE });
-    const cash = createCashRepository({ store: createPrismaSalesStore({ prisma: database.prisma }), timeZone: TIME_ZONE });
     const unit = (await sales.options({ business: 'molotes' }, author)).units.find((entry) => entry.variants === null && entry.priceCents > 0);
     if (!unit) throw new Error('La semilla de Molotes no tiene unidades con precio');
     const checkoutFields = async () => {
@@ -314,32 +330,111 @@ describe('ventas entre la API real y el admin nuevo', () => {
     expect(savedFloat.headers.get('location')).toBe('/caja/fondo?ok=float');
     expect(text(await (await owner.get('/caja/fondo')).text())).toContain(`Vigente: ${pesos(100_000)}.`);
 
-    // Corte X: sin caja, el aviso; con caja y una venta, lo esperado por forma.
+    // Corte X: sin caja, el aviso.
     expect(text(await (await owner.get('/caja/corte-x')).text())).toContain('La caja está cerrada.');
-    const { session } = await cash.open({ count: { pieces: { 'billete-50000': 2 } } }, author, { requestId: 'apertura-e2e-0000001' });
-    await sales.create({ business: 'molotes', lines: [{ unitKey: unit.key, quantity: 1 }], payments: [{ method: 'tarjeta', amountCents: unit.priceCents }], expectedTotalCents: unit.priceCents }, author, { requestId: 'venta-e2e-caja-000001', canManage: true });
+
+    // El Cajero abre la caja (RF-T2-3): «Calcular total» suma en el servidor; contar distinto del fondo pide nota.
+    const userForm = await (await owner.get('/usuarios/nuevo')).text();
+    await owner.post('/usuarios', { ...formFields(userForm, '#user-form'), username: 'caro', displayName: 'Caro Cajera', role: 'cajero', password: CARO_PASSWORD, passwordConfirmation: CARO_PASSWORD });
+    const caro = browser(adminUrl);
+    expect((await caro.post('/acceso', { username: 'caro', password: CARO_PASSWORD })).status).toBe(303);
+    const openPage = await (await caro.get('/caja')).text();
+    expect(text(openPage)).toContain(`Fondo sugerido: ${pesos(100_000)}.`);
+    const openForm = formFields(openPage, '#cash-open-form');
+    const reviewed = await caro.post('/caja/apertura', { ...openForm, 'd.billete-50000': '1', action: 'review' });
+    expect(reviewed.status).toBe(200);
+    const reviewedHtml = await reviewed.text();
+    expect(page(reviewedHtml).querySelector('.cash-total strong')?.textContent).toBe(pesos(50_000));
+    expect(text(reviewedHtml)).toContain(`Difiere del fondo sugerido por -${pesos(50_000)}`);
+    const noNote = await caro.post('/caja/apertura', { ...formFields(reviewedHtml, '#cash-open-form'), action: 'open' });
+    expect(noNote.status).toBe(422);
+    expect(page(await noNote.text()).querySelector('#f-nota-error')?.textContent).toContain('escribe por qué');
+    const opened = await caro.post('/caja/apertura', { ...openForm, 'd.billete-50000': '2', action: 'open' });
+    expect(opened.headers.get('location')).toBe('/caja?ok=abierta');
+    // Un doble envío del mismo formulario no abre otra caja.
+    expect((await caro.post('/caja/apertura', { ...openForm, 'd.billete-50000': '2', action: 'open' })).headers.get('location')).toBe('/caja?ok=abierta');
+    expect(await database.prisma.cashSession.count()).toBe(1);
+
+    // Cobro con propina (DT-T2-15, CA-T2-4): la sugerida del 10 % como radio, en vales, que pagan venta y propina.
+    const stepOne = await (await caro.get('/ventas/nueva?negocio=molotes')).text();
+    const tipCheckout = await (await caro.post('/ventas/nueva/resumen', { ...formFields(stepOne, '#sale-products-form'), [`q.${unit.key}`]: '1', action: 'review' })).text();
+    const tipCents = Math.floor((unit.priceCents * 10 + 50) / 100);
+    const tipRadio = page(tipCheckout).querySelector<HTMLInputElement>(`input[name="propina"][value="${tipCents}"]`);
+    expect(tipRadio?.closest('label')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`10 % (${pesos(tipCents)})`);
+    expect(page(tipCheckout).querySelector<HTMLInputElement>('input[name="propina"][value="0"]')?.checked).toBe(true);
+    const tipForm = { ...formFields(tipCheckout, '#sale-checkout-form'), propina: String(tipCents), 'propina.forma': 'vales', 'pago.efectivo': '', 'pago.vales': (unit.priceCents / 100).toFixed(2), action: 'confirm' };
+    // Pagos que solo cubren la venta: 422, faltan la propina.
+    const shortTip = await caro.post('/ventas/nueva/cobro', tipForm);
+    expect(shortTip.status).toBe(422);
+    expect(page(await shortTip.text()).querySelector('[role="alert"]')?.textContent).toContain(`faltan ${pesos(tipCents)}`);
+    const tipped = await caro.post('/ventas/nueva/cobro', { ...tipForm, 'pago.vales': ((unit.priceCents + tipCents) / 100).toFixed(2) });
+    expect(tipped.status).toBe(303);
+    const tippedSale = await database.prisma.sale.findFirstOrThrow();
+    expect(tippedSale.tipCents).toBe(tipCents);
+    expect(tippedSale.tipMethod).toBe('vales');
+
+    // Un retiro de efectivo con motivo (RF-T2-5).
+    const movementsPage = await (await caro.get('/caja/movimientos')).text();
+    const movementForm = { ...formFields(movementsPage, 'form.cash-form'), tipo: 'retiro', motivo: 'Compra de hielo', action: 'save' };
+    // DEF-006: un importe que no es válido nunca se lee como $0: 422 junto al campo, con lo escrito y sin movimiento.
+    const badMovement = await caro.post('/caja/movimientos', { ...movementForm, importe: '1,000' });
+    expect(badMovement.status).toBe(422);
+    const badMovementPage = page(await badMovement.text());
+    expect(badMovementPage.querySelector('#f-importe-error')?.textContent).toContain('Escribe un importe en pesos');
+    expect(badMovementPage.querySelector<HTMLInputElement>('#f-importe')?.value).toBe('1,000');
+    expect(await database.prisma.cashMovement.count()).toBe(0);
+    const withdrawal = await caro.post('/caja/movimientos', { ...movementForm, importe: '100' });
+    expect(withdrawal.headers.get('location')).toBe('/caja/movimientos?ok=movimiento');
+    expect(text(await (await caro.get('/caja/movimientos')).text())).toContain('Compra de hielo');
+
+    // Corte X para quien gestiona: lo esperado por forma, con la propina y el retiro.
     const cutX = await (await owner.get('/caja/corte-x')).text();
     const xRows = [...page(cutX).querySelectorAll('#cash-x-lines-caption ~ tbody tr')].map((row) => row.textContent?.replace(/\s+/g, ' ').trim());
-    expect(xRows.find((row) => row?.startsWith('Tarjeta'))).toContain(pesos(unit.priceCents));
-    expect(xRows.find((row) => row?.startsWith('Efectivo'))).toContain(pesos(100_000));
+    expect(xRows.find((row) => row?.startsWith('Vales'))).toContain(pesos(unit.priceCents + tipCents));
+    expect(xRows.find((row) => row?.startsWith('Efectivo'))).toContain(pesos(90_000));
 
-    // Z (confirmado por el dominio: la pantalla del Cajero es del PR 3) y su detalle en el historial.
-    await cash.close({ sessionId: session.id, cash: { pieces: { 'billete-50000': 2 } }, amounts: { tarjeta: unit.priceCents, vales: 0 } }, author, { requestId: 'corte-z-e2e-00000001' });
+    // Corte Z ciego (CA-T2-8): el Cajero cuenta sin ver lo esperado; «Calcular total» suma en el servidor.
+    const zPage = await (await caro.get('/caja/corte-z')).text();
+    expect(text(zPage)).not.toMatch(/Esperado|Diferencia/);
+    expect(text(zPage)).not.toContain(pesos(90_000));
+    expect(text(zPage)).not.toContain(pesos(unit.priceCents + tipCents));
+    expect(page(zPage).querySelector('input[name="m.transferencia"]')).toBeNull();
+    const zForm = { ...formFields(zPage, '#cash-z-form'), 'd.billete-50000': '1', otras: '400', 'm.vales': ((unit.priceCents + tipCents) / 100).toFixed(2), 'm.tarjeta': '0' };
+    // DEF-006: un importe contado que no es válido no confirma el Z: 422 junto a su campo, con lo escrito, la caja
+    // sigue abierta y la misma clave sirve para confirmar después.
+    const badZ = await caro.post('/caja/corte-z', { ...zForm, 'm.vales': '1,000.00', action: 'confirm' });
+    expect(badZ.status).toBe(422);
+    const badZPage = page(await badZ.text());
+    expect(badZPage.querySelector('#f-m-vales-error')?.textContent).toContain('Escribe un importe en pesos');
+    expect(badZPage.querySelector<HTMLInputElement>('#f-m-vales')?.value).toBe('1,000.00');
+    expect(await database.prisma.cashCut.count()).toBe(0);
+    const zReview = await (await caro.post('/caja/corte-z', { ...zForm, action: 'review' })).text();
+    expect([...page(zReview).querySelectorAll('#cash-z-form .cash-total strong')].map((total) => total.textContent)).toEqual([pesos(90_000), pesos(90_000 + unit.priceCents + tipCents)]);
+    expect(text(zReview)).not.toMatch(/Esperado|Diferencia|Cuadra|Faltante|Sobrante/);
+    const closed = await caro.post('/caja/corte-z', { ...zForm, action: 'confirm' });
+    const session = await database.prisma.cashSession.findFirstOrThrow();
+    expect(closed.headers.get('location')).toBe(`/caja/cortes/${session.id}?ok=corte`);
+    // Resultado del Z: contado y diferencia por forma, sin imprimir; recontar ya no es posible.
+    const result = await (await caro.get(`/caja/cortes/${session.id}?ok=corte`)).text();
+    const resultRows = [...page(result).querySelectorAll('#cash-result-caption ~ tbody tr')].map((row) => row.textContent?.replace(/\s+/g, ' ').trim());
+    expect(resultRows.find((row) => row?.startsWith('Efectivo'))).toContain('Cuadra');
+    expect(resultRows.find((row) => row?.startsWith('Vales'))).toContain('Cuadra');
+    expect(page(result).querySelector('main button')).toBeNull();
+    expect((await caro.post('/caja/corte-z', { ...zForm, action: 'confirm' })).headers.get('location')).toBe(`/caja/cortes/${session.id}?ok=corte`);
+    expect((await caro.get('/caja/corte-z')).headers.get('location')).toBe('/caja?ok=cerrada');
+
+    // El detalle del Z en el historial de quien gestiona.
     const cuts = await (await owner.get('/caja/cortes')).text();
-    const detailHref = page(cuts).querySelector<HTMLAnchorElement>(`a[href="/caja/cortes/${session.id}"]`);
-    expect(detailHref).not.toBeNull();
+    expect(page(cuts).querySelector<HTMLAnchorElement>(`a[href="/caja/cortes/${session.id}"]`)).not.toBeNull();
     const detail = await (await owner.get(`/caja/cortes/${session.id}`)).text();
     expect(text(detail)).toContain('Sin ajustes posteriores al corte.');
     expect(text(detail)).toContain('Cuadra');
     expect((await owner.get('/caja/fuera-de-corte')).status).toBe(200);
 
-    // El Cajero no llega a la gestión de la caja ni la ve en el menú (CA-T2-9).
-    const userForm = await (await owner.get('/usuarios/nuevo')).text();
-    await owner.post('/usuarios', { ...formFields(userForm, '#user-form'), username: 'caro', displayName: 'Caro Cajera', role: 'cajero', password: CARO_PASSWORD, passwordConfirmation: CARO_PASSWORD });
-    const caro = browser(adminUrl);
-    expect((await caro.post('/acceso', { username: 'caro', password: CARO_PASSWORD })).status).toBe(303);
-    const posPage = await (await caro.get('/ventas/nueva?negocio=molotes')).text();
-    expect([...page(posPage).querySelectorAll('.admin-header__nav a')].map((link) => link.textContent)).not.toContain('Caja');
-    for (const path of ['/caja/corte-x', '/caja/cortes', `/caja/cortes/${session.id}`, '/caja/fuera-de-corte', '/caja/formas-de-pago', '/caja/fondo']) expect((await caro.get(path)).status, path).toBe(403);
+    // El Cajero ve «Caja» con la operación, pero no llega a la gestión (CA-T2-9).
+    const posPage = await (await caro.get('/caja')).text();
+    expect([...page(posPage).querySelectorAll('.admin-header__nav a')].map((link) => link.textContent)).toContain('Caja');
+    expect([...page(posPage).querySelectorAll('.admin-header__subnav a')].map((link) => link.textContent)).toEqual(['Caja', 'Entradas y retiros', 'Corte Z']);
+    for (const path of ['/caja/corte-x', '/caja/cortes', '/caja/fuera-de-corte', '/caja/formas-de-pago', '/caja/fondo']) expect((await caro.get(path)).status, path).toBe(403);
   }, 120_000);
 });

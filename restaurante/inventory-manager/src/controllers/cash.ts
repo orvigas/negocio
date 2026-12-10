@@ -1,24 +1,52 @@
-import { CASH_ERROR_CODES, CASH_MANAGER_ROLES, CASH_METHOD_CASH, SALE_PAYMENT_CODE, type AdminApiClient, type AdminApiResult, type PaymentMethodDto } from '@restaurante/contracts';
-import type { Logger, SafeHtml } from '@restaurante/web';
+import { CASH_ERROR_CODES, CASH_MANAGER_ROLES, CASH_METHOD_CASH, CASH_ROLES, SALE_PAYMENT_CODE, type AdminApiClient, type AdminApiResult, type CashStateResponse, type PaymentMethodDto } from '@restaurante/contracts';
+import { assertSameOrigin, readFormBody, type Logger, type SafeHtml } from '@restaurante/web';
 
 import type { InventoryConfig } from '../config.ts';
 import { clearSessionId } from '../session.ts';
-import { CASH_CUTS_PATH, CASH_FLOAT_PATH, CASH_METHODS_PATH, CASH_OUT_OF_CUT_PATH, CASH_X_PATH, cashMethodEditPath, type PaymentMethodFormValues } from '../views/cash.ts';
+import {
+  CASH_CUTS_PATH,
+  CASH_FLOAT_PATH,
+  CASH_METHODS_PATH,
+  CASH_MOVEMENTS_PATH,
+  CASH_NOTE_FIELD,
+  CASH_OUT_OF_CUT_PATH,
+  CASH_PATH,
+  CASH_X_PATH,
+  CASH_Z_PATH,
+  MOVEMENT_AMOUNT_FIELD,
+  MOVEMENT_REASON_FIELD,
+  MOVEMENT_TYPE_FIELD,
+  OTHER_COINS_FIELD,
+  cashCutPath,
+  cashMethodEditPath,
+  countAmountField,
+  denominationField,
+  readCountFields,
+  type PaymentMethodFormValues,
+} from '../views/cash.ts';
 import type { HeaderSection, Views } from '../views/index.ts';
 import { parsePesos, pesosInput } from '../views/sales-pos.ts';
 import { createControllerKit, isHttpError, type Ctx, type Session } from './common.ts';
-import { queryText } from './inventory-common.ts';
+import { newRequestId, queryText } from './inventory-common.ts';
 
 /**
- * Gestión de la caja (REQ-F-057, PR 2; solo Administrador y Gerente): corte X, historial y detalle de los Z,
- * «Fuera de corte», catálogo de formas de pago y fondo sugerido. Formularios POST con redirección 303, sin
- * JavaScript. La API es la autoridad (403 a cualquier otro rol); aquí solo se evita pintar lo que no se puede usar.
- * Nunca se registran importes, nombres ni notas: solo códigos y versiones.
+ * Caja (REQ-F-057). Operación (PR 3; Cajero, Gerente y Administrador): apertura con el conteo del fondo, entradas y
+ * retiros, y el corte Z ciego con su resultado. Gestión (PR 2; solo Administrador y Gerente): corte X, historial y
+ * detalle de los Z, «Fuera de corte», catálogo de formas de pago y fondo sugerido. Formularios POST con redirección
+ * 303, sin JavaScript; una `clave` oculta por formulario hace idempotente cada escritura (un doble envío, la recarga o
+ * el botón atrás no duplican nada). La API es la autoridad (403 a cualquier otro rol) y nunca manda lo esperado al
+ * Cajero. Nunca se registran importes, nombres, notas ni motivos: solo ids, códigos y versiones.
  */
 
 type Handler = (ctx: Ctx) => Promise<void>;
 
 export interface CashController {
+  home: Handler;
+  open: Handler;
+  movements: Handler;
+  addMovement: Handler;
+  closePage: Handler;
+  close: Handler;
   cutX: Handler;
   cuts: Handler;
   cut: Handler;
@@ -40,7 +68,53 @@ const FORM_LIMIT = 4 * 1024;
 const VERSION = /^[1-9]\d{0,9}$/u;
 const PAGE = /^[1-9]\d{0,5}$/u;
 
-const OK_NOTICES: Readonly<Record<string, string>> = Object.freeze({ created: 'Forma de pago agregada.', saved: 'Cambios guardados.', float: 'Fondo sugerido guardado.' });
+const OK_NOTICES: Readonly<Record<string, string>> = Object.freeze({
+  created: 'Forma de pago agregada.',
+  saved: 'Cambios guardados.',
+  float: 'Fondo sugerido guardado.',
+  abierta: 'Caja abierta. Ya se puede vender.',
+  movimiento: 'Movimiento registrado.',
+});
+/** Avisos de la caja cerrada al llegar a una pantalla que la necesita abierta. */
+const WARNING_NOTICES: Readonly<Record<string, string>> = Object.freeze({ cerrada: 'La caja está cerrada: ábrela para registrar movimientos o hacer el corte.' });
+const REQUEST_ID = /^[A-Za-z0-9_-]{16,64}$/u;
+const SESSION_ID = /^[1-9]\d{0,9}$/u;
+const DENOMINATION_NAME = /^d\.[a-z]{1,10}-\d{1,7}$/u;
+const AMOUNT_NAME = /^m\.(.{1,16})$/su;
+const OPEN_FIELDS = new Set(['_csrf', 'action', 'clave', OTHER_COINS_FIELD, CASH_NOTE_FIELD]);
+const CLOSE_FIELDS = new Set(['_csrf', 'action', 'clave', 'sesion', OTHER_COINS_FIELD]);
+const MOVEMENT_FIELDS = new Set(['_csrf', 'action', 'clave', MOVEMENT_TYPE_FIELD, MOVEMENT_AMOUNT_FIELD, MOVEMENT_REASON_FIELD]);
+const COUNT_LIMIT = 8 * 1024;
+
+/**
+ * Importe en pesos de un campo: vacío, null (lo decide la API: el Z pide escribir 0 y un movimiento sin importe se
+ * rechaza); «0», 0; un texto que no es un importe válido (`1,000.00`, `abc`, `12.345`), undefined, que el formulario
+ * marca junto a su campo (422) sin llamar a la API: nunca se lee como $0 (DEF-006).
+ */
+function pesosOrZero(raw: string | undefined): number | null | undefined {
+  if ((raw ?? '').trim() === '') return null;
+  const amount = parsePesos(raw);
+  return amount === undefined ? undefined : (amount ?? 0);
+}
+
+/** Errores de un conteo de la API (`count.<clave>`, `cash.otherCents`, `amounts.<código>`) a los campos del formulario. */
+function countErrors(errors: Record<string, string>, prefix: 'count' | 'cash'): Record<string, string> {
+  const mapped: Record<string, string> = {};
+  for (const [key, message] of Object.entries(errors)) {
+    const field =
+      key === `${prefix}.otherCents`
+        ? OTHER_COINS_FIELD
+        : key.startsWith(`${prefix}.`) && key !== `${prefix}.pieces`
+          ? denominationField(key.slice(prefix.length + 1))
+          : key.startsWith('amounts.')
+            ? countAmountField(key.slice('amounts.'.length))
+            : key === 'note'
+              ? CASH_NOTE_FIELD
+              : '';
+    mapped[field] = mapped[field] && field === '' ? `${mapped[field]} ${message}` : message;
+  }
+  return mapped;
+}
 
 export function createCashController({ config, api, views, logger }: { config: InventoryConfig; api: AdminApiClient; views: Views; logger: Logger }): CashController {
   const kit = createControllerKit({ config, api, views, logger });
@@ -69,7 +143,7 @@ export function createCashController({ config, api, views, logger }: { config: I
       }
       if (result.status === 403) {
         logger.warn('admin_forbidden', { path: ctx.path, userId: auth.user.id });
-        return send(ctx, 403, views.message({ title: 'Sin permiso', notice: { tone: 'error', title: result.error.message }, context: auth, section, backHref: CASH_X_PATH, backLabel: 'Volver a la caja' }));
+        return send(ctx, 403, views.message({ title: 'Sin permiso', notice: { tone: 'error', title: result.error.message }, context: auth, section, backHref: CASH_PATH, backLabel: 'Volver a la caja' }));
       }
       if (result.status === 404) return notFound(ctx, auth, section, returnTo);
     }
@@ -78,9 +152,42 @@ export function createCashController({ config, api, views, logger }: { config: I
   }
 
   const okNotice = (ctx: Ctx): SafeHtml[] => {
-    const text = OK_NOTICES[queryText(ctx.query.ok)];
-    return text ? [views.notice({ tone: 'success', title: text })] : [];
+    const key = queryText(ctx.query.ok);
+    const text = OK_NOTICES[key];
+    if (text) return [views.notice({ tone: 'success', title: text })];
+    const warning = WARNING_NOTICES[key];
+    return warning ? [views.notice({ tone: 'warning', title: warning })] : [];
   };
+
+  async function operatorSession(ctx: Ctx, returnTo: string): Promise<Session | null> {
+    const auth = await kit.session(ctx, backTo(ctx, returnTo));
+    if (!auth) return null;
+    if (!CASH_ROLES.includes(auth.user.role)) {
+      kit.forbidden(ctx, auth, 'No tienes permiso para operar la caja.');
+      return null;
+    }
+    return auth;
+  }
+  const isManager = (auth: Session): boolean => CASH_MANAGER_ROLES.includes(auth.user.role);
+
+  /** Formulario del mismo origen cuyos campos cumple `allowed`; otro campo, 400. */
+  async function readForm(ctx: Ctx, allowed: (name: string) => boolean): Promise<Map<string, string>> {
+    assertSameOrigin(ctx, logger);
+    const fields = await readFormBody(ctx, { limit: COUNT_LIMIT });
+    if ([...fields.keys()].some((name) => !allowed(name))) ctx.throw(400, 'El formulario tiene campos desconocidos.', { code: 'INVALID_FORM' });
+    return fields;
+  }
+
+  async function cashStateOf(ctx: Ctx, auth: Session, section: HeaderSection): Promise<CashStateResponse | null> {
+    const state = await api.cashState(credentials(auth));
+    if (state.ok) return state.data;
+    apiFailure(ctx, state, auth, CASH_PATH, section);
+    return null;
+  }
+
+  /** Error general con foco (la caja cambió, la API no respondió…), sin perder lo escrito. */
+  const urgent = (title: string, paragraphs: string[] = []) => views.notice({ tone: 'error', urgent: true, title, paragraphs });
+  const unavailableNotice = () => urgent('No se pudo conectar con el sistema.', ['No se guardó nada. Tus datos siguen aquí: inténtalo de nuevo en unos segundos.']);
   const pageOf = (ctx: Ctx): string | undefined => {
     const page = queryText(ctx.query.pagina);
     return PAGE.test(page) ? page : undefined;
@@ -115,6 +222,162 @@ export function createCashController({ config, api, views, logger }: { config: I
   }
 
   const controller: CashController = {
+    async home(ctx) {
+      const auth = await operatorSession(ctx, CASH_PATH);
+      if (!auth) return;
+      const state = await cashStateOf(ctx, auth, 'cash-session');
+      if (!state) return;
+      const notices = okNotice(ctx);
+      if (state.session === null) return send(ctx, 200, views.cashOpen({ context: auth, state, values: {}, requestId: newRequestId(), notices }));
+      send(ctx, 200, views.cashSession({ context: auth, state, manager: isManager(auth), notices }));
+    },
+
+    async open(ctx) {
+      const fields = await readForm(ctx, (name) => OPEN_FIELDS.has(name) || DENOMINATION_NAME.test(name));
+      const action = fields.get('action') ?? '';
+      const requestId = fields.get('clave') ?? '';
+      if ((action !== 'open' && action !== 'review') || !REQUEST_ID.test(requestId)) invalidForm(ctx);
+      const auth = await operatorSession(ctx, CASH_PATH);
+      if (!auth) return;
+      const state = await cashStateOf(ctx, auth, 'cash-session');
+      if (!state) return;
+      const values = Object.fromEntries(fields);
+      const render = (status: number, errors: Record<string, string> = {}, notices: SafeHtml[] = [], clave = requestId) => send(ctx, status, views.cashOpen({ context: auth, state, values, requestId: clave, errors, notices }));
+      const count = readCountFields(values, state.denominations);
+      if (Object.keys(count.errors).length > 0) return render(422);
+      if (action === 'review') return render(200);
+      const note = (fields.get(CASH_NOTE_FIELD) ?? '').trim();
+      const result = await api.openCash(credentials(auth, fields), { count: { pieces: count.pieces, otherCents: count.otherCents }, ...(note === '' ? {} : { note }) }, requestId);
+      if (result.ok) {
+        logger.info(result.data.replayed ? 'cash_open_replayed' : 'cash_opened', { sessionId: result.data.session.id });
+        return seeOther(ctx, `${CASH_PATH}?ok=abierta`);
+      }
+      if (isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_OPEN)) {
+        logger.info('cash_open_conflict', { path: ctx.path });
+        const current = await cashStateOf(ctx, auth, 'cash-session');
+        if (!current) return;
+        return send(ctx, 409, views.cashSession({ context: auth, state: current, manager: isManager(auth), notices: [urgent(result.ok || result.kind !== 'http' ? '' : result.error.message, ['Tu conteo no se guardó: la caja ya estaba abierta.'])] }));
+      }
+      if (isHttpError(result, 409, CASH_ERROR_CODES.IDEMPOTENCY_KEY_REUSED)) return render(409, {}, [urgent('Esta pantalla ya se usó para abrir la caja.', ['Revisa el estado de la caja antes de volver a intentarlo.'])], newRequestId());
+      const errors = fieldErrors(result);
+      if (errors) return render(422, countErrors(errors, 'count'));
+      if (isUnavailable(result)) {
+        logger.warn('api_unavailable', { path: ctx.path, reason: failureReason(result) });
+        return render(503, {}, [unavailableNotice()]);
+      }
+      return apiFailure(ctx, result, auth, CASH_PATH, 'cash-session');
+    },
+
+    async movements(ctx) {
+      const auth = await operatorSession(ctx, CASH_MOVEMENTS_PATH);
+      if (!auth) return;
+      const result = await api.cashMovements(credentials(auth));
+      if (!result.ok) return apiFailure(ctx, result, auth, CASH_MOVEMENTS_PATH, 'cash-movements');
+      const state = await cashStateOf(ctx, auth, 'cash-movements');
+      if (!state) return;
+      if (state.session === null) return seeOther(ctx, `${CASH_PATH}?ok=cerrada`);
+      send(ctx, 200, views.cashMovements({ context: auth, movements: result.data.movements, values: {}, requestId: newRequestId(), notices: okNotice(ctx) }));
+    },
+
+    async addMovement(ctx) {
+      const fields = await readForm(ctx, (name) => MOVEMENT_FIELDS.has(name));
+      const requestId = fields.get('clave') ?? '';
+      if (fields.get('action') !== 'save' || !REQUEST_ID.test(requestId)) invalidForm(ctx);
+      const auth = await operatorSession(ctx, CASH_MOVEMENTS_PATH);
+      if (!auth) return;
+      const values = Object.fromEntries(fields);
+      const render = async (status: number, errors: Record<string, string>, notices: SafeHtml[] = []) => {
+        const list = await api.cashMovements(credentials(auth));
+        send(ctx, status, views.cashMovements({ context: auth, movements: list.ok ? list.data.movements : [], values, requestId, errors, notices }));
+      };
+      const amount = pesosOrZero(fields.get(MOVEMENT_AMOUNT_FIELD));
+      if (amount === undefined) return render(422, { [MOVEMENT_AMOUNT_FIELD]: 'Escribe un importe en pesos, por ejemplo 200 o 200.50.' });
+      const result = await api.addCashMovement(credentials(auth, fields), { type: fields.get(MOVEMENT_TYPE_FIELD) ?? '', amountCents: amount ?? 0, reason: fields.get(MOVEMENT_REASON_FIELD) ?? '' }, requestId);
+      if (result.ok) {
+        logger.info(result.data.replayed ? 'cash_movement_replayed' : 'cash_movement_added', { movementId: result.data.movement.id });
+        return seeOther(ctx, `${CASH_MOVEMENTS_PATH}?ok=movimiento`);
+      }
+      if (isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_CLOSED)) return seeOther(ctx, `${CASH_PATH}?ok=cerrada`);
+      if (isHttpError(result, 409, CASH_ERROR_CODES.IDEMPOTENCY_KEY_REUSED)) return render(409, {}, [urgent('Este formulario ya registró un movimiento.', ['Revisa la lista antes de registrar otro.'])]);
+      const errors = fieldErrors(result);
+      if (errors) {
+        const mapped = Object.fromEntries(Object.entries(errors).map(([key, message]) => [key === 'type' ? MOVEMENT_TYPE_FIELD : key === 'amountCents' ? MOVEMENT_AMOUNT_FIELD : key === 'reason' ? MOVEMENT_REASON_FIELD : '', message]));
+        return render(422, mapped);
+      }
+      if (isUnavailable(result)) {
+        logger.warn('api_unavailable', { path: ctx.path, reason: failureReason(result) });
+        return render(503, {}, [unavailableNotice()]);
+      }
+      return apiFailure(ctx, result, auth, CASH_MOVEMENTS_PATH, 'cash-movements');
+    },
+
+    async closePage(ctx) {
+      const auth = await operatorSession(ctx, CASH_Z_PATH);
+      if (!auth) return;
+      const state = await cashStateOf(ctx, auth, 'cash-z');
+      if (!state) return;
+      if (state.session === null) return seeOther(ctx, `${CASH_PATH}?ok=cerrada`);
+      send(ctx, 200, views.cashClose({ context: auth, state, values: {}, requestId: newRequestId() }));
+    },
+
+    async close(ctx) {
+      const fields = await readForm(ctx, (name) => CLOSE_FIELDS.has(name) || DENOMINATION_NAME.test(name) || AMOUNT_NAME.test(name));
+      const action = fields.get('action') ?? '';
+      const requestId = fields.get('clave') ?? '';
+      const sessionText = fields.get('sesion') ?? '';
+      if ((action !== 'confirm' && action !== 'review') || !REQUEST_ID.test(requestId) || !SESSION_ID.test(sessionText)) invalidForm(ctx);
+      if ([...fields.keys()].filter((name) => AMOUNT_NAME.test(name)).length > 12) invalidForm(ctx);
+      const auth = await operatorSession(ctx, CASH_Z_PATH);
+      if (!auth) return;
+      const state = await cashStateOf(ctx, auth, 'cash-z');
+      if (!state) return;
+      // Al confirmar decide la API (un reenvío del mismo Z devuelve su resultado); al calcular, si otro confirmó el Z
+      // mientras se contaba o la sesión cambió, se avisa: nada se guardó.
+      if (action === 'review' && (state.session === null || state.session.id !== Number(sessionText))) {
+        if (state.session === null) return send(ctx, 409, views.cashOpen({ context: auth, state, values: {}, requestId: newRequestId(), notices: [urgent('La caja ya se cerró: otra persona confirmó el corte Z.', ['Tu conteo no se guardó.'])] }));
+        return send(ctx, 409, views.cashClose({ context: auth, state, values: {}, requestId: newRequestId(), notices: [urgent('La caja cambió mientras contabas.', ['Tu conteo no se guardó: vuelve a contar esta caja.'])] }));
+      }
+      const values = Object.fromEntries(fields);
+      const render = (status: number, errors: Record<string, string> = {}, notices: SafeHtml[] = []) => send(ctx, status, views.cashClose({ context: auth, state, values, requestId, errors, notices }));
+      const count = readCountFields(values, state.denominations);
+      const amounts: Record<string, number> = {};
+      let invalid = Object.keys(count.errors).length > 0;
+      // Los importes salen de lo enviado (no del estado vigente): un reenvío tras el Z repite el mismo cuerpo y la
+      // API devuelve su resultado. La API valida qué formas se cuentan.
+      for (const [name, raw] of fields) {
+        const code = AMOUNT_NAME.exec(name)?.[1];
+        if (code === undefined) continue;
+        if (!SALE_PAYMENT_CODE.test(code) || code === CASH_METHOD_CASH) invalidForm(ctx);
+        const amount = pesosOrZero(raw);
+        if (amount === undefined) invalid = true;
+        else if (amount !== null) amounts[code] = amount;
+      }
+      if (invalid) return render(422);
+      if (action === 'review') return render(200);
+      const result = await api.closeCash(credentials(auth, fields), { sessionId: Number(sessionText), cash: { pieces: count.pieces, otherCents: count.otherCents }, amounts }, requestId);
+      if (result.ok) {
+        logger.info(result.data.replayed ? 'cash_cut_replayed' : 'cash_cut_closed', { sessionId: result.data.result.sessionId });
+        return seeOther(ctx, `${cashCutPath(result.data.result.sessionId)}?ok=corte`);
+      }
+      if (isHttpError(result, 409, CASH_ERROR_CODES.CASH_ALREADY_CUT) || isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_MISMATCH) || isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_CLOSED)) {
+        logger.info('cash_cut_conflict', { path: ctx.path });
+        const current = await cashStateOf(ctx, auth, 'cash-z');
+        if (!current) return;
+        const notice = urgent(result.ok || result.kind !== 'http' ? '' : result.error.message, ['Tu conteo no se guardó.']);
+        return current.session === null
+          ? send(ctx, 409, views.cashOpen({ context: auth, state: current, values: {}, requestId: newRequestId(), notices: [notice] }))
+          : send(ctx, 409, views.cashClose({ context: auth, state: current, values: {}, requestId: newRequestId(), notices: [notice] }));
+      }
+      if (isHttpError(result, 409, CASH_ERROR_CODES.IDEMPOTENCY_KEY_REUSED)) return render(409, {}, [urgent('Esta pantalla ya se usó para confirmar un corte.', ['Revisa el estado de la caja: el corte no se puede recontar.'])]);
+      const errors = fieldErrors(result);
+      if (errors) return render(422, countErrors(errors, 'cash'));
+      if (isUnavailable(result)) {
+        logger.warn('api_unavailable', { path: ctx.path, reason: failureReason(result) });
+        return render(503, {}, [unavailableNotice()]);
+      }
+      return apiFailure(ctx, result, auth, CASH_Z_PATH, 'cash-z');
+    },
+
     async cutX(ctx) {
       const auth = await managerSession(ctx, CASH_X_PATH);
       if (!auth) return;
@@ -138,15 +401,16 @@ export function createCashController({ config, api, views, logger }: { config: I
     },
 
     async cut(ctx) {
-      const auth = await managerSession(ctx, CASH_CUTS_PATH);
+      // El Cajero ve aquí el resultado de su propio Z (PT-7); la API decide qué vista le corresponde.
+      const auth = await operatorSession(ctx, CASH_CUTS_PATH);
       if (!auth) return;
       const id = idOf(ctx);
       if (id === null) return notFound(ctx, auth, 'cash-cuts', CASH_CUTS_PATH);
       const result = await api.getCashCut(credentials(auth), id);
       if (!result.ok) return apiFailure(ctx, result, auth, CASH_CUTS_PATH, 'cash-cuts');
-      // Gerente y Administrador reciben siempre el detalle; el resultado es solo del Cajero (PR 3).
-      if (result.data.view !== 'detalle') return notFound(ctx, auth, 'cash-cuts', CASH_CUTS_PATH);
-      send(ctx, 200, views.cashCutDetail({ context: auth, data: result.data.detail }));
+      const notices = queryText(ctx.query.ok) === 'corte' ? [views.notice({ tone: 'success', title: 'Corte Z confirmado. La caja quedó cerrada.' })] : [];
+      if (result.data.view === 'resultado') return send(ctx, 200, views.cashCutResult({ context: auth, result: result.data.result, notices }));
+      send(ctx, 200, views.cashCutDetail({ context: auth, data: result.data.detail, notices }));
     },
 
     async outOfCut(ctx) {

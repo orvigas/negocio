@@ -36,6 +36,15 @@ export const SALE_NOTE_MAX = 400;
 /** Mayor total de una venta en centavos (cabe en INT con margen). */
 export const SALE_MAX_TOTAL_CENTS = 100_000_000;
 
+/** Propinas sugeridas (REQ-F-057, PC-5 y DT-T2-15): porcentajes que ofrece el cobro. */
+export const TIP_SUGGESTION_PERCENTS = Object.freeze([10, 15, 20] as const);
+/**
+ * Propinas sugeridas sobre el total de la venta, en centavos enteros y redondeadas al centavo con la mitad hacia
+ * arriba (PC-5): `floor((total × p + 50) / 100)`.
+ */
+export const suggestedTips = (totalCents: number): { percent: number; amountCents: number }[] =>
+  TIP_SUGGESTION_PERCENTS.map((percent) => ({ percent, amountCents: Math.floor((totalCents * percent + 50) / 100) }));
+
 /** Clase de la unidad de venta (DT-8). */
 export type SaleUnitKind = 'pieza' | 'orden' | 'unidad' | 'variante';
 

@@ -194,7 +194,14 @@ export function createRouter({
   router.get('/ventas/:id', sales.detail);
   router.get('/ventas/:id/anular', sales.cancelPage);
   router.post('/ventas/:id/anular', sales.cancel);
-  // REQ-F-057 (PR 2): gestión de la caja (administradores y gerentes).
+  // REQ-F-057 (PR 3): operación de la caja (cajeros, gerentes y administradores).
+  router.get('/caja', cash.home);
+  router.post('/caja/apertura', cash.open);
+  router.get('/caja/movimientos', cash.movements);
+  router.post('/caja/movimientos', cash.addMovement);
+  router.get('/caja/corte-z', cash.closePage);
+  router.post('/caja/corte-z', cash.close);
+  // REQ-F-057 (PR 2): gestión de la caja (administradores y gerentes; el resultado del propio Z, también el Cajero).
   router.get('/caja/corte-x', cash.cutX);
   router.get('/caja/cortes', cash.cuts);
   router.get('/caja/cortes/:id', cash.cut);

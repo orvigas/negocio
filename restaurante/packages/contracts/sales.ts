@@ -136,12 +136,15 @@ const previewLineSchema = z.object({
   noDiscountReason,
 });
 /** Vista previa sin costos (Cajero). */
+/** Propinas sugeridas del 10, 15 y 20 % que calcula el servidor (REQ-F-057, PC-5). */
+const tipSuggestionsSchema = z.array(z.object({ percent: z.number().int().positive(), amountCents: z.number().int().nonnegative() }));
 export const salePreviewCashierResponseSchema = z.object({
   costsVisible: z.literal(false),
   business,
   totalCents: cents,
   noDiscount: z.boolean(),
   lines: z.array(previewLineSchema),
+  tipSuggestions: tipSuggestionsSchema,
 });
 /** Vista previa con el descuento previsto (R-1). */
 export const salePreviewResponseSchema = z.object({
@@ -149,6 +152,7 @@ export const salePreviewResponseSchema = z.object({
   business,
   totalCents: cents,
   noDiscount: z.boolean(),
+  tipSuggestions: tipSuggestionsSchema,
   lines: z.array(previewLineSchema.extend({ costValue: costText.nullable(), costIncomplete: z.boolean() })),
   outflows: z.array(z.object({ itemId: id, name: z.string(), baseUnit: z.string().nullable(), quantity: quantityText, unitCost: costText.nullable(), value: costText.nullable(), balanceAfter: signedQuantityText.nullable(), negative: z.boolean() })),
   costTotal: costText,

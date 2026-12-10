@@ -1,4 +1,4 @@
-import { CASH_MANAGER_ROLES, INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, SALES_MANAGER_ROLES, SALES_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
+import { CASH_MANAGER_ROLES, CASH_ROLES, INVENTORY_MANAGER_ROLES, INVENTORY_ROLES, SALES_MANAGER_ROLES, SALES_ROLES, type AdminProduct, type AdminUser, type ProductFormField, type PublicBusinessId } from '@restaurante/contracts';
 import type { Renderer, SafeHtml } from '@restaurante/web';
 
 import { BOT_PATH, createBotViews } from './bot.ts';
@@ -12,7 +12,7 @@ import { CATEGORIES_PATH, ITEMS_PATH, createInventoryViews } from './inventory.t
 import { createPageViews, pagePath } from './page.ts';
 import { QUOTE_BUSINESS, QUOTE_PATH, createQuoteViews } from './quote.ts';
 import { SALES_LINKS_PATH, SALES_PATH, SALES_PENDING_PATH, createSalesViews } from './sales.ts';
-import { CASH_CUTS_PATH, CASH_FLOAT_PATH, CASH_METHODS_PATH, CASH_OUT_OF_CUT_PATH, CASH_X_PATH, createCashViews } from './cash.ts';
+import { CASH_CUTS_PATH, CASH_FLOAT_PATH, CASH_METHODS_PATH, CASH_MOVEMENTS_PATH, CASH_OUT_OF_CUT_PATH, CASH_PATH, CASH_X_PATH, CASH_Z_PATH, createCashViews } from './cash.ts';
 import { createSalePosViews } from './sales-pos.ts';
 import { ACCOUNT_PATH, USERS_PATH, createUserViews } from './users.ts';
 
@@ -90,6 +90,9 @@ export type HeaderSection =
   | 'sales-pending'
   | 'sales-links'
   | 'cash'
+  | 'cash-session'
+  | 'cash-movements'
+  | 'cash-z'
   | 'cash-cuts'
   | 'cash-out-of-cut'
   | 'cash-methods'
@@ -145,7 +148,7 @@ export function createViews(renderer: Renderer) {
       userName: context.user.name,
       csrfToken: context.csrfToken,
       accountCurrent: ariaCurrent(section === 'account'),
-      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? join([inventoryNav(section, context), reorderAlert(context)]) : isSalesSection(section) ? salesNav(section, context) : isCashSection(section) ? cashNav(section) : join([]),
+      businessNav: current ? businessNav(current, section, context.user.role === 'admin') : isInventorySection(section) ? join([inventoryNav(section, context), reorderAlert(context)]) : isSalesSection(section) ? salesNav(section, context) : isCashSection(section) ? cashNav(section, context) : join([]),
       links: join([
         ...context.user.businesses.map((business) =>
           render('partials/nav-link', { href: productsPath(business), label: BUSINESS_NAMES[business], current: ariaCurrent(business === current) }),
@@ -155,8 +158,8 @@ export function createViews(renderer: Renderer) {
         ...(INVENTORY_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: inventoryHome(context.user.role), label: 'Inventario', current: ariaCurrent(isInventorySection(section)) })] : []),
         // "Ventas" (REQ-F-056) para administradores, gerentes y cajeros; la API sigue siendo la autoridad.
         ...(SALES_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: SALES_PATH, label: 'Ventas', current: ariaCurrent(isSalesSection(section)) })] : []),
-        // "Caja" (REQ-F-057) para administradores y gerentes; las pantallas del Cajero llegan con el PR 3.
-        ...(CASH_MANAGER_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: CASH_X_PATH, label: 'Caja', current: ariaCurrent(isCashSection(section)) })] : []),
+        // "Caja" (REQ-F-057) para administradores, gerentes y cajeros; la gestión, solo para los dos primeros.
+        ...(CASH_ROLES.includes(context.user.role) ? [render('partials/nav-link', { href: CASH_PATH, label: 'Caja', current: ariaCurrent(isCashSection(section)) })] : []),
         // "Usuarios" y "Bot" solo para administradores (REQ-F-040 y REQ-F-043, RF-1).
         ...(context.user.role === 'admin'
           ? [
@@ -217,12 +220,18 @@ export function createViews(renderer: Renderer) {
     });
   }
 
-  /** Secciones de la Caja (REQ-F-057): solo administradores y gerentes llegan a estas pantallas. */
-  function cashNav(section: HeaderSection | undefined): SafeHtml {
+  /**
+   * Secciones de la Caja (REQ-F-057): la operación (caja, entradas y retiros, corte Z) para los tres roles; el corte X,
+   * los cortes Z, «Fuera de corte», las formas de pago y el fondo, solo para administradores y gerentes (CA-T2-9).
+   */
+  function cashNav(section: HeaderSection | undefined, context: PageContext): SafeHtml {
     const link = (href: string, label: string, active: boolean) => render('partials/subnav-link', { href, label, current: active ? render('partials/aria-current', { value: 'true' }) : join([]) });
+    const operation = [link(CASH_PATH, 'Caja', section === 'cash-session'), link(CASH_MOVEMENTS_PATH, 'Entradas y retiros', section === 'cash-movements'), link(CASH_Z_PATH, 'Corte Z', section === 'cash-z')];
+    if (!CASH_MANAGER_ROLES.includes(context.user.role)) return render('partials/business-nav', { businessName: 'Caja', links: join(operation) });
     return render('partials/business-nav', {
       businessName: 'Caja',
       links: join([
+        ...operation,
         link(CASH_X_PATH, 'Corte X', section === 'cash'),
         link(CASH_CUTS_PATH, 'Cortes Z', section === 'cash-cuts'),
         link(CASH_OUT_OF_CUT_PATH, 'Fuera de corte', section === 'cash-out-of-cut'),

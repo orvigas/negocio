@@ -7,7 +7,23 @@ import type { InventoryConfig } from '../config.ts';
 import { clearSessionId } from '../session.ts';
 import type { Views } from '../views/index.ts';
 import { SALES_PATH, SALE_CHECKOUT_PATH, SALE_NEW_PATH, SALE_REVIEW_PATH, salePath } from '../views/sales.ts';
-import { LATE_DATE_FIELD, LATE_NOTE_FIELD, RECEIVED_FIELD, paymentField, parsePesos, pesosInput, quantityField, variantQuantityField, type PosLine } from '../views/sales-pos.ts';
+import {
+  LATE_DATE_FIELD,
+  LATE_NOTE_FIELD,
+  RECEIVED_FIELD,
+  TIP_CONFIRM_FIELD,
+  TIP_FIELD,
+  TIP_FREE,
+  TIP_FREE_FIELD,
+  TIP_METHOD_FIELD,
+  paymentField,
+  parsePesos,
+  pesosInput,
+  quantityField,
+  tipFromValues,
+  variantQuantityField,
+  type PosLine,
+} from '../views/sales-pos.ts';
 import { createControllerKit, isHttpError, type Ctx, type Session } from './common.ts';
 
 /**
@@ -43,7 +59,7 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_LINES = 60;
 const STEP_ONE_LIMIT = 32 * 1024;
 const STEP_TWO_LIMIT = 16 * 1024;
-const CHECKOUT_FIELDS = new Set(['_csrf', 'action', 'negocio', 'clave', 'total', RECEIVED_FIELD, LATE_DATE_FIELD, LATE_NOTE_FIELD]);
+const CHECKOUT_FIELDS = new Set(['_csrf', 'action', 'negocio', 'clave', 'total', RECEIVED_FIELD, LATE_DATE_FIELD, LATE_NOTE_FIELD, TIP_FIELD, TIP_FREE_FIELD, TIP_METHOD_FIELD, TIP_CONFIRM_FIELD]);
 /** Campo de pago de una forma del catálogo (`pago.<código>`; REQ-F-057, PT-8). La API decide si está activa. */
 const PAYMENT_NAME = /^pago\.(.{1,16})$/su;
 /** Tope de formas de pago activas (PT-5): más campos de pago son un formulario manipulado. */
@@ -164,6 +180,11 @@ export function createSalePosController({ config, api, views, logger }: { config
     const lineFields = [...fields.keys()].filter((name) => LINE_NAME.test(name)).length;
     if (lines.length === 0 || lineFields !== lines.length * 3) invalidForm(ctx);
     if ([...fields.keys()].filter((name) => paymentCodeOf(name) !== null).length > MAX_PAYMENT_FIELDS) invalidForm(ctx);
+    // Propina (DT-T2-15): «0», un importe sugerido (centavos) o «libre»; la forma, un código del catálogo.
+    const tipChoice = fields.get(TIP_FIELD) ?? '0';
+    const tipMethod = fields.get(TIP_METHOD_FIELD) ?? '';
+    const tipConfirm = fields.get(TIP_CONFIRM_FIELD);
+    if ((tipChoice !== TIP_FREE && !/^\d{1,10}$/.test(tipChoice)) || (tipMethod !== '' && !SALE_PAYMENT_CODE.test(tipMethod)) || (tipConfirm !== undefined && tipConfirm !== 'on')) invalidForm(ctx);
     return { business, requestId, totalCents: Number(total), lines, fields };
   }
 
@@ -199,6 +220,7 @@ export function createSalePosController({ config, api, views, logger }: { config
       return apiFailure(ctx, preview, auth, SALE_NEW_PATH);
     }
     if (!options.ok) return apiFailure(ctx, options, auth, SALE_NEW_PATH);
+    const cashOpen = options.data.cash.open;
     const variantNames = new Map(options.data.units.flatMap((unit) => (unit.variants ?? []).map((variant) => [variant.id, variant.name] as const)));
     const priceChanged = extra.priceChanged === true || preview.data.totalCents !== state.totalCents;
     send(
@@ -215,8 +237,18 @@ export function createSalePosController({ config, api, views, logger }: { config
         changeCents: extra.changeCents ?? null,
         errors: extra.errors ?? {},
         priceChanged,
+        cashOpen,
       }),
     );
+  }
+
+  /** Propina del cobro (DT-T2-15): importe en centavos y forma, o un error junto al monto libre. */
+  function readTip(fields: Map<string, string>): { tip: SaleRequest['tip']; errors: Record<string, string> } {
+    const values = Object.fromEntries(fields);
+    const amount = tipFromValues(values);
+    if (amount === undefined) return { tip: undefined, errors: { [TIP_FREE_FIELD]: 'Escribe la propina en pesos, por ejemplo 30 o 30.50.' } };
+    if (amount === 0) return { tip: undefined, errors: {} };
+    return { tip: { amountCents: amount, method: fields.get(TIP_METHOD_FIELD) ?? '' }, errors: {} };
   }
 
   /** Pagos del formulario (uno por forma del catálogo, en el orden del formulario) y el cambio; errores por campo si un importe no es válido. */
@@ -248,11 +280,12 @@ export function createSalePosController({ config, api, views, logger }: { config
   }
 
   /** Errores del alta (422) a los campos del paso 2: pagos por posición, fecha y nota; las líneas, generales. */
-  function checkoutErrors(errors: Record<string, string>, methods: readonly string[]): Record<string, string> {
+  function checkoutErrors(errors: Record<string, string>, methods: readonly string[], freeTip: boolean): Record<string, string> {
     const mapped: Record<string, string> = {};
     for (const [key, message] of Object.entries(errors)) {
       const payment = /^payments\.(\d+)\./.exec(key)?.[1];
-      const field = payment !== undefined ? methods[Number(payment)] : key === 'soldAt' ? LATE_DATE_FIELD : key === 'lateNote' ? LATE_NOTE_FIELD : key === 'payments' ? 'payments' : undefined;
+      const tipField = key === 'tip.amount' || key === 'tip' ? (freeTip ? TIP_FREE_FIELD : TIP_FIELD) : key === 'tip.method' ? TIP_METHOD_FIELD : key === 'tipConfirmed' ? TIP_CONFIRM_FIELD : undefined;
+      const field = payment !== undefined ? methods[Number(payment)] : (tipField ?? (key === 'soldAt' ? LATE_DATE_FIELD : key === 'lateNote' ? LATE_NOTE_FIELD : key === 'payments' ? 'payments' : undefined));
       if (field) mapped[field] = message;
       else mapped[''] = mapped[''] ? `${mapped['']} ${message}` : message;
     }
@@ -307,7 +340,9 @@ export function createSalePosController({ config, api, views, logger }: { config
       if (!auth) return;
       if (action === 'back') return renderStepOne(ctx, 200, auth, state.business, state.requestId, new Map(state.lines.map((line) => [fieldOfLine(line), String(line.quantity)])));
 
-      const { payments, methods, changeCents, received, errors } = readPayments(fields);
+      const { payments, methods, changeCents, received, errors: paymentErrors } = readPayments(fields);
+      const { tip, errors: tipErrors } = readTip(fields);
+      const errors = { ...paymentErrors, ...tipErrors };
       if (Object.keys(errors).length > 0) return renderCheckout(ctx, 422, auth, state, { errors });
       if (action === 'change') return renderCheckout(ctx, 200, auth, state, { changeCents });
 
@@ -318,6 +353,7 @@ export function createSalePosController({ config, api, views, logger }: { config
         lines: toRequestLines(state.lines),
         payments,
         expectedTotalCents: state.totalCents,
+        ...(tip ? { tip, ...(fields.get(TIP_CONFIRM_FIELD) === 'on' ? { tipConfirmed: true } : {}) } : {}),
         ...(soldAt !== '' || lateNote !== '' ? { soldAt, lateNote } : {}),
       };
       const result = await api.createSale(credentials(auth, fields), input, state.requestId);
@@ -330,7 +366,8 @@ export function createSalePosController({ config, api, views, logger }: { config
         logger.info('sale_price_changed', { path: ctx.path });
         return renderCheckout(ctx, 409, auth, state, { changeCents, priceChanged: true });
       }
-      // REQ-F-057: con la caja obligatoria (PR 3), una venta sin caja abierta o cerrada mientras se cobraba.
+      // REQ-F-057 (PT-2 y PC-9): sin caja abierta, o cerrada mientras se cobraba. Nada se registró: el cobro vuelve
+      // con lo escrito y el aviso «Abre la caja» (enlace en otra pestaña); «Confirmar venta» lo reintenta.
       if (isHttpError(result, 409, CASH_ERROR_CODES.CASH_SESSION_CLOSED) || isHttpError(result, 409, CASH_ERROR_CODES.CASH_CLOSED_DURING_SALE)) {
         logger.info('sale_cash_closed', { path: ctx.path });
         return renderCheckout(ctx, 409, auth, state, { errors: { '': result.ok || result.kind !== 'http' ? '' : result.error.message }, changeCents });
@@ -352,7 +389,7 @@ export function createSalePosController({ config, api, views, logger }: { config
         );
       }
       const apiErrors = fieldErrors(result);
-      if (apiErrors) return renderCheckout(ctx, 422, auth, state, { errors: checkoutErrors(apiErrors, methods), changeCents });
+      if (apiErrors) return renderCheckout(ctx, 422, auth, state, { errors: checkoutErrors(apiErrors, methods, fields.get(TIP_FIELD) === TIP_FREE), changeCents });
       if (isUnavailable(result)) return retry(ctx, auth, SALE_CHECKOUT_PATH, 'confirm', fields, failureReason(result));
       return apiFailure(ctx, result, auth, SALE_NEW_PATH);
     },

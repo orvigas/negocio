@@ -124,8 +124,8 @@ const counts = createCountRepository({ store: inventoryStore, kardex });
 const reports = createReportRepository({ store: inventoryStore, timeZone: config.timezone });
 // Ventas (REQ-F-056): sobre la misma transacción que el Kardex (cada venta escribe su documento `venta`).
 const salesStore = createPrismaSalesStore({ prisma });
-// REQ-F-057 (DT-T2-18): la venta todavía no exige la caja abierta; se enciende con las pantallas de caja (PR 3).
-const sales = createSaleRepository({ store: salesStore, timeZone: config.timezone, cashRequired: false });
+// REQ-F-057 (D-T2-2, DT-T2-18 y PT-2): sin la caja abierta no se vende; solo la captura diferida de quien gestiona queda exenta.
+const sales = createSaleRepository({ store: salesStore, timeZone: config.timezone, cashRequired: true });
 const saleLinks = createSaleLinkRepository({ store: salesStore });
 // Caja y catálogo de formas de pago (REQ-F-057): mismo store, en las mismas transacciones que la venta.
 const cash = createCashRepository({ store: salesStore, timeZone: config.timezone });

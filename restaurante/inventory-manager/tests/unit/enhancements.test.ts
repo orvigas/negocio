@@ -123,4 +123,34 @@ describe('sale-pos (punto de venta, REQ-F-056)', () => {
     received.dispatchEvent(new Event('input', { bubbles: true }));
     expect(document.querySelector('[data-sale-change]')?.textContent).toBe('$400.00');
   });
+
+  it('con propina (REQ-F-057), «Por cobrar» suma la elegida o el monto libre y los pagos deben cubrirla', () => {
+    document.body.innerHTML = `<form data-sale-checkout data-total-cents="26000">
+      <input type="radio" name="propina" value="0" data-tip-option data-tip-cents="0" checked />
+      <input type="radio" name="propina" value="2600" data-tip-option data-tip-cents="2600" />
+      <input type="radio" name="propina" value="libre" data-tip-option data-tip-cents="-1" /><input name="propina.libre" data-tip-free value="" />
+      <input name="pago.efectivo" data-sale-payment value="260" /><dd data-sale-tip></dd><dd data-sale-due></dd><p data-sale-balance></p></form>`;
+    disposers.push(initSalePos(document));
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Los pagos cuadran con el total.');
+    const choose = (value: string) => {
+      const radio = document.querySelector<HTMLInputElement>(`[name="propina"][value="${value}"]`)!;
+      radio.checked = true;
+      radio.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    choose('2600');
+    expect([document.querySelector('[data-sale-tip]')?.textContent, document.querySelector('[data-sale-due]')?.textContent]).toEqual(['$26.00', '$286.00']);
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Los pagos suman $260.00: faltan $26.00.');
+    choose('libre');
+    const free = document.querySelector<HTMLInputElement>('[data-tip-free]')!;
+    free.value = 'abc';
+    free.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Revisa los importes: escribe pesos, por ejemplo 150 o 150.50.');
+    free.value = '30';
+    free.dispatchEvent(new Event('input', { bubbles: true }));
+    const cash = document.querySelector<HTMLInputElement>('[name="pago.efectivo"]')!;
+    cash.value = '290';
+    cash.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelector('[data-sale-due]')?.textContent).toBe('$290.00');
+    expect(document.querySelector('[data-sale-balance]')?.textContent).toBe('Los pagos cuadran con el total más la propina.');
+  });
 });

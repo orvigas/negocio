@@ -1,0 +1,9 @@
+
+        <fieldset id="{{ id }}" class="sale-tip rounded-2xl border border-rim bg-surface p-4 md:p-6" aria-describedby="sale-tip-help{{ describedBy }}">
+          <legend class="px-2 font-headline text-lg font-bold">Propina</legend>
+          <p id="sale-tip-help" class="text-sm text-masa">Opcional. No es parte de la venta: se cobra aparte del total y se suma a los pagos.</p>{{{ error }}}
+          <div class="sale-tip__options mt-4 grid gap-3 sm:grid-cols-2">{{{ options }}}
+          </div>
+          <div class="sale-tip__fields mt-4 grid gap-4 sm:grid-cols-2">{{{ fields }}}
+          </div>
+        </fieldset>

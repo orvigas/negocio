@@ -18,6 +18,25 @@ export const quantityField = (unitKey: string): string => `q.${unitKey}`;
 export const variantQuantityField = (variantId: number, unitKey: string): string => `qv.${variantId}.${unitKey}`;
 /** Importe pagado con una forma del catálogo (`pago.efectivo`, `pago.vales`; REQ-F-057, PT-8). */
 export const paymentField = (method: string): string => `pago.${method}`;
+/** Propina (REQ-F-057, DT-T2-15): opción elegida («0», el importe sugerido en centavos o «libre»), monto libre, forma y confirmación. */
+export const TIP_FIELD = 'propina';
+export const TIP_FREE_FIELD = 'propina.libre';
+export const TIP_METHOD_FIELD = 'propina.forma';
+export const TIP_CONFIRM_FIELD = 'propina.confirmada';
+export const TIP_FREE = 'libre';
+
+/**
+ * Propina escrita en el cobro, en centavos: 0 sin propina; undefined si el monto libre no es un importe válido. La
+ * opción sugerida lleva su importe (lo calcula la API con PC-5); la API vuelve a validar la suma de los pagos.
+ */
+export function tipFromValues(values: Readonly<Record<string, string>>): number | undefined {
+  const choice = values[TIP_FIELD] ?? '0';
+  if (choice === TIP_FREE) {
+    const amount = parsePesos(values[TIP_FREE_FIELD]);
+    return amount === undefined ? undefined : (amount ?? 0);
+  }
+  return /^\d{1,10}$/.test(choice) ? Number(choice) : undefined;
+}
 /** Forma de pago activa que ofrece el punto de venta (de las opciones de la API). */
 export type PosPaymentMethod = SaleOptionsResponse['paymentMethods'][number];
 export const RECEIVED_FIELD = 'recibido';
@@ -45,6 +64,8 @@ export function parsePesos(raw: string | undefined): number | null | undefined {
 /** Centavos -> texto de un campo de importe («260.00»). */
 export const pesosInput = (cents: number): string => (cents / 100).toFixed(2);
 
+/** Pantalla de la caja (`CASH_PATH` de views/cash.ts; se repite aquí para no importar en ciclo). */
+const CASH_OPEN_LINK = '/caja';
 const BUSINESS_LABELS: Readonly<Record<PublicBusinessId, string>> = Object.freeze({ molotes: 'Molotes', birria: 'Birria El Muñeco' });
 const STEP_NAMES = ['Productos', 'Resumen y cobro', 'Venta registrada'] as const;
 const piecesText = (count: number): string => (count === 1 ? '1 pieza' : `${count} piezas`);
@@ -67,7 +88,7 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
     });
 
   /** Alerta del punto de venta: icono, texto, `role="alert"` y foco al cargar (error o aviso urgente). */
-  function alert(tone: 'error' | 'warning', title: string, paragraphs: string[] = [], items: { href: string; text: string }[] = [], links: { href: string; label: string }[] = []): SafeHtml {
+  function alert(tone: 'error' | 'warning', title: string, paragraphs: string[] = [], items: { href: string; text: string }[] = [], links: { href: string; label: string; newTab?: boolean }[] = []): SafeHtml {
     return render('partials/sale-alert', {
       tone,
       toneClass: tone === 'error' ? 'border-l-error' : 'border-l-adobo',
@@ -78,11 +99,20 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
         ...(items.length > 0
           ? [render('partials/error-summary', { items: join(items.map((item) => (item.href ? render('partials/sale-alert-item', { id: item.href, text: item.text }) : render('partials/error-summary-text', { message: item.text })))) })]
           : []),
-        ...links.map((link) => render('partials/link-paragraph', link)),
+        ...links.map(({ newTab, ...link }) => render(newTab ? 'partials/link-paragraph-new-tab' : 'partials/link-paragraph', link)),
       ]),
     });
   }
 
+  /** «Abre la caja» (REQ-F-057, CA-T2-3): enlace a la apertura en otra pestaña, anunciado en su texto (RT-11). */
+  const cashClosedAlert = (manager: boolean) =>
+    alert(
+      'warning',
+      'Abre la caja para cobrar.',
+      [manager ? 'Sin la caja abierta no se registra la venta. Solo una captura con otra fecha (abajo) queda «Fuera de corte».' : 'Sin la caja abierta no se registra la venta. Abre la caja y vuelve a cobrar: esta venta sigue aquí.'],
+      [],
+      [{ href: CASH_OPEN_LINK, label: 'Abre la caja (se abre en otra pestaña)', newTab: true }],
+    );
   const fieldError = (id: string, message: string | undefined) => (message ? render('partials/field-error', { id: `${id}-error`, message }) : none());
   const aria = (id: string, error: string | undefined, help = false): [string, string | undefined][] => [
     ['aria-invalid', error ? 'true' : undefined],
@@ -223,6 +253,7 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       changeCents,
       errors = {},
       priceChanged = false,
+      cashOpen = true,
     }: {
       context: PageContext;
       preview: SalePreviewAnyResponse;
@@ -235,6 +266,8 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       changeCents: number | null;
       errors?: Record<string, string>;
       priceChanged?: boolean;
+      /** La caja está abierta (REQ-F-057, PT-2): si no, el aviso «Abre la caja». */
+      cashOpen?: boolean;
     }): SafeHtml {
       const hidden = [
         render('partials/hidden', { name: 'negocio', value: preview.business }),
@@ -260,9 +293,67 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
           ['data-sale-payment', true],
         ]),
       );
+      // Propina (DT-T2-15): las sugeridas las calcula la API; un importe elegido que ya no es una sugerencia (el
+      // total cambió) se muestra como monto libre.
+      const suggestions = preview.tipSuggestions;
+      const rawChoice = values[TIP_FIELD] ?? '0';
+      const tipCents = tipFromValues(values) ?? 0;
+      const knownChoice = rawChoice === '0' || rawChoice === TIP_FREE || suggestions.some((entry) => String(entry.amountCents) === rawChoice);
+      const choice = knownChoice ? rawChoice : TIP_FREE;
+      const freeValue = knownChoice ? (values[TIP_FREE_FIELD] ?? '') : tipCents > 0 ? pesosInput(tipCents) : '';
+      const tipOption = (value: string, label: string, cents: number) => render('partials/tip-option', { value, label, cents, checked: choice === value ? render('partials/checked') : none() });
+      const tipMethod = values[TIP_METHOD_FIELD] ?? paymentMethods[0]?.code ?? '';
+      const tipError = errors[TIP_FIELD];
+      const confirmError = errors[TIP_CONFIRM_FIELD];
+      const tipBlock = render('partials/sale-tip', {
+        id: fieldId(TIP_FIELD),
+        describedBy: tipError ? ` ${fieldId(TIP_FIELD)}-error` : '',
+        error: fieldError(fieldId(TIP_FIELD), tipError),
+        options: join([
+          tipOption('0', 'Sin propina', 0),
+          ...suggestions.map((entry) => tipOption(String(entry.amountCents), `${entry.percent} % (${pesos(entry.amountCents)})`, entry.amountCents)),
+          tipOption(TIP_FREE, 'Monto libre', -1),
+        ]),
+        fields: join([
+          input(TIP_FREE_FIELD, 'Monto libre (pesos)', freeValue, errors[TIP_FREE_FIELD], 'Solo si elegiste «Monto libre».', [['inputmode', 'decimal'], ['autocomplete', 'off'], ['placeholder', '0.00'], ['data-tip-free', true]]),
+          (() => {
+            const id = fieldId(TIP_METHOD_FIELD);
+            const error = errors[TIP_METHOD_FIELD];
+            return render('partials/field-select', {
+              id,
+              name: TIP_METHOD_FIELD,
+              label: 'Se deja en',
+              span: '',
+              attrs: attrs([...aria(id, error, true)]),
+              options: join(paymentMethods.map(({ code, name }) => render('partials/option', { value: code, label: name, selected: code === tipMethod ? render('partials/selected') : none() }))),
+              help: render('partials/field-help', { id: `${id}-help`, text: 'La forma de pago en la que el cliente deja la propina; tiene que ser una de las que paga.' }),
+              error: fieldError(id, error),
+            });
+          })(),
+          ...(confirmError || values[TIP_CONFIRM_FIELD] === 'on'
+            ? [
+                (() => {
+                  const id = fieldId(TIP_CONFIRM_FIELD);
+                  return render('partials/field-checkbox', {
+                    id,
+                    name: TIP_CONFIRM_FIELD,
+                    label: 'Confirmo que la propina es mayor que el total de la venta',
+                    span: 'sm:col-span-2',
+                    checked: values[TIP_CONFIRM_FIELD] === 'on' ? render('partials/checked') : none(),
+                    attrs: attrs(aria(id, confirmError)),
+                    help: none(),
+                    error: fieldError(id, confirmError),
+                  });
+                })(),
+              ]
+            : []),
+        ]),
+      });
+      const due = preview.totalCents + tipCents;
       const paid = paymentMethods.reduce((sum, { code }) => sum + (parsePesos(values[paymentField(code)]) ?? 0), 0);
-      const difference = paid - preview.totalCents;
-      const balance = paid === 0 ? 'Escribe al menos un pago.' : difference === 0 ? 'Los pagos cuadran con el total.' : `Los pagos suman ${pesos(paid)}: ${difference < 0 ? `faltan ${pesos(-difference)}` : `sobran ${pesos(difference)}`}.`;
+      const difference = paid - due;
+      const what = tipCents > 0 ? 'el total más la propina' : 'el total';
+      const balance = paid === 0 ? 'Escribe al menos un pago.' : difference === 0 ? `Los pagos cuadran con ${what}.` : `Los pagos suman ${pesos(paid)}: ${difference < 0 ? `faltan ${pesos(-difference)}` : `sobran ${pesos(difference)}`}.`;
       const manager = SALES_MANAGER_ROLES.includes(context.user.role);
       const late = manager
         ? render('partials/sale-late', {
@@ -291,6 +382,10 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       const labelOf: Record<string, string> = {
         ...Object.fromEntries(paymentMethods.map(({ code, name }) => [paymentField(code), `Pago en ${name}`])),
         [RECEIVED_FIELD]: 'Efectivo recibido',
+        [TIP_FIELD]: 'Propina',
+        [TIP_FREE_FIELD]: 'Monto libre de la propina',
+        [TIP_METHOD_FIELD]: 'Se deja en',
+        [TIP_CONFIRM_FIELD]: 'Confirmación de la propina',
         [LATE_DATE_FIELD]: 'Fecha y hora de la venta',
         [LATE_NOTE_FIELD]: 'Nota de la captura diferida',
       };
@@ -304,6 +399,9 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
       } else if (items.length > 0) {
         notices.push(alert('error', 'No se registró la venta: corrige lo marcado.', [], items));
       }
+      // PT-2: sin caja abierta no se vende (la captura diferida de quien gestiona sí). Va después de los errores; el
+      // enlace abre otra pestaña para no perder la venta que se está cobrando.
+      if (!cashOpen) notices.push(cashClosedAlert(manager));
 
       return page({
         title: 'Cobrar venta',
@@ -321,6 +419,8 @@ export function createSalePosViews({ render, join, attrs, page, fieldId }: SaleP
           lines: join(lineRows),
           total: pesos(preview.totalCents),
           payments: join(payments),
+          tip: tipBlock,
+          due: render('partials/sale-due', { total: pesos(preview.totalCents), tip: pesos(tipCents), due: pesos(due) }),
           balance,
           received: input(RECEIVED_FIELD, 'Efectivo recibido (opcional)', values[RECEIVED_FIELD] ?? '', errors[RECEIVED_FIELD], 'Lo que entrega el cliente en efectivo; no se guarda.', [
             ['inputmode', 'decimal'],

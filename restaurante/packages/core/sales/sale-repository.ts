@@ -208,7 +208,7 @@ export function createSaleRepository({
   store: SalesStore;
   timeZone: string;
   now?: () => Date;
-  /** D-T2-2: exige la caja abierta para vender. Se enciende en el PR 3 de REQ-F-057 (DT-T2-18). */
+  /** D-T2-2: exige la caja abierta para vender. La `api` lo enciende (REQ-F-057, PR 3); en false, solo las pruebas del dominio de ventas y la semilla de desarrollo. */
   cashRequired?: boolean;
 }): SaleRepository {
   if (!store) throw new TypeError('createSaleRepository requiere un store');

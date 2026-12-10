@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED (PR 1, ronda 2 del QA, 2026-12-10). DEF-001, DEF-002, DEF-003 y O-2 se revalidaron con evidencia; ver «QA Report — PR 1» → «Ronda 2». Las correcciones las aprobó el usuario: «Aprobar y volver a QA (Recomendado)». Pendientes para el PR 3, por decisión del usuario: DEF-004 (sugerencia de propina, PC-5) y la nota de vuelta atrás de `despliegue.md` (O-6). El commit no debe incluir `prompt.md` ni `.github/hooks/`.
+QA_APPROVED (PR 1, ronda 2 del QA, 2026-12-10). Pull Request del PR 1: https://github.com/orvigas/negocio/pull/229 (commit `c75b2b8`, hacia `main`). Pasa a `READY_FOR_MERGE` cuando su CI (calidad, docker, auditoria y pruebas) esté en `pass`; ese estado se registra en el cierre. DEF-001, DEF-002, DEF-003 y O-2 se revalidaron con evidencia; ver «QA Report — PR 1» → «Ronda 2». Las correcciones las aprobó el usuario: «Aprobar y volver a QA (Recomendado)». Pendientes para el PR 3, por decisión del usuario: DEF-004 (sugerencia de propina, PC-5) y la nota de vuelta atrás de `despliegue.md` (O-6). El commit no debe incluir `prompt.md` ni `.github/hooks/`.
 
 Anterior: NEEDS_IMPLEMENTATION_APPROVAL (PR 1, correcciones del QA, ronda 1). Se corrigieron DEF-001, DEF-002, DEF-003 y O-2, y se añadieron las pruebas mínimas de los mutantes vivos. DEF-004 y la nota de vuelta atrás de `despliegue.md` quedan para el PR 3. Decisiones del usuario: DEF-001 «Corregir ahora (Recomendado)»; O-2 «Cada venta una sola vez (Recomendado)»; «DEF-002 y DEF-003 ahora, DEF-004 en PR 3 (Recomendado)»; «Pruebas mínimas ahora; la nota en el PR 3 (Recomendado)». Ver «Implementation Result» → «Correcciones del QA del PR 1».
 
@@ -1465,6 +1465,10 @@ No se tocaron la migración, `prisma-cash.ts`, `prisma-sales-store.ts`, `sale-re
 **Resultado final:** QA_APPROVED
 
 ## Historial de cambios
+
+### Commit y Pull Request del PR 1 (2026-12-10)
+
+senior-fullstack (T4): commit `c75b2b8` y PR #229 hacia `main` (https://github.com/orvigas/negocio/pull/229), abierto como borrador y marcado listo tras su CI de borrador. No incluye `prompt.md` ni `.github/hooks/`.
 
 ### QA del PR 1, ronda 2 (2026-12-10)
 

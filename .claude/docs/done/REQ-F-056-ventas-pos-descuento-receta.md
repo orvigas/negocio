@@ -2,9 +2,14 @@
 
 ## Estado
 
-QA_APPROVED (PR 3 de 3, el último de REQ-F-056: punto de venta y cierre). Commit y Pull Request en borrador hacia `main` desde `feature/REQ-F-056-ventas-pos`. `READY_FOR_MERGE` se registra cuando el CI del PR, ya marcado como listo, esté en verde (`calidad`, `docker`, `auditoria` y `pruebas` en `pass`); el paso a «listo» lo hace la sesión principal. El ticket pasa a `done/` solo cuando el usuario confirme el merge.
+DONE (2026-12-10). E2 (Ventas) T1 entregada en `main` con tres PR: #225 (dominio y persistencia, merge `de76d5b`), #226 (API, rol Cajero y pantallas de gestión, merge `ad80d12`) y #227 (punto de venta y cierre, sin migración, merge `a645ec9`). El CI y el despliegue de `main` terminaron en `success`. El usuario confirmó el merge y la revisión manual del punto de venta: «Mergeado y testeado». Siguiente paso de E2: T2 (caja y corte Zeta), que se refina con el business-analyst.
 
-Seguimiento fuera de alcance (observación del QA, ronda 2 del PR 3): `submit-guard.js` (REQ-F-039) no reactiva el botón de envío cuando el navegador restaura la página desde su caché de navegación («atrás»); el botón queda deshabilitado hasta recargar. Afecta a todos los formularios del admin y no duplica nada. Propuesta: un ajuste aparte que restablezca el estado en el evento `pageshow` (`event.persisted`).
+### Seguimientos tras el cierre (fuera de alcance, sin ticket)
+
+- **`submit-guard.js` al volver con «atrás».** Observación del QA, ronda 2 del PR 3. `submit-guard.js` (REQ-F-039) no reactiva el botón de envío («Revisar y cobrar» y cualquier otro del admin) cuando el navegador restaura la página desde su caché de navegación: queda deshabilitado (`aria-busy`) hasta recargar. No duplica nada y es anterior a este ticket. Propuesta: un ajuste aparte que restablezca el estado en el evento `pageshow` cuando `event.persisted` sea verdadero.
+- **Mutantes MU-24 y MU-25 sin prueba permanente** (ver «QA Report — PR 3»). MU-24: ninguna prueba cubre volver a productos después de confirmar y repetir el cobro con una clave nueva (un hueco pequeño de CA-10). MU-25: el resumen no exige la clave; falla a salvo porque el cobro responde 400 en `readCheckout`. No se añadió prueba porque el usuario no lo decidió; si se decide, va en la prueba más barata del flujo del punto de venta (`.claude/rules/testing.md`).
+
+Anterior: QA_APPROVED (PR 3 de 3, el último de REQ-F-056: punto de venta y cierre). Commit y Pull Request en borrador hacia `main` desde `feature/REQ-F-056-ventas-pos`.
 
 Anterior: QA_APPROVED (PR 3: punto de venta y cierre; QA ronda 2). DEF-005, DEF-006 y DEF-007 están corregidos y verificados en Chrome sin interfaz. Las siete pruebas permanentes matan sus mutantes. build:css, typecheck, lint y `npm test` terminan en 0. Ver «Ronda 2 de QA del PR 3» en «QA Report — PR 3». Rama `feature/REQ-F-056-ventas-pos`, sin commit ni PR.
 
@@ -2449,3 +2454,13 @@ Limpieza comprobada. Estado: `QA_APPROVED`.
 ### T4, PR 3 (el último de REQ-F-056): commit y Pull Request en borrador (2026-12-09, senior-fullstack)
 
 `npm run typecheck` y `npm run lint` en 0 antes del commit. Commit del PR 3 en `feature/REQ-F-056-ventas-pos` y Pull Request en borrador hacia `main` (cierre de REQ-F-056). Registrado como seguimiento fuera de alcance el ajuste de `submit-guard.js` en `pageshow`. El CI, el paso a «listo» y el registro de `READY_FOR_MERGE` con el CI en verde quedan para la sesión principal. Estado: `QA_APPROVED`.
+
+### T5: cierre (2026-12-10, senior-fullstack)
+
+El usuario confirmó el merge del PR 3 y su revisión manual del punto de venta: «Mergeado y testeado». REQ-F-056 se entregó en tres PR hacia `main`:
+
+- PR 1 #225 (dominio y persistencia), merge `de76d5b`, 2026-12-09.
+- PR 2 #226 (API, rol Cajero y pantallas de gestión), merge `ad80d12`, 2026-12-09.
+- PR 3 #227 (punto de venta y cierre; sin migración), merge `a645ec9`, 2026-12-10.
+
+El CI y el despliegue de `main` tras el merge del PR 3 terminaron en `success`. El ticket pasa de `in-progress/` a `done/` con estado `DONE`. Se actualiza la fila de E2 en [REQ-F-049](REQ-F-049-epica-inventario-catalogo-articulos.md): T1 hecha y T2 (caja y corte Zeta) como siguiente. Los seguimientos fuera de alcance quedan en «Seguimientos tras el cierre», sin ticket nuevo.

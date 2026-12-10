@@ -2,7 +2,23 @@
 
 ## Estado
 
-READY_FOR_MERGE (PR 3, 2026-12-10). Pull Request del PR 3: https://github.com/orvigas/negocio/pull/231 (commit `ff9a163`, hacia `main`). Se abrió como borrador y se marca listo tras este commit. Se puede mergear cuando su CI completo (calidad, docker, auditoria y pruebas) esté en `pass`, y después de la revisión manual del usuario (descripción del PR). No incluye `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`. `cashRequired` se conserva, por decisión del usuario. M3 y M7 quedan sin prueba, por decisión del usuario.
+DONE (2026-12-10). Los tres PR están mergeados en `main` y desplegados:
+- **PR 1** (dominio y persistencia): #229, merge `df16199`.
+- **PR 2** (API y gestión de la caja): #230, merge `356622f`.
+- **PR 3** (pantallas de la caja, caja obligatoria, cobro con propina y vales, documentación): #231, merge `1b609dc`. El despliegue terminó en `success`.
+
+Las ramas de los tres PR están borradas. Seguimientos abiertos en «Seguimientos abiertos». Lo siguiente en E2 es Mesas (REQ-F-058, por refinar).
+
+## Seguimientos abiertos
+
+- **Tras desplegar, no se vende hasta abrir la caja.** Un Cajero, un Gerente o un Administrador abre la caja en «Caja» (conteo del fondo) antes del primer cobro del turno. Solo la captura con otra fecha de quien gestiona queda exenta y va a «Fuera de corte». Detalle en `restaurante/docs/despliegue.md`, sección «Caja y corte ciego (REQ-F-057) y su vuelta atrás».
+- **Revisión visual manual del usuario.** El usuario la asumió («Revisión manual mía (Recomendado)») y no se hizo en un navegador durante el QA. No consta que la haya confirmado, así que queda a su cargo. La lista de qué mirar está en «QA Report — PR 3» → «Ronda 2» → «Pendientes de revisión manual del usuario» y en la descripción del PR #231: pantallas a 360, 768 y 1440 px, teclado, foco, contraste, impresión del Z y JS opcional, comparadas con las capturas de Stitch.
+- **Mutantes M3 y M7 sin prueba, por decisión del usuario:**
+  - M3 es el texto «Abre la caja para cobrar.»; el e2e ya comprueba el enlace;
+  - M7 es un movimiento en carrera con el Z, candidato a una prueba con MySQL si el usuario lo pide.
+- **`cashRequired` se conserva como opción, por decisión del usuario.** Es una desviación de DT-T2-18: apagada por defecto en el dominio y encendida en la `api`.
+
+Anterior: READY_FOR_MERGE (PR 3, 2026-12-10). Pull Request del PR 3: https://github.com/orvigas/negocio/pull/231 (commit `ff9a163`, hacia `main`). Se abrió como borrador y se marca listo tras este commit. Se puede mergear cuando su CI completo (calidad, docker, auditoria y pruebas) esté en `pass`, y después de la revisión manual del usuario (descripción del PR). No incluye `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`. `cashRequired` se conserva, por decisión del usuario. M3 y M7 quedan sin prueba, por decisión del usuario.
 
 Anterior: QA_APPROVED (PR 3, ronda 2, 2026-12-10). DEF-006 está corregido y verificado, sin defectos abiertos. La regresión completa está en verde. La revisión visual (Stitch UI-1 a UI-8, 360/768/1440 px, teclado, foco, contraste e impresión del Z) queda como revisión manual del usuario, por su decisión («Revisión manual mía (Recomendado)»). La lista está en «QA Report — PR 3» → «Ronda 2». El commit no debe incluir `prompt.md`, `.github/hooks/` ni `restaurante/inventory-manager/PRODUCT.md`.
 
@@ -2659,6 +2675,10 @@ Las capturas de Stitch están en `/private/tmp/claude-501/s/272227893274/scratch
 QA_APPROVED
 
 ## Historial de cambios
+
+### Cierre (2026-12-10)
+
+senior-fullstack (T5): el PR #231 (PR 3) se mergeó en `main` (`1b609dc`) y su despliegue terminó en `success`. Antes ya estaban mergeados el PR #229 (PR 1, `df16199`) y el PR #230 (PR 2, `356622f`). El ticket pasa de `in-progress/` a `done/` con estado DONE y deja anotados los seguimientos abiertos. Se actualizó la épica REQ-F-049 (E2/T2 en DONE; lo siguiente es Mesas, REQ-F-058) y el enlace de REQ-F-056.
 
 ### Commit y Pull Request del PR 3 (2026-12-10)
 

@@ -42,7 +42,7 @@ E2 — Ventas (primer ticket). La épica se divide así (P-6 y DA-8):
 | Ticket | Contenido |
 | --- | --- |
 | **T1 (este, REQ-F-056)** | Rol Cajero; enlace producto del menú ↔ artículo; registro de venta con el precio del menú congelado; pagos Efectivo, Tarjeta y Transferencia, también mixtos; descuento por receta con costo de lo vendido; lista y detalle; anulación total por error; columna «Venta» del reporte de consumo. |
-| T2 ([REQ-F-057](../in-progress/REQ-F-057-ventas-caja-corte-ciego.md)) | Caja: apertura con fondo de caja diario configurable, entradas y retiros de efectivo, corte Zeta con cuadre por forma de pago; decisión sobre propinas. |
+| T2 ([REQ-F-057](REQ-F-057-ventas-caja-corte-ciego.md)) | Caja: apertura con fondo de caja diario configurable, entradas y retiros de efectivo, corte Zeta con cuadre por forma de pago; decisión sobre propinas. |
 | Mesas — REQ-F-058 (por refinar) | Mesas configurables, cuentas abiertas y cuenta dividida por comensal (D-T2-8 de REQ-F-057). |
 | T3 | Modificadores (fijos, removibles y extras, con efecto en precio y receta), cortesías, cancelación parcial o por línea con reintegro frente a merma. |
 | T4 | Reportes de ventas: mix de ventas, por horario y día, cancelaciones y cortesías, consolidado con desglose por negocio (D-3), precios con historial. |

@@ -1,5 +1,5 @@
 import type { InventoryAuthor, InventoryItem, InventoryRepository, KardexRepository, RecipeRepository, SupplierRepository } from '@restaurante/core/inventory';
-import type { SaleActor, SaleLinkRepository, SaleRepository } from '@restaurante/core/sales';
+import type { SaleActor, SaleLinkRepository, SaleRepository, TableRepository } from '@restaurante/core/sales';
 
 /**
  * Semilla de desarrollo y pruebas del inventario (REQ-F-049, RF-10, CA-12 y PV-5). Datos ficticios:
@@ -285,4 +285,11 @@ export async function seedSalesDev({ sales, links }: { sales: SaleRepository; li
   }
   if (last !== null) await sales.cancel(last, { reason: 'Venta ficticia anulada (semilla de desarrollo).' }, actor);
   return { sales: created };
+}
+
+/** Mesas ficticias (REQ-F-058, PC-58-2): de «Mesa 1» a «Mesa 6», solo si el catálogo está vacío. */
+export async function seedTablesDev({ tables }: { tables: TableRepository }, actor: SaleActor): Promise<{ tables: number }> {
+  if ((await tables.list()).length > 0) return { tables: 0 };
+  for (let index = 1; index <= 6; index += 1) await tables.create({ name: `Mesa ${index}` }, actor);
+  return { tables: 6 };
 }

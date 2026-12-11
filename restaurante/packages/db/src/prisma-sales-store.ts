@@ -20,6 +20,7 @@ import {
 import type { Database } from './client.ts';
 import { isUniqueViolation } from './errors.ts';
 import { cashReaderOn, cashTxOn } from './prisma-cash.ts';
+import { tabReaderOn, tabTxOn } from './prisma-tabs.ts';
 import { KARDEX_TRANSACTION, inventoryReaderOn, inventoryTxOn, runInventoryOperation } from './prisma-inventory-store.ts';
 import { fromDateColumn, signed, toDateColumn } from './prisma-kardex.ts';
 import { listBusiness } from './prisma-product-store.ts';
@@ -38,11 +39,17 @@ import type { Prisma } from './generated/prisma/client.ts';
  * - Decimales sin coma flotante: se leen con `signed` y se escriben como texto.
  * - Caja (REQ-F-057): las operaciones de `prisma-cash.ts` comparten estas transacciones. La forma de pago se
  *   lee tal cual: la llave foránea al catálogo garantiza que existe (DT-T2-2).
+ * - Mesas y cuentas (REQ-F-058): las de `prisma-tabs.ts`, también sobre estas transacciones. La venta de un
+ *   comensal guarda su cuenta, su comensal y sus mesas (`sale_table`) al insertarse.
  */
 
 type Tx = Prisma.TransactionClient;
 
-const SALE_INCLUDE = { lines: { orderBy: { line: 'asc' } }, payments: { orderBy: { position: 'asc' } } } as const satisfies Prisma.SaleInclude;
+const SALE_INCLUDE = {
+  lines: { orderBy: { line: 'asc' } },
+  payments: { orderBy: { position: 'asc' } },
+  tables: { orderBy: { tableId: 'asc' } },
+} as const satisfies Prisma.SaleInclude;
 type SaleRow = Prisma.SaleGetPayload<{ include: typeof SALE_INCLUDE }>;
 type LinkRow = Prisma.SaleLinkGetPayload<object>;
 type LinkChangeRow = Prisma.SaleLinkChangeGetPayload<object>;
@@ -101,6 +108,7 @@ function toSale(row: SaleRow): Sale {
     tipMethod: row.tipMethod,
     cashSessionId: row.cashSessionId,
     cashAssignment: row.cashAssignment === null ? null : oneOf<CashAssignment>(CASH_ASSIGNMENTS, row.cashAssignment, 'sesion'),
+    tab: row.tabId === null || row.tabDinerId === null ? null : { tabId: row.tabId, dinerId: row.tabDinerId, tableIds: row.tables.map((entry) => entry.tableId) },
   };
 }
 
@@ -137,6 +145,7 @@ const toLinkChange = (row: LinkChangeRow): SaleLinkChange => ({
 function salesReaderOn(client: Tx): Omit<SalesStoreReader, keyof InventoryStoreReader> {
   return {
     ...cashReaderOn(client),
+    ...tabReaderOn(client),
     async outOfCutSales({ page, pageSize }) {
       const where: Prisma.SaleWhereInput = { cashAssignment: 'fuera_de_corte' };
       const [rows, total] = await Promise.all([client.sale.findMany({ where, include: SALE_INCLUDE, orderBy: { id: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }), client.sale.count({ where })]);
@@ -223,6 +232,7 @@ function salesTxOn(tx: Tx): Omit<SalesStoreTx, keyof InventoryStoreTx> {
   return {
     ...salesReaderOn(tx),
     ...cashTxOn(tx),
+    ...tabTxOn(tx),
     async lockSale(id) {
       const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM sale WHERE id = ${id} FOR UPDATE`;
       return rows.length > 0;
@@ -258,6 +268,9 @@ function salesTxOn(tx: Tx): Omit<SalesStoreTx, keyof InventoryStoreTx> {
             tipMethod: sale.tipMethod,
             cashSessionId: sale.cashSessionId,
             cashAssignment: sale.cashAssignment,
+            tabId: sale.tab?.tabId ?? null,
+            tabDinerId: sale.tab?.dinerId ?? null,
+            ...(sale.tab === null ? {} : { tables: { create: sale.tab.tableIds.map((tableId) => ({ tableId })) } }),
             lines: {
               create: sale.lines.map((line) => ({
                 line: line.line,

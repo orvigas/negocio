@@ -5,14 +5,15 @@
  *
  * Carga los artículos, categorías, recetas, proveedores y documentos del Kardex ficticios de
  * `support/inventory-dev-seed.ts` (REQ-F-051: con su propia comprobación de idempotencia) en la base de
- * DATABASE_URL (y, desde REQ-F-056, los enlaces ficticios de las unidades de venta del menú), solo si es local (127.0.0.1, localhost, ::1 o mysql-dev) y NODE_ENV no es
+ * DATABASE_URL (y, desde REQ-F-056, los enlaces ficticios de las unidades de venta del menú; desde REQ-F-058, las
+ * mesas «Mesa 1» a «Mesa 6»), solo si es local (127.0.0.1, localhost, ::1 o mysql-dev) y NODE_ENV no es
  * production. Es idempotente: si ya hay artículos o categorías, no hace nada. No migra: antes
  * verifica que la base esté lista. La `api` nunca la ejecuta al arrancar, así que una instalación de
  * producción queda con el inventario vacío.
  */
 import { stderr, stdout } from 'node:process';
 
-import { createSaleLinkRepository, createSaleRepository } from '@restaurante/core/sales';
+import { createSaleLinkRepository, createSaleRepository, createTableRepository } from '@restaurante/core/sales';
 import { businessDate, createInventoryRepository, createKardexRepository, createRecipeRepository, createSupplierRepository } from '@restaurante/core/inventory';
 import { createPrismaClient } from '@restaurante/db/client';
 import type { DatabaseConfig } from '@restaurante/db/database-config';
@@ -21,7 +22,7 @@ import { createPrismaSalesStore } from '@restaurante/db/prisma-sales-store';
 import { DatabaseInitError, probeOf, queryOf, verifyDatabase } from '@restaurante/db/verify';
 
 import { API_DEFAULTS, ApiConfigError, loadDatabaseConfig } from '../src/config.ts';
-import { devSeedRefusal, seedInventoryDev, seedKardexDev, seedSaleLinksDev, seedSalesDev } from './support/inventory-dev-seed.ts';
+import { devSeedRefusal, seedInventoryDev, seedKardexDev, seedSaleLinksDev, seedSalesDev, seedTablesDev } from './support/inventory-dev-seed.ts';
 
 function fail(message: string): never {
   stderr.write(`${message}\n`);
@@ -68,9 +69,12 @@ try {
   // Las ventas necesitan un autor real: el primer administrador o gerente activo, si existe.
   const author = await prisma.user.findFirst({ where: { active: true, role: { in: ['admin', 'gerente'] } }, orderBy: { id: 'asc' }, select: { id: true, displayName: true } });
   if (author) {
+    // REQ-F-058 (PC-58-2): las mesas del local; una instalación de producción arranca sin mesas.
+    const tables = await seedTablesDev({ tables: createTableRepository({ store: salesStore }) }, { id: author.id, name: author.displayName });
+    stdout.write(tables.tables > 0 ? `Mesas de desarrollo cargadas: ${tables.tables}.\n` : 'Ya hay mesas: no se cargaron las de desarrollo.\n');
     const sold = await seedSalesDev({ sales: createSaleRepository({ store: salesStore, timeZone }), links }, { id: author.id, name: author.displayName });
     stdout.write(sold.sales > 0 ? `Ventas de desarrollo cargadas: ${sold.sales} (la última, anulada).\n` : 'Ya hay ventas: no se cargaron las de desarrollo.\n');
-  } else stdout.write('Sin usuarios administradores o gerentes: no se cargaron ventas de desarrollo.\n');
+  } else stdout.write('Sin usuarios administradores o gerentes: no se cargaron ventas ni mesas de desarrollo.\n');
 } catch {
   // Sin detalles técnicos (los errores de Prisma incluyen rutas e invocaciones).
   stderr.write('No se pudo cargar la semilla: la base de datos no respondió o rechazó los datos.\n');

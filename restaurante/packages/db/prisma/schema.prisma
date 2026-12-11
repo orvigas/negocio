@@ -69,6 +69,7 @@ model User {
   inventoryDocuments InventoryDocument[]
   inventoryMovements InventoryMovement[]
   sales              Sale[]
+  tabsOpened         Tab[]
 
   @@map("user")
 }
@@ -155,6 +156,7 @@ model Product {
   changes         ProductChange[]
   saleLines       SaleLine[]
   saleLinks       SaleLink[]
+  tabLines        TabLine[]
 
   @@unique([business, slug])
   @@index([business, category, deleted, position])
@@ -865,9 +867,16 @@ model Sale {
   actor            User                @relation(fields: [actorId], references: [id], onDelete: Restrict)
   tipPaymentMethod PaymentMethod?      @relation("saleTipMethod", fields: [tipMethod], references: [code], onDelete: Restrict)
   cashSession      CashSession?        @relation(fields: [cashSessionId], references: [id], onDelete: Restrict)
+  /// Cuenta del cobro (REQ-F-058, PT-58-7); null en la venta directa.
+  tabId            Int?                @map("tab_id")
+  /// Comensal cobrado: uno por venta y una venta por comensal (RN-58-3).
+  tabDinerId       Int?                @unique @map("tab_diner_id")
+  tab              Tab?                @relation(fields: [tabId], references: [id], onDelete: Restrict)
+  tabDiner         TabDiner?           @relation("saleTabDiner", fields: [tabDinerId], references: [id], onDelete: Restrict)
   lines            SaleLine[]
   payments         SalePayment[]
   cashAdjustments  CashCutAdjustment[]
+  tables           SaleTable[]
 
   @@index([businessDate, id])
   @@index([business, businessDate])
@@ -875,6 +884,7 @@ model Sale {
   @@index([cashSessionId, cashAssignment, status])
   @@index([cashAssignment, businessDate])
   @@index([tipMethod])
+  @@index([tabId])
   @@map("sale")
 }
 
@@ -1203,4 +1213,192 @@ model CashCutAdjustment {
   @@unique([saleId, kind])
   @@index([sessionId, id])
   @@map("cash_cut_adjustment")
+}
+
+// --- Mesas y cuentas (REQ-F-058, E2 Mesas) --------------------------------------------------------
+// Nada se borra (RN-58-6): las mesas se desactivan, los comensales y las líneas se marcan «quitados» y las
+// cuentas se cancelan. Historiales (`dining_table_change`, `tab_event`) y mesas de la venta (`sale_table`) son
+// solo altas. Estados y acciones son VARCHAR con la lista cerrada en core/sales/tab-schema.ts.
+
+/// Mesa del local (RF-58-1): la comparten los dos negocios. `open_tab_id` es su ocupación (DT-58-3): una
+/// columna admite un solo valor, así que una mesa tiene como máximo una cuenta abierta (RN-58-1).
+model DiningTable {
+  id            Int                 @id @default(autoincrement())
+  name          String              @db.VarChar(20)
+  /// Nombre normalizado, sin distinguir mayúsculas (CA-58-1).
+  nameKey       String              @unique @map("name_key") @db.VarChar(24)
+  position      Int
+  active        Boolean             @default(true)
+  openTabId     Int?                @map("open_tab_id")
+  version       Int                 @default(1)
+  updatedAt     DateTime            @map("updated_at")
+  updatedById   Int?                @map("updated_by_id")
+  updatedByName String              @map("updated_by_name") @db.VarChar(60)
+  openTab       Tab?                @relation("diningTableOpenTab", fields: [openTabId], references: [id], onDelete: Restrict)
+  changes       DiningTableChange[]
+  tabTables     TabTable[]
+  saleTables    SaleTable[]
+
+  @@index([openTabId])
+  @@index([active, position])
+  @@map("dining_table")
+}
+
+/// Historial de una mesa (RF-58-1). Solo altas.
+model DiningTableChange {
+  id        Int         @id @default(autoincrement())
+  tableId   Int         @map("table_id")
+  /// alta | renombre | orden | desactivar | reactivar
+  action    String      @db.VarChar(16)
+  before    String?     @db.VarChar(20)
+  after     String?     @db.VarChar(20)
+  at        DateTime
+  actorId   Int?        @map("actor_id")
+  actorName String      @map("actor_name") @db.VarChar(60)
+  table     DiningTable @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@index([tableId, id])
+  @@map("dining_table_change")
+}
+
+/// Cuenta abierta (RF-58-3). Su id es su número visible, «Cuenta N» (PT-58-2): no es folio.
+model Tab {
+  id              Int           @id @default(autoincrement())
+  business        Business
+  /// abierta | cerrada | cancelada
+  status          String        @db.VarChar(16)
+  /// Fecha del negocio de la apertura en BUSINESS_TIMEZONE (cuenta olvidada, CA-58-13).
+  businessDate    DateTime      @map("business_date") @db.Date
+  openedAt        DateTime      @map("opened_at")
+  openedById      Int           @map("opened_by_id")
+  openedByName    String        @map("opened_by_name") @db.VarChar(60)
+  closedAt        DateTime?     @map("closed_at")
+  cancelledAt     DateTime?     @map("cancelled_at")
+  cancelledById   Int?          @map("cancelled_by_id")
+  cancelledByName String?       @map("cancelled_by_name") @db.VarChar(60)
+  cancelReason    String?       @map("cancel_reason") @db.VarChar(400)
+  /// Versión de la estructura: negocio, mesas, comensales y cancelación (DT-58-4).
+  version         Int           @default(1)
+  /// `<actorId>:cuenta:<requestId>` de la apertura.
+  idempotencyKey  String        @unique @map("idempotency_key") @db.VarChar(120)
+  requestHash     String        @map("request_hash") @db.Char(64)
+  openedBy        User          @relation(fields: [openedById], references: [id], onDelete: Restrict)
+  tables          TabTable[]
+  diners          TabDiner[]
+  lines           TabLine[]
+  events          TabEvent[]
+  sales           Sale[]
+  occupiedTables  DiningTable[] @relation("diningTableOpenTab")
+
+  @@index([status, businessDate])
+  @@map("tab")
+}
+
+/// Mesas de una cuenta con su historia (RF-58-7): las vigentes tienen `released_at` NULL.
+model TabTable {
+  id             Int         @id @default(autoincrement())
+  tabId          Int         @map("tab_id")
+  tableId        Int         @map("table_id")
+  addedAt        DateTime    @map("added_at")
+  addedById      Int         @map("added_by_id")
+  addedByName    String      @map("added_by_name") @db.VarChar(60)
+  releasedAt     DateTime?   @map("released_at")
+  releasedById   Int?        @map("released_by_id")
+  releasedByName String?     @map("released_by_name") @db.VarChar(60)
+  tab            Tab         @relation(fields: [tabId], references: [id], onDelete: Restrict)
+  table          DiningTable @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@index([tabId, releasedAt])
+  @@index([tableId])
+  @@map("tab_table")
+}
+
+/// Comensal de una cuenta (RF-58-4). `version` cubre sus líneas (DT-58-4).
+model TabDiner {
+  id       Int       @id @default(autoincrement())
+  tabId    Int       @map("tab_id")
+  /// Comensal 1, 2… dentro de la cuenta.
+  position Int
+  name     String?   @db.VarChar(40)
+  /// pendiente | cobrado | quitado
+  status   String    @db.VarChar(16)
+  version  Int       @default(1)
+  /// Venta del cobro (RN-58-3).
+  saleId   Int?      @unique @map("sale_id")
+  tab      Tab       @relation(fields: [tabId], references: [id], onDelete: Restrict)
+  lines    TabLine[]
+  sale     Sale?     @relation("saleTabDiner")
+
+  @@unique([tabId, position])
+  @@map("tab_diner")
+}
+
+/// Línea de la cuenta con el precio congelado al agregarla (D-58-7, RN-58-5).
+model TabLine {
+  id            Int       @id @default(autoincrement())
+  tabId         Int       @map("tab_id")
+  dinerId       Int       @map("diner_id")
+  /// Clave de la unidad de venta (DT-8 de REQ-F-056).
+  unitKey       String    @map("unit_key") @db.VarChar(64)
+  productId     Int       @map("product_id")
+  /// pieza | orden | unidad | variante
+  unitKind      String    @map("unit_kind") @db.VarChar(16)
+  productName   String    @map("product_name") @db.VarChar(80)
+  unitLabel     String?   @map("unit_label") @db.VarChar(48)
+  /// Variante del artículo elegida (DA-3).
+  variantItemId Int?      @map("variant_item_id")
+  variantName   String?   @map("variant_name") @db.VarChar(80)
+  quantity      Int
+  priceCents    Int       @map("price_cents")
+  amountCents   Int       @map("amount_cents")
+  /// activa | quitada
+  status        String    @db.VarChar(16)
+  addedAt       DateTime  @map("added_at")
+  addedById     Int       @map("added_by_id")
+  addedByName   String    @map("added_by_name") @db.VarChar(60)
+  removedAt     DateTime? @map("removed_at")
+  removedById   Int?      @map("removed_by_id")
+  removedByName String?   @map("removed_by_name") @db.VarChar(60)
+  removeReason  String?   @map("remove_reason") @db.VarChar(400)
+  tab           Tab       @relation(fields: [tabId], references: [id], onDelete: Restrict)
+  diner         TabDiner  @relation(fields: [dinerId], references: [id], onDelete: Restrict)
+  product       Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([tabId, id])
+  @@index([dinerId, status])
+  @@index([productId])
+  @@map("tab_line")
+}
+
+/// Historial de la cuenta (RN-58-6). Solo altas.
+model TabEvent {
+  id          Int      @id @default(autoincrement())
+  tabId       Int      @map("tab_id")
+  action      String   @db.VarChar(24)
+  lineId      Int?     @map("line_id")
+  dinerId     Int?     @map("diner_id")
+  fromDinerId Int?     @map("from_diner_id")
+  toDinerId   Int?     @map("to_diner_id")
+  tableId     Int?     @map("table_id")
+  fromTableId Int?     @map("from_table_id")
+  reason      String?  @db.VarChar(400)
+  at          DateTime
+  actorId     Int      @map("actor_id")
+  actorName   String   @map("actor_name") @db.VarChar(60)
+  tab         Tab      @relation(fields: [tabId], references: [id], onDelete: Restrict)
+
+  @@index([tabId, id])
+  @@map("tab_event")
+}
+
+/// Mesas de la venta en el momento del cobro (PT-58-7). Solo altas.
+model SaleTable {
+  saleId  Int         @map("sale_id")
+  tableId Int         @map("table_id")
+  sale    Sale        @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  table   DiningTable @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@id([saleId, tableId])
+  @@index([tableId])
+  @@map("sale_table")
 }

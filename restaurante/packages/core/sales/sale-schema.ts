@@ -156,6 +156,15 @@ export interface Sale {
   cashSessionId: number | null;
   /** null: anterior a la caja (PT-1). */
   cashAssignment: CashAssignment | null;
+  /** Cuenta del cobro (REQ-F-058, PT-58-7); null en la venta directa y en las anteriores a las mesas. */
+  tab: SaleTabRef | null;
+}
+
+/** Cuenta, comensal y mesas (en el momento del cobro) de la venta de un comensal (REQ-F-058, RN-58-3). */
+export interface SaleTabRef {
+  tabId: number;
+  dinerId: number;
+  tableIds: number[];
 }
 
 export type NewSale = Omit<Sale, 'id'>;

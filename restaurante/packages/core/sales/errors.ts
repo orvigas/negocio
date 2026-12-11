@@ -173,3 +173,124 @@ export class CashVersionConflictError extends CashError {
     this.name = 'CashVersionConflictError';
   }
 }
+
+/**
+ * Mesas y cuentas (REQ-F-058). Heredan de SaleError: el store no los reintenta. La API los traduce: validación
+ * 422, «no encontrado» 404 y conflictos de estado 409.
+ */
+export class TabError extends SaleError {}
+
+/** Errores por campo de las mesas o de la cuenta (`name`, `lines.N.campo`, `reason`…); 422. */
+export class TabValidationError extends TabError {
+  readonly fields: SaleFieldErrors;
+
+  constructor(fields: SaleFieldErrors) {
+    super('Datos de la cuenta inválidos');
+    this.name = 'TabValidationError';
+    this.fields = fields;
+  }
+}
+
+export class TableNotFoundError extends TabError {
+  constructor() {
+    super('Mesa no encontrada');
+    this.name = 'TableNotFoundError';
+  }
+}
+
+export class TabNotFoundError extends TabError {
+  constructor() {
+    super('Cuenta no encontrada');
+    this.name = 'TabNotFoundError';
+  }
+}
+
+/** El comensal o la línea no son de esta cuenta (o el comensal está quitado). */
+export class TabItemNotFoundError extends TabError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TabItemNotFoundError';
+  }
+}
+
+/** RN-58-1 y CA-58-3: la mesa ya tiene una cuenta abierta. */
+export class TableOccupiedError extends TabError {
+  readonly tableName: string;
+
+  constructor(tableName: string) {
+    super(`La ${tableName} ya tiene una cuenta abierta: elige otra mesa o entra en su cuenta.`);
+    this.name = 'TableOccupiedError';
+    this.tableName = tableName;
+  }
+}
+
+export class TableInactiveError extends TabError {
+  constructor(tableName: string) {
+    super(`La ${tableName} está inactiva: elige otra mesa.`);
+    this.name = 'TableInactiveError';
+  }
+}
+
+/** RF-58-1: no se desactiva una mesa con una cuenta abierta. */
+export class TableHasOpenTabError extends TabError {
+  constructor() {
+    super('La mesa tiene una cuenta abierta: cóbrala, muévela o cancélala antes de desactivar la mesa.');
+    this.name = 'TableHasOpenTabError';
+  }
+}
+
+/** Otro usuario cambió la mesa desde que se abrió el formulario. */
+export class TableVersionConflictError extends TabError {
+  constructor() {
+    super('Otro usuario cambió esta mesa: revisa el valor vigente antes de guardar.');
+    this.name = 'TableVersionConflictError';
+  }
+}
+
+/** La cuenta ya está cerrada o cancelada. */
+export class TabNotOpenError extends TabError {
+  constructor() {
+    super('La cuenta ya no está abierta.');
+    this.name = 'TabNotOpenError';
+  }
+}
+
+/** DT-58-4: la cuenta o el comensal cambiaron desde que se vio la pantalla; no se escribió nada. */
+export class TabChangedError extends TabError {
+  constructor() {
+    super('La cuenta cambió mientras la veías: revisa la cuenta vigente y vuelve a intentarlo.');
+    this.name = 'TabChangedError';
+  }
+}
+
+/** RF-58-8: el comensal ya está cobrado; sus líneas quedan bloqueadas. */
+export class DinerChargedError extends TabError {
+  constructor() {
+    super('Ese comensal ya está cobrado: sus líneas ya no se cambian.');
+    this.name = 'DinerChargedError';
+  }
+}
+
+/** RF-58-6 y CA-58-10: una cuenta con algún comensal cobrado no se cancela. */
+export class TabHasChargedDinersError extends TabError {
+  constructor() {
+    super('La cuenta tiene comensales cobrados: no se puede cancelar.');
+    this.name = 'TabHasChargedDinersError';
+  }
+}
+
+/** La misma clave de envío llegó con otra apertura. */
+export class TabKeyReusedError extends TabError {
+  constructor() {
+    super('Este envío ya se registró con otros datos: recarga la página e inténtalo de nuevo.');
+    this.name = 'TabKeyReusedError';
+  }
+}
+
+/** DT-58-8: cancelar una cuenta con consumo es de quien gestiona (403). */
+export class TabForbiddenError extends TabError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TabForbiddenError';
+  }
+}

@@ -7,7 +7,7 @@ DONE (2026-12-10). Los tres PR están mergeados en `main` y desplegados:
 - **PR 2** (API y gestión de la caja): #230, merge `356622f`.
 - **PR 3** (pantallas de la caja, caja obligatoria, cobro con propina y vales, documentación): #231, merge `1b609dc`. El despliegue terminó en `success`.
 
-Las ramas de los tres PR están borradas. Seguimientos abiertos en «Seguimientos abiertos». Lo siguiente en E2 es Mesas (REQ-F-058, por refinar).
+Las ramas de los tres PR están borradas. Seguimientos abiertos en «Seguimientos abiertos». Lo siguiente en E2 es Mesas ([REQ-F-058](../in-progress/REQ-F-058-ventas-mesas-cuentas-comensal.md), `APPROVED`).
 
 ## Seguimientos abiertos
 
@@ -64,7 +64,7 @@ E2 — Ventas, segundo ticket. T1 es [REQ-F-056](../done/REQ-F-056-ventas-pos-de
 | --- | --- |
 | T1 — REQ-F-056 (`DONE`) | Punto de venta mínimo con descuento de insumos por receta, rol Cajero y anulación total |
 | **T2 — REQ-F-057 (este)** | Caja: fondo, movimientos, propinas, vales y cortes X y Z ciego |
-| Mesas — REQ-F-058 (por refinar) | Mesas configurables, cuentas abiertas y cuenta dividida por comensal |
+| Mesas — [REQ-F-058](../in-progress/REQ-F-058-ventas-mesas-cuentas-comensal.md) (`APPROVED`) | Mesas configurables, cuentas abiertas y cuenta dividida por comensal |
 | T3 | Modificadores, cortesías, cancelación parcial o por línea y PIN de supervisor |
 | T4 | Reportes de ventas |
 | T5 | Pedidos del bot |
@@ -424,6 +424,8 @@ El business-analyst solo escribe en `backlog/`, así que no modificó estos tick
 - **REQ-F-056**, tabla de la sección «Épica»: añadir REQ-F-057 a la fila T2 y una fila «Mesas — REQ-F-058 (por refinar)» entre T2 y T3.
 
 ## Nota: REQ-F-058 (Mesas), que se refina después de T2
+
+**Refinado y aprobado en [REQ-F-058](../in-progress/REQ-F-058-ventas-mesas-cuentas-comensal.md) (`APPROVED`):** el inventario se descuenta al cobrar, hay cambio y unión de mesas, un tablero con los estados en texto, y las líneas quitadas esperan a T3 para la merma y el PIN de supervisor. Lo de abajo queda como contexto histórico.
 
 Confirmado por el usuario:
 

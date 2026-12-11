@@ -923,6 +923,32 @@ esa versión:
 
 En ambos casos el dato en la base no cambia (no hay error 500) y todo vuelve a verse bien al avanzar.
 
+### Mesas y cuentas (REQ-F-058) y su vuelta atrás
+
+REQ-F-058 añade las mesas y las cuentas abiertas en una migración aditiva (`ventas_mesas`): crea el
+catálogo de mesas (`dining_table` con su historial `dining_table_change`), las cuentas (`tab`), sus
+mesas (`tab_table`), sus comensales (`tab_diner`), sus líneas con el precio congelado (`tab_line`) y su
+historial (`tab_event`), y las mesas de cada venta (`sale_table`); y en `sale` las columnas `tab_id` y
+`tab_diner_id` (única: una venta por comensal), que admiten NULL. Las ventas existentes quedan sin
+cuenta. No hay pasos manuales: la aplica `migrate` como cualquier otra, antes de arrancar la `api`, y
+una instalación de producción arranca **sin mesas** (se dan de alta en pantalla; la semilla
+`npm run inventory:seed-dev` crea «Mesa 1» a «Mesa 6» solo en una base local).
+
+El PR 1 solo trae la migración y el dominio, sin rutas ni pantallas: tras desplegarlo no cambia nada
+visible y la venta directa sigue igual.
+
+**Vuelta atrás a una `api` anterior a REQ-F-058.** Sigue los pasos de
+[arriba](#6-volver-a-una-versión-anterior-a-mano) con `DATABASE_ALLOW_NEWER_SCHEMA=true` para la
+`api`: sin esa variable no arranca sobre la base migrada (`DATABASE_NEWER_THAN_CODE`). Con esa
+versión se vende igual (sus ventas quedan sin cuenta) y su `npm run inventory:verify` rechaza la base
+porque no conoce la migración: comprueba el Kardex solo después de volver a avanzar. Mientras solo esté
+desplegado el PR 1 no hay cuentas, así que no se pierde nada. Cuando ya haya pantallas de mesas (PR 3),
+vuelve también `inventory-manager`, porque el actual muestra «Mesas», que con una `api` anterior
+responde 404; y ten en cuenta que esa versión no ve las cuentas: **las cuentas abiertas siguen abiertas
+en la base, sin cobrar, y sus mesas siguen ocupadas**. Cóbralas o cancélalas al volver a avanzar. Si un
+cliente paga mientras tanto, regístralo como venta directa y cancela después su cuenta (con motivo)
+para no cobrarla dos veces.
+
 ### Vuelta atrás tras el corte de la página (REQ-F-044)
 
 Histórico: solo aplica a las versiones anteriores a REQ-F-045, que se arrancan con el compose de su

@@ -16,6 +16,12 @@ import {
 } from './cash-schema.ts';
 import type { Sale, SaleLink, SaleLinkChange } from './sale-schema.ts';
 import type { PendingLineRow, SalesStore, SalesStoreReader, SalesStoreTx } from './sales-store.ts';
+import { tableNameKey, type DiningTable, type DiningTableChange, type NewTab, type Tab, type TabDiner, type TabEvent, type TabLine, type TabTable } from './tab-schema.ts';
+
+type StoredTab = NewTab & { id: number };
+type StoredTabTable = Omit<TabTable, 'name'> & { tabId: number };
+type StoredDiner = TabDiner & { tabId: number };
+type StoredLine = TabLine & { tabId: number };
 
 /**
  * Store de ventas en memoria (REQ-F-056): mismas operaciones que el de Prisma, sin base de datos. Para las
@@ -40,6 +46,15 @@ export interface MemorySalesState {
   cashCuts: CashCut[];
   cashAdjustments: CashAdjustment[];
   nextIds: { paymentMethodChange: number; cashSettingChange: number; cashSession: number; cashMovement: number; cashAdjustment: number };
+  // Mesas y cuentas (REQ-F-058).
+  tables: DiningTable[];
+  tableChanges: DiningTableChange[];
+  tabs: StoredTab[];
+  tabTables: StoredTabTable[];
+  diners: StoredDiner[];
+  tabLines: StoredLine[];
+  tabEvents: TabEvent[];
+  nextTabIds: { table: number; tableChange: number; tab: number; diner: number; line: number; event: number };
 }
 
 export interface MemorySalesStore extends SalesStore {
@@ -77,6 +92,43 @@ export function createMemorySalesStore({ inventory, products }: { inventory: Inv
     cashCuts: [],
     cashAdjustments: [],
     nextIds: { paymentMethodChange: 1, cashSettingChange: 1, cashSession: 1, cashMovement: 1, cashAdjustment: 1 },
+    tables: [],
+    tableChanges: [],
+    tabs: [],
+    tabTables: [],
+    diners: [],
+    tabLines: [],
+    tabEvents: [],
+    nextTabIds: { table: 1, tableChange: 1, tab: 1, diner: 1, line: 1, event: 1 },
+  };
+  const tabOf = (data: MemorySalesState, stored: StoredTab | undefined): Tab | null => {
+    if (!stored) return null;
+    const tables = data.tabTables
+      .filter((entry) => entry.tabId === stored.id)
+      .map((entry): TabTable => ({
+        tableId: entry.tableId,
+        name: data.tables.find((table) => table.id === entry.tableId)?.name ?? '',
+        addedAt: entry.addedAt,
+        addedById: entry.addedById,
+        addedByName: entry.addedByName,
+        releasedAt: entry.releasedAt,
+        releasedById: entry.releasedById,
+        releasedByName: entry.releasedByName,
+      }));
+    const diners = data.diners
+      .filter((diner) => diner.tabId === stored.id)
+      .sort((a, b) => a.position - b.position)
+      .map((diner): TabDiner => ({ id: diner.id, position: diner.position, name: diner.name, status: diner.status, version: diner.version, saleId: diner.saleId }));
+    const lines = data.tabLines
+      .filter((line) => line.tabId === stored.id)
+      .sort((a, b) => a.id - b.id)
+      .map((line): TabLine => {
+        const copy: Partial<StoredLine> = { ...line };
+        delete copy.tabId;
+        // Sin `tabId`, una línea guardada es exactamente una TabLine.
+        return copy as TabLine;
+      });
+    return structuredClone({ ...stored, tables, diners, lines });
   };
   const byPosition = (methods: PaymentMethodRecord[]) => [...methods].sort((a, b) => a.position - b.position || a.code.localeCompare(b.code));
 
@@ -178,6 +230,21 @@ export function createMemorySalesStore({ inventory, products }: { inventory: Inv
       const all = data.sales.filter((sale) => sale.cashAssignment === 'fuera_de_corte').sort((a, b) => b.id - a.id);
       return { sales: structuredClone(all.slice((page - 1) * pageSize, page * pageSize)), total: all.length };
     },
+    async diningTables() {
+      return structuredClone([...data.tables].sort((a, b) => a.position - b.position || a.id - b.id));
+    },
+    async tableHistory(tableId) {
+      return structuredClone(data.tableChanges.filter((change) => change.tableId === tableId).sort((a, b) => b.id - a.id));
+    },
+    async tabById(id) {
+      return tabOf(data, data.tabs.find((tab) => tab.id === id));
+    },
+    async tabByIdempotencyKey(key) {
+      return tabOf(data, data.tabs.find((tab) => tab.idempotencyKey === key));
+    },
+    async tabEvents(tabId) {
+      return structuredClone(data.tabEvents.filter((entry) => entry.tabId === tabId).sort((a, b) => a.id - b.id));
+    },
   });
 
   const salesTxOn = (data: MemorySalesState) => ({
@@ -190,7 +257,8 @@ export function createMemorySalesStore({ inventory, products }: { inventory: Inv
       return data.lastFolio;
     },
     async insertSale(sale: Parameters<SalesStoreTx['insertSale']>[0]) {
-      if (data.sales.some((other) => other.idempotencyKey === sale.idempotencyKey)) throw new IdempotencyRaceError();
+      // La clave de envío y el comensal (`sale.tab_diner_id` UNIQUE, RN-58-3) son únicos, como en MySQL.
+      if (data.sales.some((other) => other.idempotencyKey === sale.idempotencyKey || (sale.tab !== null && other.tab?.dinerId === sale.tab.dinerId))) throw new IdempotencyRaceError();
       const saved: Sale = { ...structuredClone(sale), id: data.nextSaleId };
       data.nextSaleId += 1;
       data.sales.push(saved);
@@ -267,6 +335,72 @@ export function createMemorySalesStore({ inventory, products }: { inventory: Inv
     },
     async insertCashAdjustment(adjustment: Parameters<SalesStoreTx['insertCashAdjustment']>[0]) {
       data.cashAdjustments.push({ ...structuredClone(adjustment), id: data.nextIds.cashAdjustment++ });
+    },
+    async lockTab(id: number) {
+      return data.tabs.some((tab) => tab.id === id);
+    },
+    async lockTables(ids: readonly number[]) {
+      return structuredClone(data.tables.filter((table) => ids.includes(table.id)).sort((a, b) => a.id - b.id));
+    },
+    async lockAllTables() {
+      return structuredClone([...data.tables].sort((a, b) => a.id - b.id));
+    },
+    async insertTable(table: Parameters<SalesStoreTx['insertTable']>[0]) {
+      if (data.tables.some((other) => tableNameKey(other.name) === tableNameKey(table.name))) throw new IdempotencyRaceError();
+      const saved: DiningTable = { ...structuredClone(table), id: data.nextTabIds.table++ };
+      data.tables.push(saved);
+      return structuredClone(saved);
+    },
+    async updateTable(table: DiningTable) {
+      const index = data.tables.findIndex((other) => other.id === table.id);
+      if (index >= 0) data.tables[index] = { ...structuredClone(table), openTabId: data.tables[index]?.openTabId ?? null };
+    },
+    async setTableOccupant(tableId: number, tabId: number | null) {
+      const table = data.tables.find((other) => other.id === tableId);
+      if (table) table.openTabId = tabId;
+    },
+    async addTableChanges(changes: Parameters<SalesStoreTx['addTableChanges']>[0]) {
+      for (const change of changes) data.tableChanges.push({ ...structuredClone(change), id: data.nextTabIds.tableChange++ });
+    },
+    async insertTab(tab: NewTab) {
+      if (data.tabs.some((other) => other.idempotencyKey === tab.idempotencyKey)) throw new IdempotencyRaceError();
+      const id = data.nextTabIds.tab++;
+      data.tabs.push({ ...structuredClone(tab), id });
+      return id;
+    },
+    async updateTab(id: number, patch: Parameters<SalesStoreTx['updateTab']>[1]) {
+      const tab = data.tabs.find((other) => other.id === id);
+      if (tab) Object.assign(tab, structuredClone(patch));
+    },
+    async addTabTable(tabId: number, entry: Parameters<SalesStoreTx['addTabTable']>[1]) {
+      data.tabTables.push({ ...structuredClone(entry), tabId, releasedAt: null, releasedById: null, releasedByName: null });
+    },
+    async releaseTabTable(tabId: number, tableId: number, release: Parameters<SalesStoreTx['releaseTabTable']>[2]) {
+      const entry = data.tabTables.find((other) => other.tabId === tabId && other.tableId === tableId && other.releasedAt === null);
+      if (entry) Object.assign(entry, structuredClone(release));
+    },
+    async insertDiner(tabId: number, diner: Parameters<SalesStoreTx['insertDiner']>[1]) {
+      const id = data.nextTabIds.diner++;
+      data.diners.push({ ...structuredClone(diner), id, tabId });
+      return id;
+    },
+    async updateDiner(id: number, patch: Parameters<SalesStoreTx['updateDiner']>[1]) {
+      const diner = data.diners.find((other) => other.id === id);
+      if (diner) Object.assign(diner, structuredClone(patch));
+    },
+    async insertTabLines(lines: Parameters<SalesStoreTx['insertTabLines']>[0]) {
+      return lines.map((line) => {
+        const id = data.nextTabIds.line++;
+        data.tabLines.push({ ...structuredClone(line), id });
+        return id;
+      });
+    },
+    async updateTabLine(id: number, patch: Parameters<SalesStoreTx['updateTabLine']>[1]) {
+      const line = data.tabLines.find((other) => other.id === id);
+      if (line) Object.assign(line, structuredClone(patch));
+    },
+    async addTabEvents(events: Parameters<SalesStoreTx['addTabEvents']>[0]) {
+      for (const entry of events) data.tabEvents.push({ ...structuredClone(entry), id: data.nextTabIds.event++ });
     },
   });
 

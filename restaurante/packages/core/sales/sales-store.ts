@@ -19,6 +19,21 @@ import type {
   PaymentMethodRecord,
 } from './cash-schema.ts';
 import type { NewSale, NewSaleLinkChange, Sale, SaleCancellation, SaleLink, SaleLinkChange, SaleStatus } from './sale-schema.ts';
+import type {
+  DiningTable,
+  DiningTableChange,
+  NewDiningTable,
+  NewDiningTableChange,
+  NewTab,
+  NewTabEvent,
+  NewTabLine,
+  Tab,
+  TabDiner,
+  TabEvent,
+  TabLine,
+  TabPatch,
+  TabTable,
+} from './tab-schema.ts';
 
 /**
  * Store de ventas (REQ-F-056): contrato que implementan Prisma/MySQL (packages/db) y la memoria
@@ -29,6 +44,10 @@ import type { NewSale, NewSaleLinkChange, Sale, SaleCancellation, SaleLink, Sale
  * Orden de bloqueo (DT-2, ampliado por DT-T2-8 de REQ-F-057): sesión de caja (compartido en la venta, el
  * movimiento y la anulación; exclusivo en el Z) → venta (anulación) → documento → existencias por id ascendente →
  * folio (último). Nadie sube un candado compartido a exclusivo.
+ *
+ * Mesas y cuentas (REQ-F-058, DT-58-5): cuenta (`lockTab`) → mesas por id ascendente (`lockTables`) → sesión de
+ * caja → existencias → folio. Una transacción bloquea como máximo una cuenta y nunca una cuenta después de una
+ * mesa; el catálogo de mesas bloquea solo mesas y el Z, solo la sesión.
  */
 
 export interface SaleQuery {
@@ -92,6 +111,16 @@ export interface SalesStoreReader extends InventoryStoreReader {
   cashAdjustments(sessionId: number): Promise<(CashAdjustment & { sale: CutSaleRow & { folio: number; soldAt: Date } })[]>;
   /** Ventas «Fuera de corte», de la más reciente a la más antigua, y el total. */
   outOfCutSales(query: { page: number; pageSize: number }): Promise<{ sales: Sale[]; total: number }>;
+
+  // Mesas y cuentas (REQ-F-058).
+  /** Todas las mesas, por posición y id. */
+  diningTables(): Promise<DiningTable[]>;
+  tableHistory(tableId: number): Promise<DiningTableChange[]>;
+  /** La cuenta con sus mesas, comensales y líneas (lectura sin candado), o null. */
+  tabById(id: number): Promise<Tab | null>;
+  tabByIdempotencyKey(key: string): Promise<Tab | null>;
+  /** Historial de la cuenta, del más antiguo al más reciente. */
+  tabEvents(tabId: number): Promise<TabEvent[]>;
 }
 
 export interface SalesStoreTx extends SalesStoreReader, InventoryStoreTx {
@@ -131,10 +160,37 @@ export interface SalesStoreTx extends SalesStoreReader, InventoryStoreTx {
   /** Guarda el Z. Una clave repetida (o un Z ya guardado de la sesión) lanza IdempotencyRaceError. */
   insertCashCut(cut: CashCut): Promise<void>;
   insertCashAdjustment(adjustment: NewCashAdjustment): Promise<void>;
+
+  // Mesas y cuentas (REQ-F-058, DT-58-3 a DT-58-5).
+  /** Bloquea la cuenta hasta el fin de la transacción (primer candado). false si no existe. */
+  lockTab(id: number): Promise<boolean>;
+  /** Bloquea las mesas por id ascendente y las devuelve (las que no existen, no). */
+  lockTables(ids: readonly number[]): Promise<DiningTable[]>;
+  /** Bloquea todas las mesas por id ascendente (catálogo: nombres únicos y tope de activas). */
+  lockAllTables(): Promise<DiningTable[]>;
+  /** Un nombre repetido (carrera con la tabla vacía) lanza IdempotencyRaceError. */
+  insertTable(table: NewDiningTable): Promise<DiningTable>;
+  /** Guarda nombre, posición, estado y versión de una mesa ya bloqueada. */
+  updateTable(table: DiningTable): Promise<void>;
+  /** Ocupa (id de la cuenta) o libera (null) una mesa ya bloqueada. */
+  setTableOccupant(tableId: number, tabId: number | null): Promise<void>;
+  addTableChanges(changes: readonly NewDiningTableChange[]): Promise<void>;
+  /** Una clave de envío repetida lanza IdempotencyRaceError. Devuelve el id. */
+  insertTab(tab: NewTab): Promise<number>;
+  updateTab(id: number, patch: TabPatch): Promise<void>;
+  addTabTable(tabId: number, entry: Pick<TabTable, 'tableId' | 'addedAt' | 'addedById' | 'addedByName'>): Promise<void>;
+  releaseTabTable(tabId: number, tableId: number, release: { releasedAt: Date; releasedById: number; releasedByName: string }): Promise<void>;
+  /** Devuelve el id. */
+  insertDiner(tabId: number, diner: Omit<TabDiner, 'id'>): Promise<number>;
+  updateDiner(id: number, patch: Partial<Pick<TabDiner, 'name' | 'status' | 'version' | 'saleId'>>): Promise<void>;
+  /** Devuelve los ids, en el mismo orden. */
+  insertTabLines(lines: readonly NewTabLine[]): Promise<number[]>;
+  updateTabLine(id: number, patch: Partial<Pick<TabLine, 'dinerId' | 'status' | 'removedAt' | 'removedById' | 'removedByName' | 'removeReason'>>): Promise<void>;
+  addTabEvents(events: readonly NewTabEvent[]): Promise<void>;
 }
 
 export interface SalesStore {
   read<T>(task: (reader: SalesStoreReader) => Promise<T>): Promise<T>;
-  /** Transacción de una venta, su anulación o un enlace (semántica de `kardexTransaction`). */
+  /** Transacción de una venta, su anulación, un enlace, la caja o una cuenta (semántica de `kardexTransaction`). */
   saleTransaction<T>(task: (tx: SalesStoreTx) => Promise<T>): Promise<T>;
 }

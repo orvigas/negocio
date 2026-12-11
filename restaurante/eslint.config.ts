@@ -238,6 +238,14 @@ const KARDEX_IMMUTABLE = [
     selector: String.raw`MemberExpression[object.property.name='sale'][property.name=/^(upsert|delete|deleteMany)$/]`,
     message: 'Una venta no se borra (REQ-F-056, RF-8): se anula y conserva su folio y su detalle.',
   },
+  {
+    selector: String.raw`MemberExpression[object.property.name=/^(diningTableChange|tabEvent|saleTable)$/][property.name=/^(update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/]`,
+    message: 'Los historiales de mesas y cuentas y las mesas de una venta son solo altas (REQ-F-058, RN-58-6).',
+  },
+  {
+    selector: String.raw`MemberExpression[object.property.name=/^(diningTable|tab|tabTable|tabDiner|tabLine)$/][property.name=/^(delete|deleteMany)$/]`,
+    message: 'Mesas, cuentas, comensales y líneas no se borran (REQ-F-058, RN-58-6): se desactivan, se cancelan o se marcan «quitados».',
+  },
 ];
 
 export default defineConfig([

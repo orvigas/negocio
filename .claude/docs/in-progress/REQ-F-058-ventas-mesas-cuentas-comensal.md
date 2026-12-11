@@ -2,7 +2,7 @@
 
 ## Estado
 
-QA_APPROVED — PR 1 (2026-12-10). senior-qa ejecutó el «QA Action Plan — PR 1» aprobado por el usuario, con sus autorizaciones QA-A-1 a QA-A-7. Todos los criterios del PR 1 están en PASS y no hay defectos `BLOCKER`, `CRITICAL` ni `MAJOR`. Ver «QA Report — PR 1». Lo siguiente es el commit y el Pull Request del PR 1 (senior-fullstack). El PR 2 y el PR 3 siguen pendientes.
+READY_FOR_MERGE — PR 1 (2026-12-10). El PR 1 (dominio y persistencia) está abierto hacia `main`: [#233](https://github.com/orvigas/negocio/pull/233), commit `18aa149`. Se marca como listo después de este registro, y el merge queda pendiente de que el CI pase completo (`calidad`, `docker`, `auditoria` y `pruebas`), cosa que se comprueba con `gh pr checks`. QA_APPROVED, con OBS-1 y OBS-2 como seguimiento por decisión del usuario. REQ-F-058 sigue abierto: el PR 2 (API, permisos y gestión) y el PR 3 (pantallas) están pendientes.
 
 Anterior: NEEDS_QA_PLAN_APPROVAL (2026-12-10); NEEDS_IMPLEMENTATION_APPROVAL (2026-12-10); APPROVED (versión 1, 2026-12-10).
 
@@ -1250,6 +1250,10 @@ El business-analyst solo escribe en `backlog/`, así que no modificó estos tick
 | Permisos e interfaz | RF-58-12, 13 | D-58-11, 12 | Todas | CA-58-15, 16, 17 | Stitch y admin | PR 2 y PR 3 |
 
 ## Historial de cambios
+
+### Commit y Pull Request del PR 1 (2026-12-10)
+
+senior-fullstack (T4): commit `18aa149` y PR [#233](https://github.com/orvigas/negocio/pull/233) hacia `main`, abierto como borrador y marcado como listo después de registrarlo aquí. OBS-1 y OBS-2 quedan como seguimiento (el usuario respondió «No, commit y PR tal cual (Recomendado)»). Estado: READY_FOR_MERGE — PR 1, sujeto al CI completo del PR.
 
 ### QA del PR 1, ronda 1 (2026-12-10)
 
